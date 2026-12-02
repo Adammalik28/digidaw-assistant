@@ -893,23 +893,35 @@ class DigidawCore:
         self.enter_boot_standby()
         return True
 
+    PAUSE_REPLIES = [
+        f"Baik, {T}, saya akan diam.",
+        f"Siap, {T}, saya diam dulu.",
+        f"Oke, {T}, saya senyap dulu.",
+        f"Baik, {T}, saya diam sekarang.",
+        f"Dimengerti, {T}, saya tidak bersuara dulu.",
+        f"Siap, {T}, mode senyap aktif.",
+        f"Baik, saya diam dulu ya, {T}.",
+        f"Oke, {T}, saya hening dulu.",
+        f"Siap, {T}, saya diam sampai dipanggil.",
+        f"Baik, {T}, saya sunyi dulu.",
+    ]
+    PAUSE_TIMED_REPLIES = [
+        f"Baik, {T}, saya diam{{span}}.",
+        f"Siap, {T}, saya senyap{{span}}.",
+        f"Oke, {T}, mode senyap{{span}}.",
+        f"Dimengerti, {T}, saya hening{{span}}.",
+        f"Baik, saya diam dulu{{span}}, {T}.",
+        f"Siap, {T}, saya tidak bersuara{{span}}.",
+    ]
+
     def pause(self, minutes: float = 0) -> str:
         """Stop listening: speech is ignored (and long phrases aren't even sent for recognition)
         until 'Digidaw, aktif', the hotkey / HUD button, or the timer."""
         self._go_quiet(time.time() + minutes * 60 if minutes else float("inf"))
         span = f" selama {int(minutes)} menit" if minutes >= 1 else ""
-        today = time.strftime("%Y-%m-%d")
-        if getattr(self, "_pause_told_day", "") == today or not persona.once("how_to_wake_digidaw", days=7):      # the whole explanation once a week (said nine times in two days, and cut off with "Cukup!")
-            return persona._pronouns(persona._pick([
-                f"Baik, {T}, saya diam dulu{span}. Ucapkan 'Digidaw, aktif' kalau perlu.",
-                f"Oke, mode senyap{span}, {T}. Ucapkan 'Digidaw, aktif' kapan pun butuh saya lagi.",
-                f"Siap, aku diam dulu{span}, {T}. Bilang 'Digidaw, aktif' kalau butuh aku lagi.",
-                f"Baik, aku senyap dulu{span}, {T}. Sebut 'Digidaw, aktif' untuk mengaktifkan kembali.",
-                f"Siap, {T}, mode senyap{span}. Ucapkan 'Digidaw, aktif' kalau perlu sesuatu.",
-            ]))
-        self._pause_told_day = today
-        return persona._pronouns(f"Baik, {T}, saya berhenti mendengarkan{span}. Ucapkan 'Digidaw, aktif', tekan "
-                                 f"{config.PUSH_TO_TALK_HOTKEY.upper()}, atau tombol di HUD untuk mengaktifkan saya lagi.")
+        if span:
+            return persona._pronouns(persona._pick(self.PAUSE_TIMED_REPLIES, span=span))
+        return persona._pronouns(persona._pick(self.PAUSE_REPLIES))
 
     def restore_pause(self) -> bool:
         """At start: still paused if it was paused before this restart, on this boot, and the time hasn't run out."""
@@ -937,7 +949,7 @@ class DigidawCore:
         base = f"Saya aktif dan mendengarkan, {T}." if listen else (
             f"Saya mendengarkan lagi, {T}." if was_paused else f"Saya sudah mendengarkan, {T}."
         )
-        reply = persona.speak(base) if (speak and listen) else persona._pronouns(base)
+        reply = persona.speak(base)
         if speak and was_paused:
             events.emit("digidaw", text=reply)
             tts.speak(reply)
@@ -2242,8 +2254,17 @@ class DigidawCore:
                        + ("(x)" if v["retired"] else "") for m, v in llm.status().items())
         import alarms
         waiting = " ".join(sorted(i["time"] for i in alarms._items if i["kind"] == "alarm"))
+        rss_mb = proc.memory_info().rss / 2**20
+        # Gently return fragmented CTranslate2/glibc pages to the OS when idle and RSS is elevated
+        if rss_mb >= 1400 and not tts.is_speaking() and not getattr(self, "_busy", False):
+            try:
+                import local_stt
+                local_stt._trim_heap()
+                rss_mb = proc.memory_info().rss / 2**20
+            except Exception:
+                pass
         console.print(f"[dim]♥ health {time.strftime('%H:%M')} | threads {threading.active_count()} | "
-                      f"RAM {proc.memory_info().rss / 2**20:.0f} MB | antrean suara {stt.stt_engine._phrases.qsize()} | "
+                      f"RAM {rss_mb:.0f} MB | antrean suara {stt.stt_engine._phrases.qsize()} | "
                       f"{f'alarm {waiting} | ' if waiting else ''}AI/menit {ai}[/dim]")
 
     def on_heard(self, text: str, started: float, ended: float):

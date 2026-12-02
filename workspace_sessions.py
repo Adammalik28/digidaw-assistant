@@ -9,6 +9,7 @@ Captures and restores full Hyprland desktop contexts:
 
 Stored atomically in data/workspace_sessions.json (mode 0600).
 """
+import concurrent.futures
 import difflib
 import os
 import re
@@ -122,7 +123,7 @@ def _is_digidaw_client(c: dict) -> bool:
         return True
     if "digidaw" in title.lower() and ("hud" in title.lower() or "127.0.0.1" in cls):
         return True
-    if "127.0.0.1" in cls and ("8765" in cls or "digidaw" in title.lower()):
+    if "127.0.0.1" in cls and ("8765" in cls or "digidaw" in cls or "digidaw" in title.lower()):
         return True
     return False
 
@@ -393,13 +394,19 @@ def _window_key(cls: str, proc: str) -> str:
     return raw.removesuffix(".bin")
 
 
-def _same_app(saved_win: dict, live_client: dict) -> bool:
+_POWER_LABELS = {"power-saver": "hemat", "balanced": "seimbang", "performance": "performa"}
+
+
+def _same_app(saved_win: dict, live_client: dict, live_proc: str | None = None) -> bool:
     s_cls = (saved_win.get("class") or "").lower()
     s_init = (saved_win.get("initialClass") or "").lower()
     s_proc = (saved_win.get("process") or "").lower()
     l_cls = str(live_client.get("class") or "").lower()
     l_init = str(live_client.get("initialClass") or "").lower()
-    l_proc = ld._process_name(int(live_client.get("pid") or 0)).lower() if live_client.get("pid") else ""
+    if live_proc is None:
+        l_proc = ld._process_name(int(live_client.get("pid") or 0)).lower() if live_client.get("pid") else ""
+    else:
+        l_proc = live_proc
 
     if s_cls and l_cls and s_cls == l_cls:
         return True
@@ -410,26 +417,110 @@ def _same_app(saved_win: dict, live_client: dict) -> bool:
     return bool(_window_key(s_cls, s_proc) and _window_key(s_cls, s_proc) == _window_key(l_cls, l_proc))
 
 
-def _place_existing_window(live: dict, saved: dict):
+def _match_score(saved_win: dict, live_client: dict, live_proc: str, live_cwd: str = "") -> int:
+    """Rank how closely a live Hyprland client matches a saved window slot (higher = better match)."""
+    if not _same_app(saved_win, live_client, live_proc=live_proc):
+        return -1
+    score = 1
+    s_cls = (saved_win.get("class") or "").lower()
+    l_cls = str(live_client.get("class") or "").lower()
+    if s_cls and l_cls and s_cls == l_cls:
+        score += 20
+    elif (saved_win.get("process") or "").lower() == live_proc and live_proc:
+        score += 10
+    target_ws = str(saved_win.get("workspace") or "")
+    live_ws = str((live_client.get("workspace") or {}).get("name") or (live_client.get("workspace") or {}).get("id") or "")
+    if target_ws and live_ws and target_ws == live_ws:
+        score += 40
+    saved_cwd = str(saved_win.get("cwd") or "").rstrip("/")
+    if saved_cwd and live_cwd and saved_cwd == live_cwd.rstrip("/"):
+        score += 35
+    s_title = (saved_win.get("title") or "").strip().lower()
+    l_title = str(live_client.get("title") or "").strip().lower()
+    if s_title and l_title:
+        if s_title == l_title:
+            score += 25
+        elif s_title in l_title or l_title in s_title:
+            score += 15
+    return score
+
+
+def _place_existing_window(live: dict, saved: dict) -> bool:
+    """Place a live window into its saved workspace/floating/geometry/fullscreen state. Returns True if anything changed."""
     addr = live.get("address", "")
     if not addr:
-        return
+        return False
+    changed = False
     target_ws = str(saved.get("workspace") or "1")
-    current_ws = str((live.get("workspace") or {}).get("name") or "")
+    ws_obj = live.get("workspace") or {}
+    current_ws = str(ws_obj.get("name") or ws_obj.get("id") or "")
     if current_ws != target_ws:
         ld.dispatch("movetoworkspacesilent", f"{target_ws},address:{addr}")
+        changed = True
 
     want_float = bool(saved.get("floating", False))
     is_float = bool(live.get("floating", False))
     if want_float != is_float:
         ld.dispatch("togglefloating", f"address:{addr}")
+        changed = True
     if want_float:
         size = saved.get("size")
         at = saved.get("at")
+        live_size = live.get("size")
+        live_at = live.get("at")
         if isinstance(size, list) and len(size) == 2 and size[0] > 80 and size[1] > 80:
-            ld.dispatch("resizewindowpixel", f"exact {int(size[0])} {int(size[1])},address:{addr}")
+            if not (isinstance(live_size, list) and len(live_size) == 2
+                    and abs(int(live_size[0]) - int(size[0])) <= 4 and abs(int(live_size[1]) - int(size[1])) <= 4):
+                ld.dispatch("resizewindowpixel", f"exact {int(size[0])} {int(size[1])},address:{addr}")
+                changed = True
         if isinstance(at, list) and len(at) == 2:
-            ld.dispatch("movewindowpixel", f"exact {int(at[0])} {int(at[1])},address:{addr}")
+            if not (isinstance(live_at, list) and len(live_at) == 2
+                    and abs(int(live_at[0]) - int(at[0])) <= 4 and abs(int(live_at[1]) - int(at[1])) <= 4):
+                ld.dispatch("movewindowpixel", f"exact {int(at[0])} {int(at[1])},address:{addr}")
+                changed = True
+
+    want_fs = int(saved.get("fullscreen") or 0)
+    is_fs = int(live.get("fullscreen") or 0)
+    if want_fs in (1, 2) and want_fs != is_fs:
+        ld.dispatch("focuswindow", f"address:{addr}")
+        ld.dispatch("fullscreenstate", f"{want_fs} {want_fs}")
+        changed = True
+    return changed
+
+
+def _settle_spawned_windows(specs: list[dict], before_addrs: set[str], active_ws: str = "", timeout: float = 3.5) -> int:
+    """Watch newly launched windows for a short window and move any that static Hyprland rules pulled to another
+    workspace back into their saved workspace and floating layout (runs asynchronously after restore)."""
+    remaining = list(specs)
+    seen = set(before_addrs)
+    settled = 0
+    deadline = time.time() + max(0.0, float(timeout))
+    while remaining and time.time() < deadline:
+        time.sleep(0.35)
+        clients = ld._hypr_json("clients") or []
+        new_clients = [
+            c for c in clients
+            if isinstance(c, dict) and c.get("mapped", True) and c.get("address")
+            and str(c["address"]) not in seen and not _is_digidaw_client(c)
+        ]
+        for client in new_clients:
+            addr = str(client["address"])
+            pid = int(client.get("pid") or 0)
+            proc = ld._process_name(pid).lower() if pid else ""
+            best_idx = next((i for i, spec in enumerate(remaining) if _same_app(spec, client, live_proc=proc)), None)
+            if best_idx is None:
+                continue
+            seen.add(addr)
+            spec = remaining.pop(best_idx)
+            _place_existing_window(client, spec)
+            settled += 1
+    if active_ws and not active_ws.startswith("special:") and settled:
+        try:
+            if ld._active_workspace() != active_ws:
+                ld.dispatch("workspace", active_ws)
+        except Exception:
+            pass
+    return settled
 
 
 def _spawn_window(saved: dict) -> bool:
@@ -455,32 +546,44 @@ def _spawn_window(saved: dict) -> bool:
 
 
 def _restore_environment(env: dict) -> list[str]:
-    applied: list[str] = []
     if not isinstance(env, dict):
-        return applied
-    if isinstance(env.get("brightness"), (int, float)):
-        if ld.set_brightness(int(env["brightness"])):
-            applied.append(f"kecerahan {int(env['brightness'])}%")
-    prof = str(env.get("power_profile") or "")
-    if prof in ("power-saver", "balanced", "performance") and shutil.which("powerprofilesctl"):
-        r = ld.run(["powerprofilesctl", "set", prof], timeout=5)
-        if r and r.returncode == 0:
-            applied.append(f"daya {prof}")
-    kb = env.get("keyboard_light")
-    if isinstance(kb, dict):
-        try:
-            import keyboard_light
-            if keyboard_light.available():
-                effect_file, zones_file = keyboard_light._files()
-                if kb.get("active") == "effect" and kb.get("effect"):
-                    effect_file.write_text(str(kb["effect"]))
-                    applied.append("lampu keyboard")
-                elif kb.get("zones"):
-                    zones_file.write_text(str(kb["zones"]))
-                    applied.append("lampu keyboard")
-        except Exception:
-            pass
-    return applied
+        return []
+
+    def _do_brightness() -> str:
+        if isinstance(env.get("brightness"), (int, float)):
+            if ld.set_brightness(int(env["brightness"])):
+                return f"kecerahan {int(env['brightness'])}%"
+        return ""
+
+    def _do_power() -> str:
+        prof = str(env.get("power_profile") or "")
+        if prof in _POWER_LABELS and shutil.which("powerprofilesctl"):
+            r = ld.run(["powerprofilesctl", "set", prof], timeout=5)
+            if r and r.returncode == 0:
+                return f"daya {_POWER_LABELS[prof]}"
+        return ""
+
+    def _do_kb() -> str:
+        kb = env.get("keyboard_light")
+        if isinstance(kb, dict):
+            try:
+                import keyboard_light
+                if keyboard_light.available():
+                    effect_file, zones_file = keyboard_light._files()
+                    if kb.get("active") == "effect" and kb.get("effect"):
+                        effect_file.write_text(str(kb["effect"]))
+                        return "lampu keyboard"
+                    if kb.get("zones"):
+                        zones_file.write_text(str(kb["zones"]))
+                        return "lampu keyboard"
+            except Exception:
+                pass
+        return ""
+
+    tasks = (_do_brightness, _do_power, _do_kb)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        results = [fut.result() for fut in [pool.submit(fn) for fn in tasks]]
+    return [r for r in results if r]
 
 
 def _find_session(name: str, sessions: dict[str, dict]) -> tuple[str, dict] | tuple[None, None]:
@@ -528,24 +631,58 @@ def _execute_restore(slug: str, replace: bool = False) -> str:
         c for c in (ld._hypr_json("clients") or [])
         if isinstance(c, dict) and c.get("mapped", True) and c.get("address") and not _is_digidaw_client(c)
     ]
+    before_addrs = {str(c["address"]) for c in live_clients}
+    live_procs: dict[str, str] = {}
+    live_cwds: dict[str, str] = {}
+    for c in live_clients:
+        addr = str(c["address"])
+        pid = int(c.get("pid") or 0)
+        proc = ld._process_name(pid).lower() if pid else ""
+        live_procs[addr] = proc
+        cls_low = str(c.get("class") or "").lower()
+        if pid and (proc in TERMINAL_CLASSES or cls_low in TERMINAL_CLASSES):
+            live_cwds[addr] = _terminal_cwd(pid)
+
+    # Smart scored matching: keep windows that already match workspace/cwd/title before reassigning
+    saved_windows = list(session.get("windows") or [])
+    candidate_pairs: list[tuple[int, int, int]] = []
+    for s_idx, saved in enumerate(saved_windows):
+        for l_idx, client in enumerate(live_clients):
+            addr = str(client["address"])
+            sc = _match_score(saved, client, live_procs.get(addr, ""), live_cwds.get(addr, ""))
+            if sc > 0:
+                candidate_pairs.append((sc, s_idx, l_idx))
+    candidate_pairs.sort(key=lambda item: (-item[0], item[1], item[2]))
+
+    matched_saved: dict[int, dict] = {}
     used_addresses: set[str] = set()
+    for _sc, s_idx, l_idx in candidate_pairs:
+        if s_idx in matched_saved:
+            continue
+        addr = str(live_clients[l_idx]["address"])
+        if addr in used_addresses:
+            continue
+        matched_saved[s_idx] = live_clients[l_idx]
+        used_addresses.add(addr)
+
     moved_count = 0
+    already_ok = 0
     launched_count = 0
     skipped_count = 0
     closed_count = 0
+    spawned_specs: list[dict] = []
 
-    for saved in session.get("windows") or []:
-        match = next(
-            (c for c in live_clients if c.get("address") not in used_addresses and _same_app(saved, c)),
-            None,
-        )
+    for s_idx, saved in enumerate(saved_windows):
+        match = matched_saved.get(s_idx)
         if match:
-            used_addresses.add(str(match["address"]))
-            _place_existing_window(match, saved)
-            moved_count += 1
+            if _place_existing_window(match, saved):
+                moved_count += 1
+            else:
+                already_ok += 1
         else:
             if _spawn_window(saved):
                 launched_count += 1
+                spawned_specs.append(saved)
             else:
                 skipped_count += 1
 
@@ -562,6 +699,14 @@ def _execute_restore(slug: str, replace: bool = False) -> str:
     if active_ws and not active_ws.startswith("special:"):
         ld.dispatch("workspace", active_ws)
 
+    if spawned_specs and shutil.which("hyprctl") and os.environ.get("SDL_AUDIODRIVER") != "dummy":
+        threading.Thread(
+            target=_settle_spawned_windows,
+            args=(spawned_specs, before_addrs, active_ws),
+            daemon=True,
+            name="workspace-settle",
+        ).start()
+
     label = session.get("name") or slug
     parts = []
     if launched_count:
@@ -573,7 +718,7 @@ def _execute_restore(slug: str, replace: bool = False) -> str:
     if env_applied:
         parts.append(", ".join(env_applied))
     if not parts:
-        parts.append("tidak ada aplikasi yang perlu diubah")
+        parts.append("semua jendela sudah di posisinya" if already_ok else "tidak ada aplikasi yang perlu diubah")
     note = f" ({skipped_count} aplikasi tidak ditemukan perintah bukanya)" if skipped_count else ""
     return f"Ruang kerja {label} dipulihkan, {T}: {'; '.join(parts)}{note}."
 
@@ -633,6 +778,21 @@ def answer_about_session(said: str) -> str | None:
         if 1 <= len(words) <= 4:
             _pending_session.clear()
             return save_workspace_session(raw)
+        return None
+
+    if action == "delete":
+        if re.fullmatch(r"(?:hapus )?(?:semua|semuanya|seluruhnya)", raw, re.I):
+            _pending_session.clear()
+            return delete_workspace_session("semua")
+        if only and _YES_RE.fullmatch(raw):
+            _pending_session.clear()
+            return delete_workspace_session(only)
+        with _lock:
+            sessions = _load_all()
+        slug, _session = _find_session(raw, sessions)
+        if slug:
+            _pending_session.clear()
+            return delete_workspace_session(slug)
         return None
     return None
 
@@ -764,13 +924,47 @@ def _do_delete_session(slug: str, label: str) -> str:
     return f"Ruang kerja {label} sudah dihapus, {T}."
 
 
-def delete_workspace_session(name: str) -> str:
-    """Delete a saved workspace session by name ('hapus ruang kerja Skripsi'). Asks confirmation."""
+def _do_delete_all_sessions() -> str:
     with _lock:
         sessions = _load_all()
-    slug, session = _find_session(name, sessions)
+        count = len([k for k in sessions if k != PREVIOUS_SLUG])
+        if not count:
+            return f"Belum ada ruang kerja tersimpan, {T}."
+        sessions.clear()
+        _save_all(sessions)
+    return f"Semua {count} ruang kerja tersimpan sudah dihapus, {T}."
+
+
+def delete_workspace_session(name: str = "") -> str:
+    """Delete a saved workspace session by name ('hapus ruang kerja Skripsi'), delete all ('hapus semua ruang kerja'),
+    or ask which one when no name is given ('hapus ruang kerja'). Asks confirmation."""
+    with _lock:
+        sessions = _load_all()
+    user_sessions = [(k, v) for k, v in sessions.items() if k != PREVIOUS_SLUG]
+    raw = (name or "").strip()
+    if not raw:
+        if not user_sessions:
+            return f"Belum ada ruang kerja tersimpan, {T}."
+        if len(user_sessions) == 1:
+            only_slug, only_s = user_sessions[0]
+            label = only_s.get("name") or only_slug
+            _pending_session.clear()
+            _pending_session.update(action="delete", only=only_slug, at=time.time())
+            return f"Ruang kerja yang tersimpan cuma {label}. Mau hapus {label}, {T}?"
+        names = ", ".join(v.get("name", k) for k, v in user_sessions[:6])
+        _pending_session.clear()
+        _pending_session.update(action="delete", only="", at=time.time())
+        return f"Ruang kerja mana yang mau dihapus, {T}? Ada {names}, atau bilang semua."
+    if re.fullmatch(r"(?:semua|seluruh|semuanya)(?: (?:ruang kerja|sesi|sesi kerja|workspace))?", raw, re.I):
+        if not user_sessions:
+            return f"Belum ada ruang kerja tersimpan, {T}."
+        return safety.guard(f"hapus semua {len(user_sessions)} ruang kerja tersimpan", _do_delete_all_sessions)
+    slug, session = _find_session(raw, sessions)
     if not slug or not session:
-        return f"Ruang kerja '{name}' tidak ditemukan, {T}."
+        avail = ", ".join(v.get("name", k) for k, v in user_sessions[:6])
+        hint = f" Yang tersimpan: {avail}." if avail else ""
+        return f"Ruang kerja '{raw}' tidak ditemukan, {T}.{hint}"
+    _pending_session.clear()
     label = session.get("name") or slug
     return safety.guard(f"hapus ruang kerja tersimpan '{label}'", _do_delete_session, slug=slug, label=label)
 

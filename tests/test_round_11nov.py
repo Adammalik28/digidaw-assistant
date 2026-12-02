@@ -152,11 +152,16 @@ def test_the_way_back_from_mode_senyap_when_the_name_is_misheard():
 
 
 def test_the_long_explanation_once_a_day():
+    import persona
+    persona.forget_said()
     c = core.DigidawCore(voice_enabled=False)
     try:
-        first, second = c.pause(), c.pause()
-        # (since 21 Nov a clear "Digidaw" ends the silence too, so the short form may say "panggil saja" instead of "Digidaw, aktif")
-        assert "tombol di HUD" in first and "tombol di HUD" not in second and re.search(r"aktif|panggil|sebut", second, re.IGNORECASE), (first, second)
+        replies = [c.pause() for _ in range(4)]
+        # Mode diam/senyap stays short, crisp, and varied (no repetitive long instruction lecture)
+        assert all("tombol di HUD" not in r and len(r.split()) <= 8 for r in replies), replies
+        assert len(set(replies)) == 4, f"Expected varied pause replies, got {replies}"
+        timed = c.pause(minutes=10)
+        assert "10 menit" in timed and "tombol di HUD" not in timed, timed
     finally:
         c.resume(speak=False)
 

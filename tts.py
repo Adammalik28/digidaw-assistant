@@ -141,17 +141,17 @@ STREAM_START_SECONDS = 0.30   # of a sentence in hand before it starts: saves 10
 STREAM_CHUNK_SECONDS = 0.50   # subsequent streamed slices (0.15 s caused ~7 Sound transitions + memfd re-decodes/sec, starving Bluetooth)
 STALL_SECONDS = 0.1           # the voice ran dry for this long: heard. Logged, and counted as suara_tersendat
 GAP_SECONDS = 0.4             # waiting this long for the next sentence's recording: heard as well (suara_jeda)
-CACHE_MAX_FILES = 15000       # ~10 KB each; frequent replies then always play instantly
-CACHE_MAX_MB = 300            # byte cap beside the file count (80 would drop a third of the 113 MB of cached replies: more "Sebentar.")
+CACHE_MAX_FILES = 12000       # ~10 KB each; frequent replies then always play instantly
+CACHE_MAX_MB = 180            # byte cap beside the file count: keeps ~10k+ cached replies while preventing unbounded disk growth
 EDGE_MAX_ATTEMPTS = 2       # avoid burst reconnect storms that trigger Edge's 5-6 s rate-limit tar-pit
 # ONE VOICE. Both local voices are a woman's (measured 17 Nov: Piper 262 Hz, gTTS 268 Hz; Ardi 110 Hz), so every sentence given to them
 # is heard as "the voice turned into a woman". From 13 Nov the fallback took over as soon as Edge seemed slow (after 3 s, or at once
 # when the last sentences had been slow), and 19-26% of all answers came in the woman's voice (2-7% before), some of them changing in
 # the middle of an answer. Now Ardi is waited for: asked again over a fresh connection when the first try is slow, a "Sebentar." in his
 # own voice (from the cache) when nothing is heard yet, and the local voice only when Edge gives no sound at all (no internet).
-EDGE_FIRST_AUDIO_DEADLINE = 6.5   # keep Ardi's voice even on congested Wi-Fi ("Sebentar" already covers the wait at 2.0 s)
+EDGE_FIRST_AUDIO_DEADLINE = 6.2   # keep Ardi's voice even on congested Wi-Fi ("Sebentar" already covers the wait at 2.0 s)
 # nothing from the primary connection after this long: ask over a second connection as well (must stay > IPV6_PROBE_TIMEOUT)
-EDGE_HEDGE_AFTER = 3.1
+EDGE_HEDGE_AFTER = 3.0
 STREAM_IDLE_GIVE_UP = 4.5         # only give up on a missing turn.end after 4.5 s of total silence (0.6 s cut off mid-sentence pauses!)
 STREAM_GROUP_CHARS = 280          # coalesce adjacent uncached sentences in speak()/speak_live() so multi-sentence replies stream in one breath
 IPV6_DEAD_COOLDOWN = 1800         # seconds to skip broken IPv6 globally across EdgeLink and _race_stream once detected
@@ -563,6 +563,11 @@ class NeuralVoice:
         self._init_mixer()
         if PIPER_MODEL.exists() or PIPER_MODEL_EN.exists():
             self.preload_fallback()
+        try:
+            import scheduler
+            scheduler.once("tts-startup-prune", 25.0, lambda: self._prune_cache(force=True), async_io=True)
+        except Exception:
+            pass
 
     def _init_mixer(self):
         try:
@@ -1224,9 +1229,9 @@ class NeuralVoice:
             self.last_activity = time.time()
             time.sleep(0.05)
 
-    def _prune_cache(self):
+    def _prune_cache(self, force: bool = False):
         self._speak_count += 1
-        if self._speak_count % 25:
+        if not force and self._speak_count % 25:
             return
         keep = {self._cache_path(clean_for_speech(w), "edge") for w in WAIT_WORDS + CUT_SHORT} | _protected_cache
         entries = []
@@ -1447,20 +1452,42 @@ class NeuralVoice:
 
         first_cached = bool(chunks) and self._is_cached(chunks[0])
 
+        def _fetch_one(idx: int, use_link, started: threading.Event | None = None):
+            if started is not None:
+                started.set()
+            if self._stop.is_set() or self._answer_cut:
+                ready[idx].set()
+                return
+            result = self._fetch_ahead(chunks[idx], use_link=use_link)
+            if idx in given_up:              # it was asked for again and spoken meanwhile: this recording has no use any more
+                if result[0] and not result[1]:
+                    result[0].unlink(missing_ok=True)
+            else:
+                prefetched[idx] = result
+            ready[idx].set()
+
         def prefetch():
-            for i in range(1, len(chunks)):
-                if self._stop.is_set() or self._answer_cut:
-                    break
-                # when chunk 0 plays from disk cache, primary self.link is already warm and idle: use it for chunk 1
-                result = self._fetch_ahead(chunks[i], use_link=(i == 1 and first_cached))
-                if i in given_up:              # it was asked for again and spoken meanwhile: this recording has no use any more
-                    if result[0] and not result[1]:
-                        result[0].unlink(missing_ok=True)
+            try:
+                # For >=3 chunks, start chunk 1 first, then fetch chunk 2 concurrently across a separate socket
+                # (max 2 in flight) so inter-sentence gaps don't cascade when Edge is slightly slow.
+                if len(chunks) >= 3 and config.TTS_ENGINE == "edge" and self.edge_ok():
+                    t1_started = threading.Event()
+                    t1 = threading.Thread(target=_fetch_one, args=(1, first_cached, t1_started), daemon=True, name="tts-prefetch-1")
+                    t1.start()
+                    t1_started.wait(0.05)
+                    second_link = False if first_cached else None
+                    _fetch_one(2, second_link)
+                    t1.join(timeout=NEXT_SENTENCE_EDGE_TIMEOUT)
+                    start_idx = 3
                 else:
-                    prefetched[i] = result
-                ready[i].set()
-            for event in ready:
-                event.set()
+                    start_idx = 1
+                for i in range(start_idx, len(chunks)):
+                    if self._stop.is_set() or self._answer_cut:
+                        break
+                    _fetch_one(i, (i == 1 and first_cached))
+            finally:
+                for event in ready:
+                    event.set()
 
         self._begin_answer(len(chunks))
         if len(chunks) > 1:

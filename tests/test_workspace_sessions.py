@@ -456,6 +456,255 @@ def test_local_piper_primary_engine_offline():
             assert p_id2 == p_id and kept_id2 is True and len(called) == 2
 
 
+def test_agenda_notes_open_and_active_workspace_placement():
+    import agenda
+    import brain
+    import hud_server
+    import linux_desktop as ld
+    import media
+    import window_manager
+
+    # 1. "daftar agenda" / "buka daftar agenda" / variants open the Agenda window instead of reading events
+    opened_agenda, listed_agenda, closed_agenda = [], [], []
+    with replaced(hud_server,
+                  open_agenda=lambda: opened_agenda.append(True) or True,
+                  close_agenda=lambda: closed_agenda.append(True) or True), \
+         replaced(agenda,
+                  list_events=lambda days=30, start=0, keyword="": listed_agenda.append((days, start, keyword)) or "daftar"):
+        for phrase in (
+            "daftar agenda",
+            "buka daftar agenda",
+            "tampilkan daftar agenda",
+            "lihat daftar agenda",
+            "daftar agenda saya",
+            "daftar jadwal",
+            "buka jendela agenda",
+            "pengelola agenda",
+            "tampilkan kalender",
+            "buka kalender",
+        ):
+            opened_agenda.clear()
+            listed_agenda.clear()
+            reply = agenda.handle(phrase)
+            assert opened_agenda == [True] and not listed_agenda, (phrase, opened_agenda, listed_agenda, reply)
+            assert brain._route(phrase) == ("open_agenda_page", {}), (phrase, brain._route(phrase))
+
+        # Spoken queries with timeframe or explicit read/check verb still call list_events
+        for phrase in ("agenda minggu ini", "cek agenda", "apa saja jadwal saya", "bacakan agenda", "daftar agenda hari ini"):
+            opened_agenda.clear()
+            listed_agenda.clear()
+            agenda.handle(phrase)
+            assert listed_agenda and not opened_agenda, (phrase, opened_agenda, listed_agenda)
+
+        # Closing variants
+        for phrase in ("tutup daftar agenda", "tutup jendela agenda", "tutup agenda"):
+            closed_agenda.clear()
+            agenda.handle(phrase)
+            assert closed_agenda == [True], (phrase, closed_agenda)
+
+    # 2. Notes panel routing includes "buka daftar catatan" & "daftar catatan" while keeping verbal list_notes
+    for phrase in ("buka daftar catatan", "daftar catatan", "daftar catatan saya", "tampilkan daftar catatan", "lihat daftar catatan"):
+        assert brain._route(phrase) == ("open_last_note", {}), (phrase, brain._route(phrase))
+    for phrase in ("catatan saya apa saja", "cek catatan", "ada catatan apa saja"):
+        assert brain._route(phrase) == ("list_notes", {}), (phrase, brain._route(phrase))
+
+    # 3. Dedicated Digidaw Chrome profile avoids chrome-.+-Default browser workspace rules
+    cmd = hud_server._panel_cmd("/usr/bin/google-chrome-stable", "http://127.0.0.1:8765/agenda", 1280, 880)
+    assert any(a.startswith("--user-data-dir=") and "hud_browser" in a for a in cmd), cmd
+    assert "--profile-directory=Digidaw" in cmd, cmd
+    assert "--app=http://127.0.0.1:8765/agenda" in cmd, cmd
+
+    # 4. Opening a brand-new panel while on workspace 3 launches it on workspace 3 (not workspace 2)
+    dispatched = []
+    with replaced(window_manager, _windows=lambda: []), \
+         replaced(media, browser_exe=lambda: "/usr/bin/google-chrome-stable"), \
+         replaced(hud_server, _server=object(), _float_agenda=lambda ws="": None, _float_notes=lambda ws="": None,
+                  _float_commands=lambda ws="": None, _place_panel=lambda *a, **kw: None), \
+         replaced(ld,
+                  hyprland=lambda: True,
+                  _hypr_json=lambda q: {"id": 3, "name": "3"} if q == "activeworkspace"
+                  else ([{"focused": True, "width": 1920, "height": 1080, "scale": 1.0}] if q == "monitors" else []),
+                  dispatch=lambda *a: dispatched.append(a) or True):
+        assert hud_server.open_agenda() is True
+        assert hud_server.open_notes() is True
+        assert hud_server.open_commands() is True
+        hud_server.open_window()
+    exec_lines = [d[1] for d in dispatched if d[0] == "exec"]
+    assert len(exec_lines) == 4, exec_lines
+    assert exec_lines[0].startswith("[workspace 3;float;size ") and "/agenda" in exec_lines[0], exec_lines[0]
+    assert exec_lines[1].startswith("[workspace 3;float;size ") and "/notes" in exec_lines[1], exec_lines[1]
+    assert exec_lines[2].startswith("[workspace 3;float;size ") and "/commands" in exec_lines[2], exec_lines[2]
+    assert exec_lines[3].startswith("[workspace 3] ") and "--start-maximized" in exec_lines[3], exec_lines[3]
+
+    # 5. An already-open panel sitting on workspace 2 is moved onto the user's current workspace (3), not jumping away to 2
+    moved_calls, focused_calls = [], []
+    existing_agenda = {"hwnd": "0xag2", "title": hud_server.AGENDA_TITLE, "class": "chrome-127.0.0.1__agenda-Digidaw", "workspace": "2"}
+    with replaced(window_manager,
+                  _windows=lambda: [existing_agenda],
+                  _force_foreground=lambda hwnd: focused_calls.append(hwnd)), \
+         replaced(hud_server, _float_panel=lambda *a, **kw: None), \
+         replaced(ld,
+                  _hypr_json=lambda q: {"id": 3, "name": "3"} if q == "activeworkspace" else [],
+                  dispatch=lambda *a: moved_calls.append(a) or True):
+        assert hud_server.open_agenda() is True
+    assert ("movetoworkspacesilent", "3,address:0xag2") in moved_calls, moved_calls
+    assert focused_calls == ["0xag2"], focused_calls
+
+    # 6. Fallback guard in _place_panel rescues a panel that landed on workspace 2 back to target_ws=1
+    rescue_calls = []
+    stray_win = {"hwnd": "0xnt2", "title": hud_server.NOTES_TITLE, "class": "chrome-127.0.0.1__notes-Digidaw", "workspace": "2"}
+    with replaced(window_manager, _windows=lambda: [stray_win]), \
+         replaced(ld,
+                  _hypr_json=lambda q: {"id": 2, "name": "2"} if q == "activeworkspace"
+                  else ([{"focused": True, "width": 1920, "height": 1080, "scale": 1.0}] if q == "monitors"
+                        else [{"address": "0xnt2", "floating": False, "workspace": {"id": 2, "name": "2"}}]),
+                  dispatch=lambda *a: rescue_calls.append(a) or True):
+        hud_server._place_panel(hud_server._notes_window, target_ws="1", floating=True)
+    assert ("movetoworkspacesilent", "1,address:0xnt2") in rescue_calls, rescue_calls
+    assert ("workspace", "1") in rescue_calls, rescue_calls
+    assert ("togglefloating", "address:0xnt2") in rescue_calls, rescue_calls
+    assert ("focuswindow", "address:0xnt2") in rescue_calls and ("centerwindow",) in rescue_calls, rescue_calls
+
+
+def test_silent_mode_varied_replies_workspace_optimizations_and_launcher():
+    import core
+    import hud_server
+    import linux_desktop as ld
+    import media
+    import persona
+    import storage
+    import window_manager
+
+    # 1. Mode diam/senyap: crisp, short, varied, includes requested phrasing, zero wordy lecture
+    persona.forget_said()
+    c = core.DigidawCore(voice_enabled=False)
+    try:
+        seen = [c.pause() for _ in range(6)]
+        assert all(len(r.split()) <= 8 and "tombol di HUD" not in r and "Digidaw, aktif" not in r for r in seen), seen
+        assert len(set(seen)) == 6, seen
+        assert any("saya akan diam" in r.lower() or "aku akan diam" in r.lower() for r in core.DigidawCore.PAUSE_REPLIES)
+        timed = c.pause(minutes=15)
+        assert "15 menit" in timed and len(timed.split()) <= 10, timed
+        # Resume is also varied across repeated pauses
+        wakes = []
+        for _ in range(3):
+            c.pause()
+            wakes.append(c.resume(speak=False))
+        assert len(set(wakes)) >= 2, wakes
+    finally:
+        c.resume(speak=False)
+
+    # 2. Persona rewrites produce varied natural speech for notes, mute, power mode, keyboard light, workspace sessions
+    persona.forget_said()
+    for raw, min_vars in (
+        ("Membuka pengelola catatan, Tuan.", 4),
+        ("Suara dimatikan, Tuan.", 4),
+        ("Mode daya sekarang seimbang, Tuan.", 4),
+        ("Lampu keyboard saya matikan, Tuan.", 4),
+        ("Ruang kerja Ngoding dipulihkan, Tuan: 2 aplikasi dibuka; daya balanced.", 4),
+        ("Ruang kerja Ngoding sudah disimpan, Tuan: 3 jendela di workspace 1, 2 (Firefox, Kitty).", 4),
+    ):
+        vs = persona.variants(raw)
+        assert len(vs) >= min_vars, (raw, vs)
+    assert all("balanced" not in v for v in persona.variants("Ruang kerja X dipulihkan, Tuan: daya balanced.")), "should speak 'seimbang'"
+
+    # 3. Workspace session optimizations: bare name route, delete all, interactive half-delete, scored matching, settler
+    with tempfile.TemporaryDirectory() as tmp:
+        state_file = Path(tmp) / "workspace_sessions.json"
+        dir_a = str(Path(tmp) / "projA")
+        dir_b = str(Path(tmp) / "projB")
+        Path(dir_a).mkdir()
+        Path(dir_b).mkdir()
+        seeded = {
+            "tempur": {
+                "slug": "tempur", "name": "tempur", "saved_at": "2026-12-02 18:00", "updated_at": 100.0,
+                "active_workspace": "2",
+                "windows": [
+                    {"class": "kitty", "initialClass": "kitty", "process": "kitty", "title": "projA", "workspace": "1",
+                     "floating": False, "fullscreen": 0, "at": [0, 0], "size": [900, 900], "cwd": dir_a, "launch_cmd": ["kitty", "--directory", dir_a], "app_label": "Kitty"},
+                    {"class": "kitty", "initialClass": "kitty", "process": "kitty", "title": "projB", "workspace": "2",
+                     "floating": False, "fullscreen": 0, "at": [0, 0], "size": [900, 900], "cwd": dir_b, "launch_cmd": ["kitty", "--directory", dir_b], "app_label": "Kitty"},
+                ],
+                "environment": {},
+            },
+            "tes": {
+                "slug": "tes", "name": "tes", "saved_at": "2026-12-02 12:00", "updated_at": 90.0,
+                "active_workspace": "1", "windows": [], "environment": {},
+            },
+        }
+        storage.save_json(state_file, seeded, mode=0o600)
+
+        with replaced(ws, STATE_FILE=state_file):
+            # Direct bare name route ("ruang kerja tempur" / "sesi tempur")
+            assert brain._route("ruang kerja tempur") == ("restore_workspace_session", {"name": "tempur", "replace": False})
+            assert brain._route("sesi tempur") == ("restore_workspace_session", {"name": "tempur", "replace": False})
+            # Half-command delete & delete-all routes
+            assert brain._route("hapus ruang kerja") == ("delete_workspace_session", {"name": ""})
+            assert brain._route("hapus semua ruang kerja") == ("delete_workspace_session", {"name": "semua"})
+
+            # Smart scored matching: 2 live terminals already in their matching cwd & workspace stay untouched (0 moves!)
+            live_terms = [
+                {"address": "0xk2", "mapped": True, "class": "kitty", "initialClass": "kitty", "title": "projB", "pid": 202,
+                 "workspace": {"id": 2, "name": "2"}, "floating": False, "fullscreen": 0, "at": [0, 0], "size": [900, 900]},
+                {"address": "0xk1", "mapped": True, "class": "kitty", "initialClass": "kitty", "title": "projA", "pid": 201,
+                 "workspace": {"id": 1, "name": "1"}, "floating": False, "fullscreen": 0, "at": [0, 0], "size": [900, 900]},
+            ]
+            dispatches = []
+            with replaced(ws, _terminal_cwd=lambda pid: {201: dir_a, 202: dir_b}.get(pid, ""),
+                          _get_brightness=lambda: None, _get_power_profile=lambda: ""), \
+                 replaced(ws.ld,
+                          _hypr_json=lambda q: live_terms if q == "clients" else {"id": 2, "name": "2"},
+                          _active_workspace=lambda: "2",
+                          _process_name=lambda pid: "kitty",
+                          get_volume=lambda: None,
+                          dispatch=lambda *a: dispatches.append(a) or True):
+                reply = ws.restore_workspace_session("tempur", replace=False)
+            assert not any(d[0] == "movetoworkspacesilent" for d in dispatches), dispatches
+            assert "sudah di posisinya" in reply, reply
+
+            # Background settler rescues a newly spawned app pulled to wrong workspace (e.g. firefox -> WS 1 instead of 2)
+            settle_dispatches = []
+            new_ff = {"address": "0xff9", "mapped": True, "class": "firefox", "initialClass": "firefox", "title": "Firefox",
+                      "pid": 303, "workspace": {"id": 1, "name": "1"}, "floating": False, "fullscreen": 0, "at": [0, 0], "size": [1900, 1000]}
+            with replaced(ws.time, sleep=lambda _s: None), \
+                 replaced(ws.ld,
+                          _hypr_json=lambda q: [new_ff] if q == "clients" else {"id": 1, "name": "1"},
+                          _active_workspace=lambda: "1",
+                          _process_name=lambda pid: "firefox",
+                          dispatch=lambda *a: settle_dispatches.append(a) or True):
+                settled = ws._settle_spawned_windows(
+                    [{"class": "firefox", "initialClass": "firefox", "process": "firefox", "workspace": "2", "floating": False}],
+                    before_addrs={"0xold"},
+                    active_ws="2",
+                    timeout=1.0,
+                )
+            assert settled == 1 and ("movetoworkspacesilent", "2,address:0xff9") in settle_dispatches, (settled, settle_dispatches)
+            assert ("workspace", "2") in settle_dispatches, settle_dispatches
+
+            # Half-command delete -> reply "semua" -> confirm -> all deleted
+            safety.cancel()
+            ask = ws.delete_workspace_session("")
+            assert "mana yang mau dihapus" in ask and "tempur" in ask, ask
+            guard_all = ws.answer_about_session("semua")
+            assert guard_all and "MENUNGGU_KONFIRMASI" in guard_all, guard_all
+            done_all = safety.confirm()
+            assert "Semua 2 ruang kerja tersimpan sudah dihapus" in done_all, done_all
+            assert storage.load_json(state_file, {}) == {}
+
+    # 4. App menu launcher (start_digidaw.sh + hud_server.open_window_blocking) opens HUD on active workspace
+    launcher = (Path(__file__).resolve().parents[1] / "start_digidaw.sh").read_text(encoding="utf-8")
+    assert "hud_server.py" in launcher and "--open" in launcher and "--background" in launcher
+    moved, focused = [], []
+    existing_hud = {"hwnd": "0xhud2", "title": "DIGIDAW HUD", "class": "chrome-127.0.0.1__-Digidaw", "workspace": "2"}
+    with replaced(hud_server, _server=object()), \
+         replaced(window_manager, _windows=lambda: [existing_hud], _force_foreground=lambda h: focused.append(h)), \
+         replaced(ld,
+                  _hypr_json=lambda q: {"id": 1, "name": "1"} if q == "activeworkspace" else [],
+                  dispatch=lambda *a: moved.append(a) or True):
+        assert hud_server.open_window_blocking(wait_server=0.1) is True
+    assert ("movetoworkspacesilent", "1,address:0xhud2") in moved and focused == ["0xhud2"], (moved, focused)
+
+
 if __name__ == "__main__":
     for fn in (
         test_capture_skips_digidaw_and_special_and_captures_cwd,
@@ -466,6 +715,8 @@ if __name__ == "__main__":
         test_interactive_followup_hearing_and_aec_short_frame,
         test_floating_terminal_and_commands_window,
         test_local_piper_primary_engine_offline,
+        test_agenda_notes_open_and_active_workspace_placement,
+        test_silent_mode_varied_replies_workspace_optimizations_and_launcher,
     ):
         fn()
         print(f"  ✓ {fn.__name__}")

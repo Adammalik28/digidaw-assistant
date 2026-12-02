@@ -515,7 +515,89 @@ def exclaimed(said: str, just_answered: bool = False) -> str:
                                 f"Yang tadi keliru, {T}? Bilang saja yang benar."]))
     return _pronouns(_pick([f"Ada apa, {T}?", f"Kenapa, {T}?", f"Iya, {T}? Ada apa?", f"Ada yang bisa aku bantu, {T}?", f"Ada masalah, {T}?"]))
 
+def _ws_env_clean(summary: str) -> str:
+    """Turn technical power profile tokens into smooth Indonesian for spoken workspace replies."""
+    s = summary.replace("daya balanced", "daya seimbang").replace("daya power-saver", "daya hemat").replace("daya performance", "daya performa")
+    return s.replace("; ", ", ")
+
+
+def _ws_restored(m):
+    name, detail = m[1], _ws_env_clean(m[2])
+    return _pick([
+        "ruang kerja {x} sudah siap: {d}.",
+        "beres, ruang kerja {x} sudah dipulihkan — {d}.",
+        "ruang kerja {x} aktif kembali: {d}.",
+        "sip, sesi {x} sudah dibuka: {d}.",
+        "oke, ruang kerja {x} sudah tertata: {d}.",
+        "ruang kerja {x} berhasil dipulihkan: {d}.",
+    ], x=name, d=detail)
+
+
+def _ws_saved(m):
+    name, verb, detail = m[1], m[2].lower(), m[3]
+    if verb == "diperbarui":
+        return _pick([
+            "ruang kerja {x} sudah diperbarui: {d}.",
+            "beres, isi ruang kerja {x} sudah di-update: {d}.",
+            "sip, snapshot {x} sudah diperbarui: {d}.",
+            "ruang kerja {x} sudah saya perbarui: {d}.",
+        ], x=name, d=detail)
+    return _pick([
+        "ruang kerja {x} sudah tersimpan: {d}.",
+        "beres, ruang kerja {x} saya simpan: {d}.",
+        "sip, sesi {x} sudah direkam: {d}.",
+        "oke, ruang kerja {x} siap dipakai lagi kapan saja: {d}.",
+        "ruang kerja {x} sudah masuk daftar simpanan: {d}.",
+    ], x=name, d=detail)
+
+
+def _ws_deleted(m):
+    name = m[1]
+    return _pick([
+        "ruang kerja {x} sudah dihapus.",
+        "beres, ruang kerja {x} sudah saya hapus.",
+        "sip, sesi {x} sudah dibuang dari daftar.",
+        "oke, ruang kerja {x} sudah tidak ada lagi.",
+        "ruang kerja {x} berhasil dihapus.",
+    ], x=name)
+
+
+def _kb_light(m):
+    act = m[1].lower()
+    if "mati" in act:
+        if "sudah mati" in act:
+            return _pick(["lampu keyboard memang sudah mati.", "lampu keyboard-nya dari tadi sudah mati.", "sudah padam kok lampu keyboard-nya."])
+        return _pick(["lampu keyboard sudah dimatikan.", "oke, lampu keyboard mati.", "beres, lampu keyboard saya matikan.",
+                      "lampu keyboard padam dulu ya.", "sudah, lampu keyboard dimatikan."])
+    if "sudah menyala" in act:
+        return _pick(["lampu keyboard memang sudah menyala.", "lampu keyboard-nya sudah nyala kok.", "sudah menyala dari tadi lampu keyboard-nya."])
+    return _pick(["lampu keyboard sudah menyala.", "oke, lampu keyboard nyala lagi.", "beres, lampu keyboard saya hidupkan.",
+                  "lampu keyboard sudah saya nyalakan.", "sip, lampu keyboard nyala."])
+
+
+def _power_mode(m):
+    mode = m[1].strip()
+    return _pick([
+        "mode daya sekarang {m}.",
+        "siap, laptop masuk mode {m}.",
+        "beres, daya diatur ke mode {m}.",
+        "oke, sekarang pakai mode daya {m}.",
+        "mode daya sudah berpindah ke {m}.",
+        "sip, daya laptop disetel {m}.",
+    ], m=mode)
+
+
+def _sound_mute(m):
+    muted = m[1].lower() == "dimatikan"
+    if muted:
+        return _pick(["suaranya saya bisukan.", "oke, suara dimatikan.", "beres, audio di-mute dulu.",
+                      "suara sudah saya senyapkan.", "sip, suara mati dulu ya.", "audio dibisukan."])
+    return _pick(["suara sudah nyala lagi.", "oke, suara dinyalakan kembali.", "beres, audio aktif lagi.",
+                  "suaranya sudah kembali terdengar.", "sip, audio tidak dibisukan lagi.", "suara aktif lagi."])
+
+
 REWRITES = [(re.compile(p + rf",? ?(?:{re.escape(T)})?[.?]?$", re.IGNORECASE), fn) for p, fn in [
+    (r"^Lampu keyboard (saya matikan|sudah mati|saya nyalakan lagi|saya nyalakan|sudah menyala)", _kb_light),
     (r"^(Lampu(?: [\w ]+?)?) sekarang (.+?)", _lamp_colour),
     (r"^(Lampu(?: [\w ]+?)?) menyala", _lamp_on),
     (r"^(Lampu(?: [\w ]+?)?) dimatikan", _lamp_off),
@@ -555,12 +637,21 @@ REWRITES = [(re.compile(p + rf",? ?(?:{re.escape(T)})?[.?]?$", re.IGNORECASE), f
                                                 "HUD disembunyikan dulu."])),
     (r"^Menampilkan daftar perintah lengkap Digidaw", lambda m: _pick(["ini daftar perintah lengkapnya.", "daftar perintah sudah muncul.",
                                                                        "ini panduan perintahnya.", "daftar perintahnya sudah di layar.",
-                                                                       "silakan, ini semua perintahnya."])),
+                                                                       "silakan, ini semua perintahnya.", "daftar perintah sudah terbuka.",
+                                                                       "ini kumpulan perintah Digidaw.", "daftar perintah siap dilihat."])),
     (r"^Daftar perintah sudah saya tutup", lambda m: _pick(["daftar perintah sudah ditutup.", "oke, daftar perintahnya aku tutup.", "beres, jendela perintah ditutup.",
-                                                            "daftar perintah saya tutup."])),
+                                                            "daftar perintah saya tutup.", "sip, jendela daftar perintah sudah tertutup."])),
+    (r"^(?:Membuka|Menampilkan) pengelola catatan", lambda m: _pick(["catatannya sudah saya buka.", "ini pengelola catatannya.", "jendela catatan sudah di layar.",
+                                                                     "silakan, catatannya sudah siap.", "pengelola catatan sudah terbuka.",
+                                                                     "ini catatan-catatannya.", "jendela catatan sudah muncul.", "catatannya sudah tampil."])),
     (r"^Saya tetap mendengarkan", lambda m: _pick(["saya tetap mendengarkan.", "tetap saya dengarkan kok.", "saya tetap dengar.", "aku masih mendengarkan."])),
-    (r"^Saya (?:mendengarkan lagi|sudah mendengarkan|aktif dan mendengarkan)", lambda m: _pick(["aku dengar lagi.", "oke, siap mendengarkan lagi.", "iya, aku sudah aktif kok.",
-                                                                                               "aku kembali mendengarkan.", "siap, aku dengar.", "aku aktif lagi."])),
+    (r"^Saya sudah mendengarkan", lambda m: _pick(["saya sudah aktif kok.", "tenang, saya sudah mendengarkan dari tadi.", "iya, saya sudah aktif dan siap.",
+                                                   "sudah aktif kok, ada yang bisa dibantu?", "saya memang sedang menyimak."])),
+    (r"^Saya (?:mendengarkan lagi|aktif dan mendengarkan)", lambda m: _pick(["siap, saya aktif lagi.", "saya kembali mendengarkan.", "kembali siaga, silakan.",
+                                                                            "oke, saya aktif kembali.", "hadir, ada yang mau dikerjakan?",
+                                                                            "siap mendengarkan lagi.", "saya sudah aktif, silakan bicara.",
+                                                                            "aku kembali menyimak.", "aktif lagi, ada yang bisa dibantu?",
+                                                                            "siap, telinga pasang penuh lagi."])),
     (r"^Pemutar YouTube ditutup", lambda m: _pick(["pemutarnya sudah ditutup.", "oke, YouTube-nya saya tutup.", "pemutar YouTube ditutup.",
                                                    "YouTube-nya sudah saya tutup."])),
     (r"^Lagu berikutnya", _next_song),
@@ -620,16 +711,46 @@ REWRITES = [(re.compile(p + rf",? ?(?:{re.escape(T)})?[.?]?$", re.IGNORECASE), f
     (r"^Screenshot tersimpan di folder (\w+)( dan sudah disalin ke clipboard)?",
      lambda m: _pick(["screenshot tersimpan di {f}{c}.", "sudah saya ambil, tersimpan di folder {f}{c}.", "screenshot-nya ada di folder {f}{c}.",
                       "layar sudah saya potret, tersimpan di {f}{c}."], f=m[1], c=", sudah disalin juga" if m[2] else "")),
-    (r"^Agenda saya buka", lambda m: _pick(["agenda saya buka.", "ini agendanya.", "agenda sudah terbuka.", "agendanya sudah di layar."])),
+    (r"^Agenda saya buka", lambda m: _pick(["agenda saya buka.", "ini agendanya.", "agenda sudah terbuka.", "agendanya sudah di layar.",
+                                           "ini daftar agendanya.", "jendela agenda sudah siap.", "kalender agendanya sudah terbuka.",
+                                           "agenda sudah muncul di layar."])),
     (r"^Belum ada acara yang tercatat", lambda m: _pick(["belum ada acara yang tercatat.", "masih kosong, belum ada acara.", "belum ada acara apa pun.",
                                                          "acaranya masih kosong."])),
     (r"^Ada (\d+) acara, terdekat (.+?)", lambda m: _pick(["ada {n} acara, terdekat {x}.", "{n} acara tercatat, yang terdekat {x}.",
-                                                            "ada {n} acara, paling dekat {x}."], n=m[1], x=m[2])),
-    (r"^Agenda saya tutup", lambda m: _pick(["agenda saya tutup.", "agendanya sudah ditutup.", "beres, agenda ditutup.", "agenda sudah tertutup."])),
+                                                            "ada {n} acara, paling dekat {x}.", "total {n} acara, yang paling dekat {x}."], n=m[1], x=m[2])),
+    (r"^Agenda saya tutup", lambda m: _pick(["agenda saya tutup.", "agendanya sudah ditutup.", "beres, agenda ditutup.", "agenda sudah tertutup.",
+                                            "jendela agenda sudah saya tutup.", "sip, agenda ditutup."])),
+    (r"^Ruang kerja (.+?) dipulihkan(?:, " + re.escape(T) + r")?: (.+?)", _ws_restored),
+    (r"^Ruang kerja (.+?) sudah (disimpan|diperbarui)(?:, " + re.escape(T) + r")?: (.+?)", _ws_saved),
+    (r"^Ruang kerja (.+?) sudah dihapus", _ws_deleted),
+    (r"^Semua (\d+) ruang kerja tersimpan sudah dihapus",
+     lambda m: _pick(["semua {n} ruang kerja tersimpan sudah dihapus.", "beres, {n} ruang kerja sudah dibersihkan semuanya.",
+                      "oke, seluruh {n} ruang kerja tersimpan sudah saya hapus."], n=m[1])),
+    (r"^Suara (dimatikan|dinyalakan kembali)", _sound_mute),
+    (r"^Mode daya sekarang (.+?)", _power_mode),
+    (r"^Suara sekarang keluar lewat (.+?)",
+     lambda m: _pick(["audio pindah ke {x}.", "suara sekarang lewat {x}.", "beres, keluaran suara pakai {x}.",
+                      "oke, suara diarahkan ke {x}."], x=m[1])),
+    (r"^Tersambung ke Wi-?Fi (.+?)",
+     lambda m: _pick(["sudah tersambung ke Wi-Fi {x}.", "sip, nyambung ke {x}.", "oke, sudah konek ke Wi-Fi {x}.",
+                      "berhasil terhubung ke {x}."], x=m[1])),
+    (r"^Sudah diklik", lambda m: _pick(["sudah diklik.", "beres, sudah saya klik.", "oke, diklik.", "sip, sudah diklik."])),
+    (r"^Pindah ke workspace kosong", lambda m: _pick(["masuk ke workspace kosong.", "sudah di ruang kosong.", "oke, ini workspace kosong.",
+                                                      "pindah ke workspace kosong, silakan."])),
+    (r"^Anda sudah di workspace (\d+)", lambda m: _pick(["kita memang sudah di workspace {n}.", "sekarang sudah di workspace {n} kok.",
+                                                        "sudah berada di workspace {n}."], n=m[1])),
+    (r"^(.+?) dimaksimalkan", lambda m: _pick(["{x} sudah dimaksimalkan.", "beres, {x} dibesarkan penuh.", "{x} sudah penuh di layar.",
+                                               "oke, {x} dimaksimalkan."], x=page_name(m[1]))),
+    (r"^(.+?) ditampilkan layar penuh", lambda m: _pick(["{x} sekarang layar penuh.", "oke, {x} masuk mode layar penuh.",
+                                                         "beres, {x} sudah fullscreen."], x=page_name(m[1]))),
+    (r"^(.+?) dikembalikan", lambda m: _pick(["{x} kembali ke ukuran normal.", "oke, ukuran {x} dikembalikan.", "beres, {x} normal lagi."], x=page_name(m[1]))),
+    (r"^(.+?) dipindah ke (kiri|kanan) layar", lambda m: _pick(["{x} saya geser ke {s} layar.", "beres, {x} di sisi {s}.",
+                                                                "oke, {x} sudah di sebelah {s}."], x=page_name(m[1]), s=m[2])),
     (r"^Musik akan saya hentikan dalam (.+?)",
      lambda m: _pick(["musik akan saya hentikan dalam {t}.", "{t} lagi musiknya saya hentikan.", "oke, musiknya berhenti sendiri dalam {t}.",
                       "nanti setelah {t} musiknya saya matikan.", "baik, musik saya hentikan {t} lagi."], t=m[1])),
-    (r"^Pengelola skrip saya buka", lambda m: _pick(["pengelola skrip saya buka.", "ini pengelola skripnya.", "pengelola skrip sudah terbuka."])),
+    (r"^Pengelola skrip saya buka", lambda m: _pick(["pengelola skrip saya buka.", "ini pengelola skripnya.", "pengelola skrip sudah terbuka.",
+                                                     "jendela pengelola skrip sudah di layar.", "silakan, daftar skripnya sudah siap."])),
     (r"^Rutinitas (\w+) sudah jalan", lambda m: _pick(["rutinitas {x} sudah jalan.", "mode {x} sudah berjalan.", "rutinitas {x} sudah saya jalankan.",
                                                        "semua langkah mode {x} sudah jalan."], x=m[1])),
     (r"^Tidak ada aplikasi '(.+?)' yang sedang berjalan",
@@ -1433,7 +1554,11 @@ def warm_phrases() -> list[str]:
                 f"Mikrofon sistem dinyalakan kembali, {T}.",
                 f"Mode jangan ganggu aktif. Notifikasi disenyapkan, {T}.", f"Mode jangan ganggu dimatikan, {T}.",
                 f"Menampilkan HUD, {T}.", f"HUD saya sembunyikan, {T}.",
+                f"Membuka pengelola catatan, {T}.", f"Agenda saya buka, {T}.", f"Agenda saya tutup, {T}.",
                 f"Menampilkan daftar perintah lengkap Digidaw, {T}.", f"Daftar perintah sudah saya tutup, {T}.",
+                f"Suara dimatikan, {T}.", f"Suara dinyalakan kembali, {T}.",
+                f"Lampu keyboard saya matikan, {T}.", f"Lampu keyboard saya nyalakan, {T}.",
+                f"Mode daya sekarang hemat, {T}.", f"Mode daya sekarang seimbang, {T}.", f"Mode daya sekarang performa, {T}.",
                 f"Pemutar YouTube ditutup, {T}.", f"Lagu berikutnya, {T}.", f"Lagu sebelumnya, {T}.",
                 f"Memutar ulang dari awal, {T}.", f"Iklan dilewati, {T}.", f"Tidak ada media yang sedang diputar, {T}.",
                 f"Layar saya nyalakan, {T}.", f"Layar saya matikan, {T}.",
@@ -1500,6 +1625,11 @@ def warm_phrases() -> list[str]:
              "Jangan lupa berdiri dan meregangkan badan sebentar.", "Sudah lama duduk. Minum dulu sebentar, biar tetap segar.",
              "Awal pekan, semoga minggunya lancar.", "Senin lagi. Semangat untuk minggu ini.", "Sudah Jumat malam, waktunya sedikit santai.",
              "Selamat berakhir pekan.", "Akhir pekan, semoga bisa istirahat cukup."]
+    try:
+        import core
+        told += list(core.DigidawCore.PAUSE_REPLIES)
+    except Exception:
+        pass
     try:
         import everyday
         told += everyday.warm_phrases()

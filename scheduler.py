@@ -32,6 +32,8 @@ class _Job:
     runs: int = field(compare=False, default=0)
     last_run: float = field(compare=False, default=0.0)
     last_error: str = field(compare=False, default="")
+    consecutive_errors: int = field(compare=False, default=0)
+    backoff_until: float = field(compare=False, default=0.0)
 
 
 _lock = threading.RLock()
@@ -133,9 +135,23 @@ def _run_job(job: _Job) -> None:
     try:
         job.fn()
         job.last_error = ""
+        job.consecutive_errors = 0
+        job.backoff_until = 0.0
     except Exception as e:
         job.last_error = f"{type(e).__name__}: {e}"
-        print(f"[scheduler:{job.name}] {e}")
+        job.consecutive_errors += 1
+        if job.consecutive_errors <= 3 or job.consecutive_errors % 10 == 0:
+            print(f"[scheduler:{job.name}] {e}")
+        # Circuit-breaker exponential backoff for repeatedly failing recurring jobs (prevents log floods & CPU spin)
+        if job.interval is not None and job.consecutive_errors >= 3:
+            extra = min(300.0, job.interval * (2 ** min(job.consecutive_errors - 2, 5)))
+            with _lock:
+                target = time.monotonic() + extra
+                job.backoff_until = target
+                if not job.cancelled and job.due < target:
+                    job.due = target
+                    heapq.heapify(_heap)
+                    _wake.notify_all()
     finally:
         job.runs += 1
         job.last_run = time.monotonic()
@@ -236,6 +252,7 @@ def jobs() -> list[dict[str, Any]]:
                 "async_io": j.async_io,
                 "runs": j.runs,
                 "last_error": j.last_error,
+                "consecutive_errors": j.consecutive_errors,
             }
             for j in sorted(_by_name.values(), key=lambda x: x.name)
             if not j.cancelled

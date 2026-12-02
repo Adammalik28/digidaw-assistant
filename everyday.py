@@ -932,19 +932,23 @@ def small_talk(kind: str, said: str = "") -> str:
     options = [
         f"Halo, {T}.",
         f"Hai, {T}. Bagaimana harinya?",
-        f"Halo, {T}, aku dengar.",
+        f"Halo, {T}, saya dengar.",
         "Halo, ada yang mau dikerjakan?",
-        f"Iya, aku di sini, {T}.",
+        f"Iya, saya di sini, {T}.",
         f"Ya, {T}?",
         f"Hai, {T}. Ada yang bisa dibantu?",
         f"Halo, {T}. Lagi santai atau mau mulai sesuatu nih?",
     ]
     if 4 <= hour < 11:
-        options += [f"Pagi, {T}. Ada rencana apa hari ini?"]
+        options += [f"Pagi, {T}. Ada rencana apa hari ini?", f"Selamat pagi, {T}. Siap memulai hari?"]
+    elif 11 <= hour < 15:
+        options += [f"Siang, {T}. Semuanya lancar hari ini?", f"Halo siang, {T}. Ada yang bisa saya bantu?"]
     elif 15 <= hour < 18:
-        options += [f"Sore, {T}. Bagaimana jalannya hari ini?"]
+        options += [f"Sore, {T}. Bagaimana jalannya hari ini?", f"Selamat sore, {T}. Masih lanjut kerja atau mulai santai?"]
+    elif 18 <= hour < 22:
+        options += [f"Malam, {T}. Ada yang perlu saya siapkan?", f"Selamat malam, {T}. Bagaimana hari ini?"]
     elif late:
-        options += [f"Halo, {T}. Masih terjaga malam ini, ya?"]
+        options += [f"Halo, {T}. Masih terjaga malam ini, ya?", f"Masih lembur ya, {T}? Saya siap bantu."]
     return persona._pick(options)
 
 

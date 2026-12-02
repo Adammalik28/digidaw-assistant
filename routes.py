@@ -575,10 +575,10 @@ EVERYDAY = [
     (r"(?:tambah|tambahkan)(?: ke)? catatan (.{2,300})", lambda m: ("append_to_last_note", {"content": m[1], "show": False})),
     (r"(?:baca|bacakan)(?: lagi)? catatan(?: (?:terakhir|saya|ku|tadi))?|catatan terakhir(?: saya)?(?: apa)?|apa catatan (?:terakhir|tadi)(?: saya)?",
      lambda m: ("read_last_note", {})),
-    (r"catatan (?:saya|ku)(?: apa saja| apa aja)?|(?:daftar|lihat|cek) catatan(?: saya)?|ada catatan apa(?: saja| aja)?", lambda m: ("list_notes", {})),
-    (r"(?:buka|tampilkan|lihat) (?:pengelola |manajer |jendela |aplikasi )?catatan(?:ku)?(?: (?:yang )?(?:terakhir|saya|tadi|ku))?|"
+    (r"catatan (?:saya|ku)(?: apa saja| apa aja)?|cek catatan(?: saya|ku)?|ada catatan apa(?: saja| aja)?", lambda m: ("list_notes", {})),
+    (r"(?:buka|bukakan|tampilkan|perlihatkan|tunjukkan|tunjukin|lihat|liat) (?:(?:daftar|list|halaman|pengelola|manajer|jendela|aplikasi|panel|menu) )?catatan(?:ku)?(?: (?:yang )?(?:terakhir|saya|tadi|ku))?|"
      r"(?:buka|kelola) catatan(?:ku)?(?: (?:saya|ku))?|"
-     r"(?:pengelola|manajer|jendela|aplikasi) catatan(?:ku)?", lambda m: ("open_last_note", {})),
+     r"(?:daftar|list|halaman|pengelola|manajer|jendela|aplikasi|panel|menu) catatan(?:ku)?(?: (?:saya|ku))?", lambda m: ("open_last_note", {})),
     (r"(?:hapus|buang) catatan(?: (?:terakhir|tadi|ini))?", lambda m: ("delete_last_note", {})),
     (r"(?:catat|catatkan|tulis catatan|buat catatan|bikin catatan)(?: ini| bahwa| kalau)? (.{2,300})", lambda m: ("write_note", {"content": m[1], "show": False})),
     # ── deadlines & proactive memory ──
@@ -1006,7 +1006,14 @@ SYSTEM = [
      lambda m: ("get_battery", {})),
     (r"(?:tambah(?:kan)?|jadwalkan|catat|buat)(?:kan)? agenda (?:baru )?(.+)",
      lambda m: ("add_event", {})),
-    (r"(?:ada )?agenda apa (?:saja )?(?:hari ini|besok|nanti)|(?:lihat|cek|baca|tampilkan|daftar) agenda(?: (?:hari ini|saya))?",
+    (r"(?:buka|bukakan|tampilkan|perlihatkan|tunjukkan|tunjukin|lihat|liat) (?:(?:halaman|daftar|list|jendela|aplikasi|pengelola|manajer|panel|menu|tampilan|layar) )?(?:agenda|jadwal)(?:\s?(?:saya|ku|aku|digidaw))?|"
+     r"(?:daftar|list|halaman|jendela|pengelola|manajer|menu|panel|aplikasi) (?:agenda|jadwal)(?:\s?(?:saya|ku|aku|digidaw))?|"
+     r"(?:buka|bukakan|tampilkan|perlihatkan|lihat|liat) (?:(?:halaman|daftar|jendela) )?kalender(?: (?:saya|ku|aku|agenda|digidaw))?",
+     lambda m: ("open_agenda_page", {})),
+    (r"(?:tutup|sembunyikan) (?:(?:halaman|daftar|list|jendela|aplikasi|pengelola|manajer|panel|menu) )?(?:agenda|jadwal)(?:\s?(?:saya|ku|aku|digidaw))?",
+     lambda m: ("close_agenda_page", {})),
+    (r"(?:ada )?agenda apa (?:saja )?(?:hari ini|besok|nanti)|(?:cek|baca|bacakan|sebutkan) agenda(?: (?:hari ini|besok|lusa|minggu ini|bulan ini|saya))?|"
+     r"(?:lihat|tampilkan|daftar) agenda (?:hari ini|besok|lusa|minggu ini|bulan ini)",
      lambda m: ("list_events", {})),
     (r"(?:cek |lihat |tampilkan |sebutkan |coba cek )?(?:ada )?(?:jendela|aplikasi|window) apa saja(?: yang)? (?:terbuka|sedang terbuka|dibuka|berjalan|jalan)(?: sekarang)?|"
      r"(?:daftar|list) (?:jendela|window)(?: yang terbuka)?", lambda m: ("list_windows", {})),
@@ -1231,6 +1238,11 @@ WORKSPACE_SESSIONS = [
      lambda m: ("restore_workspace_session", {"name": "", "replace": False})),
     (rf"(?:simpan|simpen|save|rekam|buat snapshot) (?:{_WS_NOUN}|ruang(?:an)?|workspace)(?: ini| sekarang)?(?: (?:sebagai|dengan nama|jadi|namanya|untuk|buat))?",
      lambda m: ("save_workspace_session", {"name": ""})),
+    (rf"(?:hapus|buang|delete|bersihkan|kosongkan) (?:semua|seluruh) (?:{_WS_NOUN}|ruang kerja)(?: yang tersimpan| tersimpan| saya|ku)?|"
+     rf"(?:kosongkan|bersihkan) (?:{_WS_NOUN}|daftar ruang kerja)(?: saya|ku)?",
+     lambda m: ("delete_workspace_session", {"name": "semua"})),
+    (rf"(?:hapus|buang|delete) {_WS_NOUN}(?: saya|ku)?",
+     lambda m: ("delete_workspace_session", {"name": ""})),
     (rf"(?:apa )?isi {_WS_NOUN} (.{{1,40}}?)(?: apa(?: saja| aja)?)?|"
      rf"(?:detail|rincian|cek) {_WS_NOUN} (.{{1,40}})",
      lambda m: ("describe_workspace_session", {"name": (m[1] or m[2]).strip()})),
@@ -1242,6 +1254,9 @@ WORKSPACE_SESSIONS = [
      lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": True})),
     (rf"{_WS_OPEN_VERB} {_WS_NOUN}(?: bernama| namanya)? (.{{1,40}})",
      lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})),
+    (rf"(?:{_WS_NOUN}) (.{{1,40}})",
+     lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})
+     if workspace_sessions.is_saved_session(m[1]) else None),
     (r"(?:jalankan|jalanin|pulihkan|aktifkan|aktifin) (.{1,40})",
      lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})
      if workspace_sessions.is_saved_session(m[1]) and not pc_control.is_my_script(m[1]) else None),

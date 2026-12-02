@@ -22,6 +22,7 @@ HISTORY_TYPES = {"user", "digidaw", "tool", "alert"}
 
 _subscribers: list[queue.Queue] = []
 _lock = threading.Lock()
+_sub_wake = threading.Event()
 _command = threading.local()
 
 
@@ -62,6 +63,7 @@ def subscribe() -> queue.Queue:
     q = queue.Queue(maxsize=500)
     with _lock:
         _subscribers.append(q)
+    _sub_wake.set()
     return q
 
 
@@ -73,3 +75,13 @@ def unsubscribe(q: queue.Queue):
 
 def has_subscribers() -> bool:
     return bool(_subscribers)
+
+
+def wait_for_subscriber(timeout: float = 5.0) -> bool:
+    """Sleep efficiently until a HUD/mobile subscriber connects or `timeout` elapses."""
+    if _subscribers:
+        return True
+    _sub_wake.clear()
+    if _subscribers:
+        return True
+    return _sub_wake.wait(timeout)

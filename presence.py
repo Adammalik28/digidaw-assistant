@@ -332,9 +332,15 @@ def _watch_linux():
                     pass                     # no permission (not in the "input" group): this device isn't watched
             _watching = bool(fds)
         try:
-            ready = select.select(list(fds.values()), [], [], 0)[0] if fds else []
+            # Block in kernel select() for up to POLL_SECONDS: instant wakeup on input, zero busy polling
+            if fds:
+                ready = select.select(list(fds.values()), [], [], POLL_SECONDS)[0]
+            else:
+                ready = []
+                time.sleep(POLL_SECONDS)
         except (OSError, ValueError):
             ready, rescan = [], 0
+            time.sleep(0.5)
         for fd in ready:
             try:
                 while os.read(fd, 4096):     # only *that* there was input matters, so the events are dropped
@@ -343,8 +349,7 @@ def _watch_linux():
                 pass
             except OSError:
                 rescan = 0                   # unplugged
-        _step(now, bool(ready))
-        time.sleep(POLL_SECONDS)
+        _step(time.time(), bool(ready))
 
 
 def start():

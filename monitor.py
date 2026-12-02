@@ -127,8 +127,11 @@ def check_bluetooth_trigger(announce, current_bt="AUTO", state: dict | None = No
 
 def start(announce):
     """announce(text, level) is called for every alert (speaks + shows on the HUD)."""
-    if config.PROACTIVE_ALERTS:
-        threading.Thread(target=_loop, args=(announce,), daemon=True, name="digidaw-monitor").start()
+    if not config.PROACTIVE_ALERTS:
+        return
+    import scheduler
+    step = _make_step(announce)
+    scheduler.every("system-monitor", config.MONITOR_INTERVAL, step, async_io=True)
 
 
 def _top_process(by: str) -> str:
@@ -164,58 +167,65 @@ def _remaining(battery) -> str:
     return f", perkiraan sisa {hours} jam {minutes} menit" if hours else f", perkiraan sisa {minutes} menit"
 
 
-def _loop(announce):
-    last_plugged = None
-    alerted_levels: set[int] = set()
-    start = psutil.sensors_battery()
-    # already plugged in and (almost) full when Digidaw starts: this charge was announced before
-    full_announced = bool(start and start.power_plugged and start.percent >= 95)
-    cpu_high = ram_high = cpu_hot = fan_warm = 0
-    last_cpu_alert = last_ram_alert = last_hot_alert = 0.0
-    last_ram_level = 0.0
-    disk_alerted = False
+def _make_step(announce):
+    """Create a stateful single-tick monitor runner (shared by scheduler.every and legacy _loop)."""
+    start_bat = psutil.sensors_battery()
+    st = {
+        "last_plugged": None,
+        "alerted_levels": set(),
+        # already plugged in and (almost) full when Digidaw starts: this charge was announced before
+        "full_announced": bool(start_bat and start_bat.power_plugged and start_bat.percent >= 95),
+        "cpu_high": 0,
+        "ram_high": 0,
+        "cpu_hot": 0,
+        "fan_warm": 0,
+        "last_cpu_alert": 0.0,
+        "last_ram_alert": 0.0,
+        "last_hot_alert": 0.0,
+        "last_ram_level": 0.0,
+        "disk_alerted": False,
+    }
     psutil.cpu_percent(None)
 
-    while True:
-        time.sleep(config.MONITOR_INTERVAL)
+    def _step():
         try:
             battery = psutil.sensors_battery()
             if battery:
                 pct = battery.percent
-                if last_plugged is not None and battery.power_plugged != last_plugged:
+                if st["last_plugged"] is not None and battery.power_plugged != st["last_plugged"]:
                     if battery.power_plugged:
                         announce(f"Pengisi daya terhubung. Baterai {pct:.0f} persen, {T}.", "info")
-                        alerted_levels.clear()
-                        full_announced = pct >= 95       # plugged in when already full: nothing to announce
+                        st["alerted_levels"].clear()
+                        st["full_announced"] = pct >= 95       # plugged in when already full: nothing to announce
                     else:   # the estimate isn't settled yet at this moment ("968 jam"): only the percentage
                         announce(f"Pengisi daya dicabut. Baterai {pct:.0f} persen, {T}.", "info")
-                        full_announced = False
-                last_plugged = battery.power_plugged
+                        st["full_announced"] = False
+                st["last_plugged"] = battery.power_plugged
                 if not battery.power_plugged:
                     for level in BATTERY_LEVELS:
-                        if pct <= level and level not in alerted_levels:
-                            alerted_levels.update(l for l in BATTERY_LEVELS if l >= level)
+                        if pct <= level and level not in st["alerted_levels"]:
+                            st["alerted_levels"].update(l for l in BATTERY_LEVELS if l >= level)
                             announce(f"Peringatan, {T}: baterai tinggal {pct:.0f} persen{_remaining(battery)}. "
                                      "Sebaiknya segera sambungkan pengisi daya.", "warning")
                             break
-                elif pct >= 100 and not full_announced:
-                    full_announced = True
+                elif pct >= 100 and not st["full_announced"]:
+                    st["full_announced"] = True
                     announce(f"Baterai sudah terisi penuh, {T}.", "info")
 
             cpu = psutil.cpu_percent(None)
-            cpu_high = cpu_high + 1 if cpu >= 90 else 0
-            if cpu_high * config.MONITOR_INTERVAL >= 60 and time.time() - last_cpu_alert > COOLDOWN:
-                last_cpu_alert = time.time()
+            st["cpu_high"] = st["cpu_high"] + 1 if cpu >= 90 else 0
+            if st["cpu_high"] * config.MONITOR_INTERVAL >= 60 and time.time() - st["last_cpu_alert"] > COOLDOWN:
+                st["last_cpu_alert"] = time.time()
                 announce(f"{T}, CPU bekerja {cpu:.0f} persen lebih dari satu menit. "
                          f"Penyebab terbesar: {_top_process('cpu')}.", "warning")
 
             warm = config.FAN_SAFE_CELSIUS and steady_cpu_temperature()
-            fan_warm = fan_warm + 1 if warm and warm >= config.FAN_SAFE_CELSIUS else 0
-            if fan_warm * config.MONITOR_INTERVAL >= FAN_WARM_FOR:
+            st["fan_warm"] = st["fan_warm"] + 1 if warm and warm >= config.FAN_SAFE_CELSIUS else 0
+            if st["fan_warm"] * config.MONITOR_INTERVAL >= FAN_WARM_FOR:
                 target = pc_control.fan_target()
                 step = fan_step(warm, target)
                 if step:
-                    fan_warm = 0                     # the next step only after as long again
+                    st["fan_warm"] = 0                     # the next step only after as long again
                 if step and step[0] == "up":
                     pc_control.fan_speed(step[1])
                     print(f"[kipas] CPU {warm:.0f} derajat dengan kipas {target:.0f} persen: dinaikkan ke {step[1]} persen")
@@ -226,19 +236,19 @@ def _loop(announce):
                     announce(f"{T}, CPU masih {warm:.0f} derajat walau kipas {target:.0f} persen, jadi kipas saya kembalikan ke otomatis.", "warning")
 
             heat = config.HEAT_ALERT_CELSIUS and system_control.temperatures(gpu=False).get("cpu")
-            cpu_hot = cpu_hot + 1 if heat and heat >= config.HEAT_ALERT_CELSIUS else 0
-            if cpu_hot * config.MONITOR_INTERVAL >= HOT_FOR and time.time() - last_hot_alert > HOT_COOLDOWN:
-                last_hot_alert = time.time()
+            st["cpu_hot"] = st["cpu_hot"] + 1 if heat and heat >= config.HEAT_ALERT_CELSIUS else 0
+            if st["cpu_hot"] * config.MONITOR_INTERVAL >= HOT_FOR and time.time() - st["last_hot_alert"] > HOT_COOLDOWN:
+                st["last_hot_alert"] = time.time()
                 announce(f"{T}, CPU sudah {heat:.0f} derajat lebih dari semenit. Pemakai terbesar: "
                          f"{_top_process('cpu')}. Pastikan lubang ventilasi laptop tidak tertutup.", "warning")
 
             ram = psutil.virtual_memory().percent
-            ram_high = ram_high + 1 if ram >= 92 else 0
+            st["ram_high"] = st["ram_high"] + 1 if ram >= 92 else 0
             if ram < RAM_CALM:
-                last_ram_level = 0.0                 # memory freed up: a new shortage will be announced again
-            repeat_ok = time.time() - last_ram_alert > RAM_REPEAT_AFTER or ram >= last_ram_level + RAM_WORSE_BY
-            if ram_high * config.MONITOR_INTERVAL >= 40 and (not last_ram_level or repeat_ok):
-                last_ram_alert, last_ram_level = time.time(), ram
+                st["last_ram_level"] = 0.0                 # memory freed up: a new shortage will be announced again
+            repeat_ok = time.time() - st["last_ram_alert"] > RAM_REPEAT_AFTER or ram >= st["last_ram_level"] + RAM_WORSE_BY
+            if st["ram_high"] * config.MONITOR_INTERVAL >= 40 and (not st["last_ram_level"] or repeat_ok):
+                st["last_ram_alert"], st["last_ram_level"] = time.time(), ram
                 announce(f"{T}, memori hampir penuh ({ram:.0f} persen). "
                          f"Pemakai terbesar: {_top_process('ram')}.", "warning")
 
@@ -246,11 +256,20 @@ def _loop(announce):
             local_llm.maybe_manage_vram()
             check_bluetooth_trigger(announce)
 
-            if not disk_alerted:
+            if not st["disk_alerted"]:
                 free_gb = psutil.disk_usage(oscompat.system_disk()).free / 1024 ** 3
                 if free_gb < 5:
-                    disk_alerted = True
+                    st["disk_alerted"] = True
                     announce(f"{T}, ruang {oscompat.SYSTEM_DISK_NAME} tinggal {free_gb:.1f} GB. "
                              "Saya sarankan menjalankan protokol bersih.", "warning")
         except Exception:
-            continue
+            pass
+
+    return _step
+
+
+def _loop(announce):
+    step = _make_step(announce)
+    while True:
+        time.sleep(config.MONITOR_INTERVAL)
+        step()

@@ -9,6 +9,7 @@ API call needs a random per-session token that is only embedded in the page itse
 websites open in your browser cannot send commands to DIGIDAW
 """
 import json
+import shlex
 import time
 import queue
 import secrets
@@ -38,10 +39,12 @@ NOTES_FILE = HUD_FILE.parent / "notes.html"
 NOTES_TITLE = "Catatan Digidaw"
 COMMANDS_FILE = HUD_FILE.parent / "commands.html"
 COMMANDS_TITLE = "Daftar Perintah Digidaw"
+HUD_PROFILE_DIR = Path(config.STATE_DIR) / "data" / "hud_browser"
+HUD_PROFILE_NAME = "Digidaw"
 ALLOWED_HOSTS = {f"127.0.0.1:{config.HUD_PORT}", f"localhost:{config.HUD_PORT}"}
 
 _handlers = {"command": None, "action": None}
-_latest = {"stats": {}, "media": {}, "weather": {}}
+_latest = {"stats": {}, "stats_at": 0.0, "media": {}, "weather": {}}
 _server = None
 _pending_section = {"name": ""}    # the Control Panel part to show once a HUD just being opened has loaded
 
@@ -93,34 +96,42 @@ def _local_ai() -> dict:
 
 
 def _broadcast_loop():
+    """Push live system/media telemetry to connected HUD/mobile clients every 2 s; when no client is open,
+    stay asleep and skip expensive psutil/GPU/media polling altogether (only refreshing weather every 30 min)."""
     import media
     import ai_skills
     tick = 0
     last_weather = 0.0
     psutil.cpu_percent(None)
     while True:
-        time.sleep(2)
+        if events.has_subscribers():
+            time.sleep(2)
+        else:
+            # Sleep up to 15 s when nobody has the HUD open; wakes immediately on subscribe()
+            events.wait_for_subscriber(15.0)
         tick += 1
+        now = time.time()
         try:
-            _latest["stats"] = _stats()
             if events.has_subscribers():
+                _latest["stats"] = _stats()
+                _latest["stats_at"] = now
                 events.emit("stats", **_latest["stats"])
-            if tick % 2 == 0:
-                snap = media.snapshot()
-                if snap != _latest["media"]:
-                    _latest["media"] = snap
-                    if events.has_subscribers():
+                if tick % 2 == 0:
+                    snap = media.snapshot()
+                    if snap != _latest["media"]:
+                        _latest["media"] = snap
                         events.emit("media", **snap)
-            if time.time() - last_weather > 1800 or (not _latest["weather"] and time.time() - last_weather > 120):
-                last_weather = time.time()
+                if tick % AI_STATUS_TICKS == 0:
+                    _emit_ai_status()
+            if now - last_weather > 1800 or (not _latest["weather"] and now - last_weather > 120):
+                last_weather = now
                 data = ai_skills.weather_data()
                 if data:
                     _latest["weather"] = data
-                    events.emit("weather", **data)
+                    if events.has_subscribers():
+                        events.emit("weather", **data)
         except Exception:
             continue
-        if tick % AI_STATUS_TICKS == 0 and events.has_subscribers():
-            _emit_ai_status()
 
 
 AI_STATUS_TICKS = 5                    # the "Koneksi AI" panel is refreshed every 10 s while a HUD is open (2 s per tick)
@@ -202,6 +213,13 @@ def workspace() -> dict:
 
 def snapshot() -> dict:
     import system_control
+    now = time.time()
+    if not _latest["stats"] or now - float(_latest.get("stats_at", 0.0)) > 5.0:
+        try:
+            _latest["stats"] = _stats()
+            _latest["stats_at"] = now
+        except Exception:
+            pass
     return {
         "state": events.state, "history": list(events.history), "stats": _latest["stats"],
         "media": _latest["media"], "weather": _latest["weather"],
@@ -706,23 +724,152 @@ def running_elsewhere() -> bool:
         return False
 
 
+def _has_app_class(w: dict, slug: str) -> bool:
+    cls = str(w.get("class") or "").lower()
+    if "127.0.0.1" not in cls:
+        return False
+    return f"__{slug}" in cls if slug else "__-" in cls
+
+
+def _current_workspace() -> str:
+    """The active Hyprland workspace id where the user currently is ('' outside Hyprland)."""
+    try:
+        import linux_desktop as ld
+        ws = ld._hypr_json("activeworkspace")
+        if isinstance(ws, dict) and ws.get("id"):
+            return str(ws["id"])
+    except Exception:
+        pass
+    return ""
+
+
+def _panel_cmd(exe: str, page: str, width: int, height: int, extra: list[str] | None = None) -> list[str]:
+    """Build Chromium --app command with an isolated Digidaw profile so Hyprland browser workspace rules
+    (e.g. chrome-.+-Default -> workspace 2) never yank Digidaw panels away from the current workspace."""
+    try:
+        HUD_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        (HUD_PROFILE_DIR / "First Run").touch(exist_ok=True)
+    except OSError:
+        pass
+    cmd = [
+        exe,
+        f"--user-data-dir={HUD_PROFILE_DIR}",
+        f"--profile-directory={HUD_PROFILE_NAME}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-crash-restore-bubble",
+        "--disable-features=Translate",
+        "--password-store=basic",
+        "--disk-cache-size=20971520",
+        "--media-cache-size=10485760",
+        "--disable-gpu-shader-disk-cache",
+        f"--app={page}",
+        f"--window-size={width},{height}",
+    ]
+    if extra:
+        cmd.extend(extra)
+    return cmd
+
+
+def _launch_panel(exe: str, page: str, width: int, height: int, target_ws: str = "",
+                  floating: bool = True, extra: list[str] | None = None) -> None:
+    """Launch a Digidaw panel on `target_ws` via Hyprland exec rules, falling back to detached spawn."""
+    import linux_desktop as ld
+    cmd = _panel_cmd(exe, page, width, height, extra=extra)
+    if ld.hyprland():
+        rules = []
+        if target_ws:
+            rules.append(f"workspace {target_ws}")
+        if floating:
+            rules.extend(["float", f"size {width} {height}", "center"])
+        prefix = f"[{';'.join(rules)}] " if rules else ""
+        if ld.dispatch("exec", f"{prefix}{' '.join(shlex.quote(a) for a in cmd)}"):
+            return
+    subprocess.Popen(oscompat.scope_cmd(cmd), **oscompat.detached())
+
+
+def _move_to_workspace_if_needed(hwnd: str, current_ws: str, target_ws: str) -> None:
+    """Ensure `hwnd` sits on `target_ws`, moving it silently and keeping the user on `target_ws`."""
+    if not target_ws:
+        return
+    import linux_desktop as ld
+    if current_ws != target_ws:
+        ld.dispatch("movetoworkspacesilent", f"{target_ws},address:{hwnd}")
+    active_now = _current_workspace()
+    if active_now and active_now != target_ws:
+        ld.dispatch("workspace", target_ws)
+
+
+def _place_panel(finder, max_w: int = 1280, max_h: int = 880, ratio: float = 0.92,
+                 target_ws: str = "", floating: bool = True):
+    """Wait for a Digidaw panel window, keep it on `target_ws`, and (when floating) size, focus, and center it."""
+    import linux_desktop as ld
+    for _ in range(45):
+        window = finder()
+        if window:
+            break
+        time.sleep(0.15)
+    else:
+        return
+    address = f"address:{window['hwnd']}"
+    clients = ld._hypr_json("clients") or []
+    client = next((c for c in clients if isinstance(c, dict) and c.get("address") == window["hwnd"]), {})
+    ws_obj = client.get("workspace") if isinstance(client.get("workspace"), dict) else {}
+    client_ws = str(ws_obj.get("id") or ws_obj.get("name") or window.get("workspace") or "")
+    _move_to_workspace_if_needed(window["hwnd"], client_ws, target_ws)
+    if floating:
+        width, height = ld.floating_size(max_w, max_h, ratio)
+        if not client.get("floating"):
+            ld.dispatch("togglefloating", address)
+        ld.dispatch("resizewindowpixel", f"exact {width} {height},{address}")
+        ld.dispatch("focuswindow", address)
+        ld.dispatch("centerwindow")
+    else:
+        ld.dispatch("focuswindow", address)
+
+
+def _bring_existing_panel(existing: dict, target_ws: str, finder, max_w: int = 1280, max_h: int = 880,
+                          ratio: float = 0.92, floating: bool = True, thread_name: str = "panel-window") -> None:
+    """Bring an already-open Digidaw panel onto the user's current workspace instead of jumping away to its old one."""
+    import window_manager
+    _move_to_workspace_if_needed(existing["hwnd"], str(existing.get("workspace") or ""), target_ws)
+    window_manager._force_foreground(existing["hwnd"])
+    if floating:
+        threading.Thread(
+            target=_float_panel,
+            args=(finder, max_w, max_h, ratio, target_ws),
+            daemon=True,
+            name=thread_name,
+        ).start()
+
+
 def _hud_window():
     import window_manager
-    return next((w for w in window_manager._windows() if w["title"].startswith("DIGIDAW HUD")), None)
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith("DIGIDAW HUD") or _has_app_class(w, "")),
+        None,
+    )
 
 
 def open_window():
-    """Show the HUD: focus the existing window, or open it as a borderless app window."""
+    """Show the HUD on the active workspace: move & focus if already open, or launch in its own app window."""
     import media
-    import window_manager
+    target_ws = _current_workspace()
     existing = _hud_window()
     if existing:
-        window_manager._force_foreground(existing["hwnd"])
+        _bring_existing_panel(existing, target_ws, _hud_window, floating=False, thread_name="hud-window")
         return
     exe = media.browser_exe()
     if exe:
-        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={url()}", "--window-size=1440,900", "--start-maximized"]),
-                         **oscompat.detached())
+        _launch_panel(exe, url(), 1440, 900, target_ws=target_ws, floating=False, extra=["--start-maximized"])
+        threading.Thread(
+            target=_place_panel,
+            args=(_hud_window,),
+            kwargs={"target_ws": target_ws, "floating": False},
+            daemon=True,
+            name="hud-window",
+        ).start()
     else:
         oscompat.open_url(url())
 
@@ -739,47 +886,36 @@ def open_settings(section: str):
 
 def _agenda_window():
     import window_manager
-    return next((w for w in window_manager._windows() if w["title"].startswith(AGENDA_TITLE)), None)
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith(AGENDA_TITLE) or _has_app_class(w, "agenda")),
+        None,
+    )
 
 
-def _float_agenda():
-    """The agenda floats in the middle of the screen, sized to it, whichever way the browser started the window."""
-    import linux_desktop as ld
-    for _ in range(40):
-        window = _agenda_window()
-        if window:
-            break
-        time.sleep(0.15)
-    else:
-        return
-    address = f"address:{window['hwnd']}"
-    monitor = next((m for m in ld._hypr_json("monitors") or [] if m.get("focused")), None)
-    if not monitor:
-        return
-    scale = monitor.get("scale") or 1
-    width, height = int(min(1280, monitor["width"] / scale * 0.92)), int(min(880, monitor["height"] / scale * 0.92))
-    client = next((c for c in ld._hypr_json("clients") or [] if c.get("address") == window["hwnd"]), {})
-    if not client.get("floating"):
-        ld.dispatch("togglefloating", address)
-    ld.dispatch("resizewindowpixel", f"exact {width} {height},{address}")
-    ld.dispatch("centerwindow")
+def _float_agenda(target_ws: str = ""):
+    """The agenda floats in the middle of the screen on the current workspace, sized to it."""
+    _float_panel(_agenda_window, max_w=1280, max_h=880, ratio=0.92, target_ws=target_ws)
 
 
 def open_agenda() -> bool:
-    """The agenda's own page, in its own window: brought forward if it's already open."""
+    """The agenda's own page, floating on the current workspace: brought here if already open."""
+    import linux_desktop as ld
     import media
-    import window_manager
+    target_ws = _current_workspace()
     existing = _agenda_window()
     if existing:
-        window_manager._force_foreground(existing["hwnd"])
+        _bring_existing_panel(existing, target_ws, _agenda_window, max_w=1280, max_h=880, ratio=0.92,
+                              floating=True, thread_name="agenda-window")
         return True
     if not _server and not running_elsewhere():
         return False
     page = f"{url()}agenda"
     exe = media.browser_exe()
     if exe:
-        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={page}", "--window-size=1280,880"]), **oscompat.detached())
-        threading.Thread(target=_float_agenda, daemon=True, name="agenda-window").start()
+        w, h = ld.floating_size(1280, 880, 0.92)
+        _launch_panel(exe, page, w, h, target_ws=target_ws, floating=True)
+        threading.Thread(target=_float_agenda, args=(target_ws,), daemon=True, name="agenda-window").start()
     else:
         oscompat.open_url(page)
     return True
@@ -937,47 +1073,36 @@ def _open_note_external(data: dict) -> dict:
 
 def _notes_window():
     import window_manager
-    return next((w for w in window_manager._windows() if w["title"].startswith(NOTES_TITLE)), None)
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith(NOTES_TITLE) or _has_app_class(w, "notes")),
+        None,
+    )
 
 
-def _float_notes():
-    """The notes manager window floats in the middle of the screen, sized to it, on Hyprland."""
-    import linux_desktop as ld
-    for _ in range(40):
-        window = _notes_window()
-        if window:
-            break
-        time.sleep(0.15)
-    else:
-        return
-    address = f"address:{window['hwnd']}"
-    monitor = next((m for m in ld._hypr_json("monitors") or [] if m.get("focused")), None)
-    if not monitor:
-        return
-    scale = monitor.get("scale") or 1
-    width, height = int(min(1280, monitor["width"] / scale * 0.92)), int(min(880, monitor["height"] / scale * 0.92))
-    client = next((c for c in ld._hypr_json("clients") or [] if c.get("address") == window["hwnd"]), {})
-    if not client.get("floating"):
-        ld.dispatch("togglefloating", address)
-    ld.dispatch("resizewindowpixel", f"exact {width} {height},{address}")
-    ld.dispatch("centerwindow")
+def _float_notes(target_ws: str = ""):
+    """The notes manager window floats in the middle of the screen on the current workspace."""
+    _float_panel(_notes_window, max_w=1280, max_h=880, ratio=0.92, target_ws=target_ws)
 
 
 def open_notes() -> bool:
-    """The notes manager's own page, in its own window: brought forward if already open."""
+    """The notes manager's own page, floating on the current workspace: brought here if already open."""
+    import linux_desktop as ld
     import media
-    import window_manager
+    target_ws = _current_workspace()
     existing = _notes_window()
     if existing:
-        window_manager._force_foreground(existing["hwnd"])
+        _bring_existing_panel(existing, target_ws, _notes_window, max_w=1280, max_h=880, ratio=0.92,
+                              floating=True, thread_name="notes-window")
         return True
     if not _server and not running_elsewhere():
         return False
     page = f"{url()}notes"
     exe = media.browser_exe()
     if exe:
-        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={page}", "--window-size=1280,880"]), **oscompat.detached())
-        threading.Thread(target=_float_notes, daemon=True, name="notes-window").start()
+        w, h = ld.floating_size(1280, 880, 0.92)
+        _launch_panel(exe, page, w, h, target_ws=target_ws, floating=True)
+        threading.Thread(target=_float_notes, args=(target_ws,), daemon=True, name="notes-window").start()
     else:
         oscompat.open_url(page)
     return True
@@ -991,24 +1116,9 @@ def close_notes() -> bool:
     return bool(window)
 
 
-def _float_panel(finder, max_w: int = 1280, max_h: int = 880, ratio: float = 0.92):
-    """Float, size proportionally to the focused monitor, focus, and center a Digidaw panel window."""
-    import linux_desktop as ld
-    for _ in range(45):
-        window = finder()
-        if window:
-            break
-        time.sleep(0.15)
-    else:
-        return
-    address = f"address:{window['hwnd']}"
-    width, height = ld.floating_size(max_w, max_h, ratio)
-    client = next((c for c in ld._hypr_json("clients") or [] if c.get("address") == window["hwnd"]), {})
-    if not client.get("floating"):
-        ld.dispatch("togglefloating", address)
-    ld.dispatch("resizewindowpixel", f"exact {width} {height},{address}")
-    ld.dispatch("focuswindow", address)
-    ld.dispatch("centerwindow")
+def _float_panel(finder, max_w: int = 1280, max_h: int = 880, ratio: float = 0.92, target_ws: str = ""):
+    """Float, keep on `target_ws`, size proportionally to the focused monitor, focus, and center a Digidaw panel."""
+    _place_panel(finder, max_w=max_w, max_h=max_h, ratio=ratio, target_ws=target_ws, floating=True)
 
 
 def _commands_window():
@@ -1017,31 +1127,33 @@ def _commands_window():
         (w for w in window_manager._windows()
          if w["title"].startswith(COMMANDS_TITLE)
          or "daftar perintah" in w["title"].lower()
-         or "127.0.0.1__commands" in w.get("class", "").lower()),
+         or _has_app_class(w, "commands")),
         None,
     )
 
 
-def _float_commands():
-    _float_panel(_commands_window, max_w=1280, max_h=860, ratio=0.90)
+def _float_commands(target_ws: str = ""):
+    _float_panel(_commands_window, max_w=1280, max_h=860, ratio=0.90, target_ws=target_ws)
 
 
 def open_commands() -> bool:
-    """The commands cheat sheet / list in its own floating window: brought forward if already open."""
+    """The commands cheat sheet / list floating on the current workspace: brought here if already open."""
+    import linux_desktop as ld
     import media
-    import window_manager
+    target_ws = _current_workspace()
     existing = _commands_window()
     if existing:
-        window_manager._force_foreground(existing["hwnd"])
-        threading.Thread(target=_float_commands, daemon=True, name="commands-window").start()
+        _bring_existing_panel(existing, target_ws, _commands_window, max_w=1280, max_h=860, ratio=0.90,
+                              floating=True, thread_name="commands-window")
         return True
     if not _server and not running_elsewhere():
         return False
     page = f"{url()}commands"
     exe = media.browser_exe()
     if exe:
-        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={page}", "--window-size=1280,860"]), **oscompat.detached())
-        threading.Thread(target=_float_commands, daemon=True, name="commands-window").start()
+        w, h = ld.floating_size(1280, 860, 0.90)
+        _launch_panel(exe, page, w, h, target_ws=target_ws, floating=True)
+        threading.Thread(target=_float_commands, args=(target_ws,), daemon=True, name="commands-window").start()
     else:
         oscompat.open_url(page)
     return True
@@ -1074,4 +1186,33 @@ def hide_hud() -> str:
     return f"HUD saya sembunyikan, {config.USER_TITLE}. Saya tetap mendengarkan."
 
 
+def open_window_blocking(wait_server: float = 15.0) -> bool:
+    """Wait briefly for a running Digidaw HUD server, then open or bring the HUD to the active workspace synchronously.
+    Used when the user clicks Digidaw in the app menu / runs start_digidaw.sh."""
+    import media
+    deadline = time.time() + max(0.0, float(wait_server))
+    while not _server and not running_elsewhere():
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.25)
+    target_ws = _current_workspace()
+    existing = _hud_window()
+    if existing:
+        _bring_existing_panel(existing, target_ws, _hud_window, floating=False, thread_name="hud-window")
+        return True
+    exe = media.browser_exe()
+    if exe:
+        _launch_panel(exe, url(), 1440, 900, target_ws=target_ws, floating=False, extra=["--start-maximized"])
+        _place_panel(_hud_window, target_ws=target_ws, floating=False)
+    else:
+        oscompat.open_url(url())
+    return True
+
+
 AI_TOOLS = [show_hud, hide_hud, open_notes, open_commands]
+
+
+if __name__ == "__main__":
+    import sys
+    if "--open" in sys.argv[1:]:
+        sys.exit(0 if open_window_blocking() else 1)

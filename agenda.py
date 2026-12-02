@@ -862,10 +862,17 @@ def _title_from(text: str, *used: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" .,:-")
 
 
-OPEN_PAGE = re.compile(rf"(?:tolong |coba )?(?:buka|bukakan|tampilkan|perlihatkan|lihat|liat|lihatkan)(?: halaman)? {_AGENDA_NOUN}|"
-                       r"(?:tolong |coba )?(?:buka|tampilkan|lihat)(?: halaman)? kalender (?:saya|ku|aku|agenda)")
+_AGENDA_VIEW = r"(?:halaman|daftar|list|jendela|aplikasi|pengelola|manajer|panel|menu|tampilan|layar)"
+OPEN_PAGE = re.compile(
+    rf"(?:tolong |coba )?(?:buka|bukakan|tampilkan|perlihatkan|tunjukkan|tunjukin|lihat|liat|lihatkan)(?: {_AGENDA_VIEW})? {_AGENDA_NOUN}(?: (?:digidaw|dong|ya|deh))?|"
+    rf"(?:tolong |coba )?{_AGENDA_VIEW} (?:agenda|jadwal)(?:\s?(?:saya|ku|aku|gue|gua|nya|digidaw))?(?: (?:dong|ya|deh))?|"
+    rf"(?:tolong |coba )?(?:buka|bukakan|tampilkan|perlihatkan|tunjukkan|tunjukin|lihat|liat)(?: {_AGENDA_VIEW})? kalender(?: (?:saya|ku|aku|agenda|digidaw))?(?: (?:dong|ya|deh))?"
+)
 # (a word after it is a scrap: "tutup agenda hijau" was "tutup agenda, Digidaw", and it closed the whole browser)
-CLOSE_PAGE = re.compile(rf"(?:tolong |coba )?(?:tutup|sembunyikan)(?: halaman)? {_AGENDA_NOUN}(?: (?!(?:lanjut\w*|pause|paus|jeda|putar\w*|setel|buka|tutup|matikan|nyalakan|hidupkan|pindah)\b)\w{{1,10}})?")
+CLOSE_PAGE = re.compile(
+    rf"(?:tolong |coba )?(?:tutup|sembunyikan)(?: {_AGENDA_VIEW})? {_AGENDA_NOUN}"
+    r"(?: (?!(?:lanjut\w*|pause|paus|jeda|putar\w*|setel|buka|tutup|matikan|nyalakan|hidupkan|pindah)\b)\w{1,10})?"
+)
 START_DRAFT = re.compile(r"(?:tolong |coba )?(?:tambah|tambahkan|buat|buatkan|bikin|bikinkan|catat|catatkan|masukkan|simpan)"
                          rf"(?: ke)? {_AGENDA_NOUN}(?: baru)?(?: (?:dong|ya|deh))?")
 START_DRAFT_PREFIX = re.compile(r"^(?:tolong |coba )?(?:tambah|tambahkan|buat|buatkan|bikin|bikinkan|catat|catatkan|masukkan|simpan)"

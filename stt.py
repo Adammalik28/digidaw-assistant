@@ -238,6 +238,14 @@ sr.Microphone.__exit__ = _safe_mic_exit
 GATE_TAIL_SECONDS = 8.0
 
 
+try:
+    import numpy as _np
+    from scipy.signal import sosfilt as _sosfilt
+except ImportError:
+    _np = None
+    _sosfilt = None
+
+
 class _HighPass:
     """Takes away what's below the voice. A low rumble in the room (22-42 Hz, 3000+ on the meter, 5 Nov) passes for speech: phrases
     never ended, so a call came out 3.4 s late inside 5 s of noise. Two Butterworth biquads, 24 dB per octave."""
@@ -249,8 +257,24 @@ class _HighPass:
         self.b0, self.b1 = (1 + cos) / 2 / norm, -(1 + cos) / norm
         self.a1, self.a2 = -2 * cos / norm, (1 - alpha) / norm
         self.state = [0.0, 0.0, 0.0, 0.0]
+        if _sosfilt is not None and _np is not None:
+            self._sos = _np.array(
+                [[self.b0, self.b1, self.b0, 1.0, self.a1, self.a2],
+                 [self.b0, self.b1, self.b0, 1.0, self.a1, self.a2]],
+                dtype=_np.float64,
+            )
+            self._zi = _np.zeros((2, 2), dtype=_np.float64)
+        else:
+            self._sos = None
+            self._zi = None
 
     def __call__(self, frame: bytes) -> bytes:
+        if self._sos is not None:
+            x = _np.frombuffer(frame, dtype=_np.int16).astype(_np.float64)
+            if x.size == 0:
+                return frame
+            y, self._zi = _sosfilt(self._sos, x, zi=self._zi)
+            return _np.clip(y, -32768.0, 32767.0).astype(_np.int16).tobytes()
         samples = array.array("h", frame)
         b0, b1, a1, a2 = self.b0, self.b1, self.a1, self.a2
         s1, s2, s3, s4 = self.state
@@ -288,6 +312,8 @@ class _VadSegmenter:
         self.fast_end_frames = min(self.end_frames, max(1, (self.FAST_END_SILENCE_MS + self.FRAME_MS - 1) // self.FRAME_MS))
         self.max_frames = int(config.PHRASE_TIME_LIMIT * 1000 / self.FRAME_MS)
         self.energies = collections.deque(maxlen=int(5000 / self.FRAME_MS))   # ~5 s for the noise floor
+        self._floor = 0
+        self._floor_age = 0
         self.reset()
 
     def reset(self):
@@ -302,8 +328,11 @@ class _VadSegmenter:
     def _is_speech(self, frame: bytes) -> bool:
         energy = audioop.rms(frame, 2)
         self.energies.append(energy)
-        floor = sorted(self.energies)[len(self.energies) // 5]   # 20th percentile = room noise
-        if energy <= max(config.STT_MIN_ENERGY, floor * self.ENERGY_FACTOR):
+        self._floor_age += 1
+        if self._floor_age >= 10 or len(self.energies) < 15:
+            self._floor_age = 0
+            self._floor = sorted(self.energies)[len(self.energies) // 5]   # 20th percentile = room noise
+        if energy <= max(config.STT_MIN_ENERGY, self._floor * self.ENERGY_FACTOR):
             return False
         return self.vad.is_speech(frame, self.rate)
 

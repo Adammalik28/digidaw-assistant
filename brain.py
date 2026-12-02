@@ -424,8 +424,8 @@ def _combine(results: list[str]) -> str:
 
 
 # ── a slow Google answer must not freeze Digidaw for 20-40 s ──
-HEDGE_AFTER = 7.5          # no answer yet after this many seconds: ask the next model too if quota has headroom
-FIRST_CALL_BUDGET = 12.0   # the first decision never waits longer than this (each model alone may take 20 s); for
+HEDGE_AFTER = 7.0          # no answer yet after this many seconds: ask the next model too if quota has headroom
+FIRST_CALL_BUDGET = 9.5    # cap hard Gemini stalls so local Ollama takes over promptly instead of waiting 12+ s
                            # online questions a search answered by the local model takes over (_local_search_answer)
 # A command that ran out of time must not open / close / type anything afterwards. Each command runs on its own
 # thread with its own number, so cancelling the late one never touches the next command.
@@ -548,13 +548,14 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
     client = llm.get_client()
     queue, pending = list(models), {}
     pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="gemini")
-    start, hedged, last_error = time.time(), False, None
+    start, hedged, last_error, busy_errors = time.time(), False, None, 0
+    attempt_at = start
     key = llm.active_key()
     claim = {"owner": None, "lock": threading.Lock()} if stream else None
     backup = None                        # a finished answer from a model that isn't the one speaking
 
     def launch() -> bool:
-        nonlocal key
+        nonlocal key, attempt_at
         if not queue and llm.key_count() > 1:
             fresh = llm.candidates()         # every model of this key at its limit: another key may have room
             if llm.active_key() != key:
@@ -563,6 +564,7 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
         if not queue:
             return False
         model = queue.pop(0)
+        attempt_at = time.time()
         llm.record_call(model)
         if stream:
             pending[pool.submit(_stream_generate, model, contents, _generation_config(model), claim)] = model
@@ -580,7 +582,8 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
             _check_cancel()
             done, _ = wait(list(pending), timeout=0.25, return_when=FIRST_COMPLETED)
             if not done:
-                if not hedged and queue and time.time() - start >= HEDGE_AFTER:
+                hedge_wait = 3.0 if busy_errors else HEDGE_AFTER
+                if not hedged and queue and time.time() - attempt_at >= hedge_wait:
                     hedged = True
                     if llm.can_hedge(queue[0]):
                         console.print(f"[dim]  ↪ {', '.join(pending.values())} lambat, {queue[0]} ikut ditanya[/dim]")
@@ -596,13 +599,17 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
                     continue                     # the other model answered first and is speaking
                 except Exception as e:
                     last_error = e
+                    err_kind = llm.classify(e)
                     console.print(f"[dim red]  [{model}] {escape(llm.report_error(model, e))}[/dim red]")
-                    if llm.classify(e) in llm.GLOBAL_FAILURES:
+                    if err_kind in llm.GLOBAL_FAILURES:
                         raise
+                    if err_kind == "busy":
+                        busy_errors += 1
                     if claim and claim["owner"] == model and backup:
                         return backup            # the one speaking broke off: the other's finished answer
                     if not pending:
-                        launch()                 # failed at once (quota, retired): the next model right away
+                        hedged = False
+                        launch()                 # failed at once (quota, busy, retired): the next model right away
                     continue
                 if claim and claim["owner"] not in (None, model):
                     backup = backup or (model, response)

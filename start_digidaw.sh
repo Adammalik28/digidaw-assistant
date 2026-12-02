@@ -10,11 +10,6 @@ if [[ ! -x "$VENV/bin/python" ]]; then
     exit 1
 fi
 
-# from the app menu or a terminal: through the service, which brings Digidaw back after a crash or a hang (on its own nothing would)
-if ! grep -q '/digidaw\.service' /proc/self/cgroup 2>/dev/null && systemctl --user cat digidaw >/dev/null 2>&1; then
-    exec systemctl --user start digidaw
-fi
-
 # started from autostart / the app menu the session variables may be incomplete: find Hyprland and Wayland
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if [[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" && -d "$RUNTIME/hypr" ]]; then
@@ -27,6 +22,19 @@ if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
 fi
 export PATH="$HOME/.local/bin:$PATH"          # claude / agy (Project Builder)
 export PYTHONIOENCODING=utf-8 DIGIDAW_NO_CONSOLE=1
+
+# from the app menu or a terminal: ensure the supervised service is running, and open/focus the HUD unless --background/--no-hud
+if ! grep -q '/digidaw\.service' /proc/self/cgroup 2>/dev/null && systemctl --user cat digidaw >/dev/null 2>&1; then
+    want_hud=1
+    for arg in "$@"; do
+        [[ "$arg" == "--background" || "$arg" == "--no-hud" ]] && want_hud=0
+    done
+    systemctl --user start digidaw
+    if [[ "$want_hud" -eq 1 ]]; then
+        exec "$VENV/bin/python" "$DIR/hud_server.py" --open
+    fi
+    exit 0
+fi
 
 mkdir -p logs
 exec "$VENV/bin/python" main.py "$@" </dev/null >>logs/digidaw.log 2>&1

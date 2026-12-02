@@ -28,11 +28,25 @@ import subprocess
 import termios
 import threading
 import time
+import warnings
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", DeprecationWarning)
+    try:
+        import audioop as _audioop
+    except ImportError:
+        _audioop = None
 
 import numpy as np
 
+try:
+    from scipy.fft import rfft as _rfft, irfft as _irfft
+except ImportError:
+    _rfft, _irfft = np.fft.rfft, np.fft.irfft
+
 import config
 import diag
+import events
 import metrics
 
 RATE = 16000
@@ -74,6 +88,7 @@ WATCH_DEVICES_EVERY = 10             # seconds: another speaker or microphone ch
 _stopping = threading.Event()
 _ready = threading.Event()           # both streams are being read and the filter has learned
 _judging = threading.Event()         # a held phrase is being recognised right now: don't open a second hold over it
+_vol_wake = threading.Event()        # wakes _watch_volume immediately when Digidaw starts speaking
 _started = False
 _recorders: list = []
 _held_timer = None
@@ -94,14 +109,17 @@ def own_stream_pids() -> set[str]:
 
 
 class EchoCanceller:
-    """A frequency-domain adaptive filter (partitioned block, overlap-save): given what the speakers play, takes what that predicts out of what the microphone hears."""
+    """A frequency-domain adaptive filter (partitioned block, overlap-save, float32/complex64 PocketFFT):
+    given what the speakers play, takes what that predicts out of what the microphone hears."""
 
     def __init__(self, block: int = BLOCK, partitions: int = PARTITIONS, step: float = STEP):
-        self.block, self.step = block, step
-        self.filter = np.zeros((partitions, block + 1), dtype=complex)
-        self.spectra = np.zeros((partitions, block + 1), dtype=complex)
-        self.last = np.zeros(block)
-        self.power = np.ones(block + 1)
+        self.block, self.step = block, np.float32(step)
+        self.filter = np.zeros((partitions, block + 1), dtype=np.complex64)
+        self.spectra = np.zeros((partitions, block + 1), dtype=np.complex64)
+        self.last = np.zeros(block, dtype=np.float32)
+        self.power = np.ones(block + 1, dtype=np.float32)
+        self._spk_buf = np.zeros(block * 2, dtype=np.float32)
+        self._err_buf = np.zeros(block * 2, dtype=np.float32)
         self.learned_blocks = 0
         self._double_talk = 0
 
@@ -111,47 +129,61 @@ class EchoCanceller:
     def process(self, speaker: np.ndarray, mic: np.ndarray, learn: bool = True) -> tuple[np.ndarray, np.ndarray]:
         """One block of each. Returns (what is left, the echo it predicted)."""
         block = self.block
-        self.spectra = np.roll(self.spectra, 1, axis=0)
-        self.spectra[0] = np.fft.rfft(np.concatenate([self.last, speaker]))
-        self.last = speaker.copy()
-        predicted = np.fft.irfft(np.sum(self.filter * self.spectra, axis=0))[block:]
-        left = mic - predicted
-        speaker_power = float(np.mean(speaker * speaker))
+        spk = speaker if speaker.dtype == np.float32 else speaker.astype(np.float32, copy=False)
+        mc = mic if mic.dtype == np.float32 else mic.astype(np.float32, copy=False)
+
+        self.spectra[1:] = self.spectra[:-1]
+        self._spk_buf[:block] = self.last
+        self._spk_buf[block:] = spk
+        self.spectra[0] = _rfft(self._spk_buf)
+        self.last[:] = spk
+
+        pred_spec = np.einsum("ij,ij->j", self.filter, self.spectra)
+        predicted = _irfft(pred_spec, n=block * 2)[block:]
+        left = mc - predicted
+        speaker_power = float(np.dot(spk, spk)) / block
         if learn and speaker_power > 1.0:
-            left_power = float(np.mean(left * left))
-            pred_power = float(np.mean(predicted * predicted))
+            left_power = float(np.dot(left, left)) / block
+            pred_power = float(np.dot(predicted, predicted)) / block
             if self.learned_blocks >= int(LEARNED_SECONDS * RATE / block) and left_power > max(9.0 * pred_power, float(GATE_LEVEL ** 2)):
                 self._double_talk += 1
             else:
                 self._double_talk = 0
             # freeze adaptation during brief double-talk ("stop"/"cukup" over quiet speaker), resume if high residual persists >2 s (moved speaker)
             if not (0 < self._double_talk < int(2.0 * RATE / block)):
-                error = np.fft.rfft(np.concatenate([np.zeros(block), left]))
-                now = np.sum(np.abs(self.spectra) ** 2, axis=0)
-                self.power = np.maximum(0.9 * self.power + 0.1 * now, now)      # (never behind a sudden start of the voice: that blows the filter up)
-                denom = self.power + 1e6 + 0.002 * (np.abs(error) ** 2)         # damp near-end speech spikes when speaker volume is low
+                self._err_buf[:block] = 0.0
+                self._err_buf[block:] = left
+                error = _rfft(self._err_buf)
+                sr, si = self.spectra.real, self.spectra.imag
+                now = np.einsum("ij,ij->j", sr, sr) + np.einsum("ij,ij->j", si, si)
+                np.maximum(np.float32(0.9) * self.power + np.float32(0.1) * now, now, out=self.power)
+                err_pow = error.real * error.real + error.imag * error.imag
+                denom = self.power + np.float32(1e6) + np.float32(0.002) * err_pow
                 self.filter += np.conj(self.spectra) * (self.step * error / denom)
-                impulse = np.fft.irfft(self.filter, axis=1)
-                impulse[:, block:] = 0
-                self.filter = np.fft.rfft(impulse, axis=1)
+                impulse = _irfft(self.filter, n=block * 2, axis=1)
+                impulse[:, block:] = 0.0
+                self.filter = _rfft(impulse, axis=1)
                 self.learned_blocks += 1
         return left, predicted
 
 
-_HANN = np.hanning(FRAME_SAMPLES)
-_HANN_SCALE = 2.0 / (FRAME_SAMPLES * np.sum(_HANN ** 2))
+_HANN = np.hanning(FRAME_SAMPLES).astype(np.float32)
+_HANN_SCALE = float(2.0 / (FRAME_SAMPLES * np.sum(_HANN.astype(np.float64) ** 2)))
 _FIRST_BIN = int(np.ceil(config.STT_HIGHPASS_HZ * FRAME_SAMPLES / RATE)) if config.STT_HIGHPASS_HZ else 0
 
 
 def frame_level(samples: np.ndarray) -> float:
-    """How loud 30 ms is, without what is below the voice (config.STT_HIGHPASS_HZ: rumble). The same as RMS for a tone, and on numpy's FFT: the filter stt.py uses runs in Python, per sample."""
+    """How loud 30 ms is, without what is below the voice (config.STT_HIGHPASS_HZ: rumble). The same as RMS for a tone, and on float32 PocketFFT."""
     n = len(samples)
     if n == 0:
         return 0.0
+    s = samples if samples.dtype == np.float32 else samples.astype(np.float32, copy=False)
     if n != FRAME_SAMPLES:
-        return float(np.sqrt(np.mean(samples * samples)))
-    spectrum = np.fft.rfft(samples * _HANN)
-    return float(np.sqrt(np.sum(np.abs(spectrum[_FIRST_BIN:]) ** 2) * _HANN_SCALE))
+        return float(np.sqrt(float(np.dot(s, s)) / n))
+    spectrum = _rfft(s * _HANN)
+    tail = spectrum[_FIRST_BIN:]
+    power = float(np.dot(tail.real, tail.real) + np.dot(tail.imag, tail.imag))
+    return float(np.sqrt(power * _HANN_SCALE))
 
 
 class Trust:
@@ -197,6 +229,8 @@ class Listener:
         self.on_voice = on_voice
         self.echo: collections.deque = collections.deque(maxlen=ECHO_WINDOW)
         self.room: collections.deque = collections.deque(maxlen=ROOM_FRAMES)    # what the filter leaves while Digidaw itself is quiet, with a video or music playing or not
+        self._room_cached = 0.0
+        self._room_dirty = 0
         self.echo_share = ECHO_SHARE
         self.not_before = 0.0
         self.false_alarms = 0
@@ -219,11 +253,21 @@ class Listener:
 
     def note_room(self, level: float):
         self.room.append(level)
+        self._room_dirty += 1
+        if self._room_dirty >= 8 or len(self.room) < 16:
+            ordered = sorted(self.room)
+            self._room_cached = ordered[len(ordered) // 3]
+            self._room_dirty = 0
 
     def room_level(self) -> float:
         """Not the middle: the user's own command just before the answer is in here too, and it would raise the bar for "cukup" for the whole answer."""
-        ordered = sorted(self.room)
-        return ordered[len(ordered) // 3] if ordered else 0.0
+        if not self.room:
+            return 0.0
+        if self._room_dirty:
+            ordered = sorted(self.room)
+            self._room_cached = ordered[len(ordered) // 3]
+            self._room_dirty = 0
+        return self._room_cached
 
     def end_level(self) -> float:
         return max(END_LEAST, self.room_level() * END_FACTOR)
@@ -288,6 +332,18 @@ def _devices() -> tuple[str, str]:
 
 def _speaker_gain() -> float:
     """The monitor carries the sound as it is before the system volume, the echo comes after it (5 Nov: the same level from the file and the monitor, at 90%). PipeWire's percent is cubic."""
+    if shutil.which("wpctl"):
+        try:
+            r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True, timeout=2)
+            if r.returncode == 0:
+                out = r.stdout
+                if "MUTED" in out.upper():
+                    return 0.0
+                found = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", out)
+                if found:
+                    return float(found[1]) ** 3
+        except Exception:
+            pass
     volume = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=3).stdout
     muted = subprocess.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=3).stdout
     found = re.search(r"(\d+)%", volume)
@@ -295,13 +351,23 @@ def _speaker_gain() -> float:
 
 
 def _watch_volume():
+    """Poll speaker gain adaptively (2 s while speaking, 8 s while idle, 15 s in mode diam/senyap,
+    instant refresh on speech start) instead of forking 2 pactl processes every single second 24/7."""
     global _gain
+    import tts
     while not _stopping.is_set():
         try:
             _gain = _speaker_gain()
         except Exception:
             pass
-        _stopping.wait(1)
+        if tts.is_speaking():
+            wait = 2.0
+        elif events.state.get("paused"):
+            wait = 15.0
+        else:
+            wait = 8.0
+        _vol_wake.wait(wait)
+        _vol_wake.clear()
 
 
 def _open_stream(device: str) -> subprocess.Popen:
@@ -370,6 +436,7 @@ def _listen(heard: queue.Queue):
     listener = Listener(lambda: _hold(pause_voice=not state["bt"] and max(listener.echo, default=0.0) >= HOLD_ECHO_MIN))
     _listeners.append(listener)
     bytes_per_block = BLOCK * 2
+    zero_block = b"\x00" * bytes_per_block
     while not _stopping.is_set():
         try:
             devices = _devices()
@@ -390,13 +457,16 @@ def _listen(heard: queue.Queue):
         echo_energy = mic_energy = raw_spk_energy = 0.0
         filled = 0
         idle_filled = 0
-        was_speaking, checked_at, quiet_blocks, idle_ticks = False, time.time(), PARTITIONS + 1, 0
+        was_speaking, was_paused, checked_at, quiet_blocks, idle_ticks = False, False, time.time(), PARTITIONS + 1, 0
         while not _stopping.is_set():
             mic_bytes, speaker_bytes = _read_exact(mic_stream.stdout, bytes_per_block), _read_exact(speaker_stream.stdout, bytes_per_block)
             if len(mic_bytes) < bytes_per_block or len(speaker_bytes) < bytes_per_block:
                 break
             now = time.time()
-            if now - checked_at > WATCH_DEVICES_EVERY:
+            speaking = tts.is_speaking()
+            paused_quiet = bool(events.state.get("paused")) and not speaking
+            dev_interval = WATCH_DEVICES_EVERY if speaking else WATCH_DEVICES_EVERY * 2
+            if now - checked_at > dev_interval:
                 checked_at = now
                 try:
                     if _devices() != devices:
@@ -404,23 +474,30 @@ def _listen(heard: queue.Queue):
                         break
                 except Exception:
                     pass
-            speaking = tts.is_speaking()
-            if speaking and not was_speaking:
-                listener.new_answer()
+            if (speaking and not was_speaking) or (was_paused and not paused_quiet):
+                _vol_wake.set()
+                if speaking and not was_speaking:
+                    listener.new_answer()
                 if _sync_streams(mic_stream, speaker_stream, bytes_per_block) >= 3:
                     canceller, trust = EchoCanceller(), Trust()
             was_speaking = speaking
-            spk_i16 = np.frombuffer(speaker_bytes, dtype=np.int16)
-            quiet_blocks = quiet_blocks + 1 if not np.any(spk_i16) else 0
-            idle = quiet_blocks > PARTITIONS and not speaking          # nothing playing or still ringing: nothing to do but notice how the room sounds
+            was_paused = paused_quiet
+            spk_silent = speaker_bytes == zero_block
+            quiet_blocks = quiet_blocks + 1 if spk_silent else 0
+            # Sleep the FFT adaptive filter when speakers are silent OR Digidaw is in mode diam/senyap
+            idle = paused_quiet or (quiet_blocks > PARTITIONS and not speaking)
             if idle:
                 if filled:
                     pending.clear()
                     filled = 0
                     mic_energy = raw_spk_energy = echo_energy = 0.0
-                # Lightweight idle path: single float32 dot product, no float64 speaker/filter allocations or per-block concat
-                mic_f32 = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
-                mic_energy += float(np.dot(mic_f32, mic_f32))
+                # Zero-allocation C RMS idle path (no numpy array construction or float conversion when speakers are silent/paused)
+                if _audioop is not None:
+                    r = _audioop.rms(mic_bytes, 2)
+                    mic_energy += float(r * r * BLOCK)
+                else:
+                    mic_f32 = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
+                    mic_energy += float(np.dot(mic_f32, mic_f32))
                 idle_filled += 1
                 if idle_filled < FRAME_BLOCKS:
                     continue
@@ -435,20 +512,21 @@ def _listen(heard: queue.Queue):
                 if idle_ticks >= 10:
                     idle_ticks = 0
                     _sync_streams(mic_stream, speaker_stream, bytes_per_block)
-                listener.note_room(level)
+                if not paused_quiet:
+                    listener.note_room(level)
                 continue
             if idle_filled:
                 idle_filled = 0
                 mic_energy = raw_spk_energy = echo_energy = 0.0
-            raw_speaker = spk_i16.astype(np.float64)
-            speaker = raw_speaker * _gain
-            mic = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float64)
+            raw_speaker = np.frombuffer(speaker_bytes, dtype=np.int16).astype(np.float32)
+            speaker = raw_speaker * np.float32(_gain)
+            mic = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
             left, predicted = canceller.process(speaker, mic, learn=not listener.recording())    # (a voice isn't echo: not learned from)
             pending.append(left)
-            mic_energy += float(np.sum(mic * mic))
-            raw_spk_energy += float(np.sum(raw_speaker * raw_speaker))
+            mic_energy += float(np.dot(mic, mic))
+            raw_spk_energy += float(np.dot(raw_speaker, raw_speaker))
             if predicted is not None:
-                echo_energy += float(np.sum(predicted * predicted))
+                echo_energy += float(np.dot(predicted, predicted))
             filled += 1
             if filled < FRAME_BLOCKS:
                 continue
@@ -456,7 +534,7 @@ def _listen(heard: queue.Queue):
             pending.clear()
             filled = 0
             level = frame_level(samples)
-            _recent.append((now, mic_energy, float(np.sum(samples * samples)), echo_energy, raw_spk_energy))
+            _recent.append((now, mic_energy, float(np.dot(samples, samples)), echo_energy, raw_spk_energy))
             mic_energy = raw_spk_energy = 0.0
             predicted_level = (echo_energy / FRAME_SAMPLES) ** 0.5
             echo_energy = 0.0
@@ -594,5 +672,6 @@ def start(on_phrase=None):
 def stop():
     """Digidaw is stopping."""
     _stopping.set()
+    _vol_wake.set()
     _ready.clear()
     _close_streams()

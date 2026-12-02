@@ -33,6 +33,7 @@ _lock = threading.RLock()
 _calls: dict[str, deque] = {}          # model -> timestamps of recent requests
 _resting_until: dict[str, float] = {}  # model -> time it may be used again
 _rest_reason: dict[str, str] = {}      # model -> "quota" / "busy" (why it rests)
+_busy_streak: dict[str, int] = {}      # model -> consecutive 5xx/busy errors (progressive cooldown)
 _retired: set[str] = set()             # models Google no longer serves to this key
 _keys: list[str] = []                  # the API keys, in the order given
 _states: list[dict] = []               # per key: client, calls, resting_until, rest_reason, retired, bad
@@ -54,10 +55,11 @@ def configured_keys() -> list[str]:
 
 
 def _use(i: int):
-    global _active, _calls, _resting_until, _rest_reason, _retired
+    global _active, _calls, _resting_until, _rest_reason, _busy_streak, _retired
     _active = i
     s = _states[i]
     _calls, _resting_until, _rest_reason, _retired = s["calls"], s["resting_until"], s["rest_reason"], s["retired"]
+    _busy_streak = s.setdefault("busy_streak", {})
 
 
 def _sync():
@@ -66,7 +68,7 @@ def _sync():
     keys = configured_keys()
     if keys != _keys:
         _keys = keys
-        _states = [{"client": None, "calls": {}, "resting_until": {}, "rest_reason": {}, "retired": set(), "bad": False}
+        _states = [{"client": None, "calls": {}, "resting_until": {}, "rest_reason": {}, "busy_streak": {}, "retired": set(), "bad": False}
                    for _ in keys]
         if _states:
             _use(0)
@@ -397,9 +399,12 @@ def report_error(model: str, error: Exception) -> str:
             _retired.add(model)
             return "model tidak tersedia lagi"
         if kind == "busy":
-            _resting_until[model] = time.time() + 15     # timeouts / 5xx: skip it briefly
+            streak = _busy_streak.get(model, 0) + 1
+            _busy_streak[model] = streak
+            rest = (20, 45, 90)[min(streak - 1, 2)]      # progressive cooldown: avoids hammering overloaded Gemini models every 15 s
+            _resting_until[model] = time.time() + rest
             _rest_reason[model] = "busy"
-            return f"server sibuk: {_last_error['detail'][:80]}"
+            return f"server sibuk (istirahat {rest} dtk): {_last_error['detail'][:80]}"
         if kind == "key" and len(_states) > 1:
             _states[_active]["bad"] = True       # this key is refused: the others are used from now on
             return f"API key #{_active + 1} ditolak Google, dilewati: {_last_error['detail'][:80]}"
@@ -422,6 +427,7 @@ def _emit_health():
 def mark_ok(model: str):
     with _lock:
         now = time.time()
+        _busy_streak.pop(model, None)
         _health.update(state="ok", detail="", model=model, since=now, last_ok=now)
     _emit_health()
 
