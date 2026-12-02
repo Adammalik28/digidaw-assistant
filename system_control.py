@@ -9,7 +9,7 @@ import os
 import re
 import json
 import time
-import ctypes
+import shlex
 import shutil
 import socket
 import difflib
@@ -27,16 +27,9 @@ import config
 import memory
 import oscompat
 import safety
-
-IS_WINDOWS = oscompat.IS_WINDOWS
-if IS_WINDOWS:
-    from ctypes import wintypes
-else:
-    import shlex
-    import linux_desktop as ld
+import linux_desktop as ld
 
 T = config.USER_TITLE
-NO_WINDOW = oscompat.NO_WINDOW
 
 # Virtual key codes for multimedia
 VK_VOLUME_MUTE = 0xAD
@@ -54,11 +47,7 @@ BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
 # ───────────────────────────── helpers ─────────────────────────────
 
 def _press_key(hex_key_code):
-    """Simulate a multimedia key press (Windows user32; on Linux the same action through PipeWire/MPRIS)."""
-    if IS_WINDOWS:
-        ctypes.windll.user32.keybd_event(hex_key_code, 0, 0, 0)
-        ctypes.windll.user32.keybd_event(hex_key_code, 0, 2, 0)
-        return
+    """Trigger a multimedia action through PipeWire / MPRIS."""
     linux = {VK_VOLUME_UP: ["wpctl", "set-volume", "-l", "1.0", ld.SINK, "2%+"],
              VK_VOLUME_DOWN: ["wpctl", "set-volume", ld.SINK, "2%-"],
              VK_VOLUME_MUTE: ["wpctl", "set-mute", ld.SINK, "toggle"],
@@ -68,26 +57,14 @@ def _press_key(hex_key_code):
         ld.run(linux)
 
 
-def _ps(script: str, timeout: int = 30) -> subprocess.CompletedProcess:
-    """Run a PowerShell snippet and capture UTF-8 output."""
-    script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script
-    return subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, creationflags=NO_WINDOW,
-    )
-
-
 def _shell(command: str, timeout: int = 30) -> subprocess.CompletedProcess:
-    """Run a command in the system shell: PowerShell on Windows, bash on Linux."""
-    if IS_WINDOWS:
-        return _ps(command, timeout)
+    """Run a command in bash."""
     return subprocess.run(["bash", "-c", command], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, env=oscompat.user_env())
 
 
-SHELL_NAME = "PowerShell" if IS_WINDOWS else "bash"
-ADMIN_PROMPT = "muncul jendela izin Windows" if IS_WINDOWS else "muncul jendela password administrator"
+SHELL_NAME = "bash"
+ADMIN_PROMPT = "muncul jendela password administrator"
 ACCESS_DENIED_RE = re.compile(r"access is denied|akses ditolak|permissiondenied|unauthorizedaccess|"
                               r"requires elevation|run as administrator|administrator privileges|"
                               r"permission denied|operation not permitted|must be (?:run as )?root|are you root|"
@@ -95,56 +72,22 @@ ACCESS_DENIED_RE = re.compile(r"access is denied|akses ditolak|permissiondenied|
 
 
 def run_elevated(script: str, timeout: int = 180) -> tuple[bool, str]:
-    """Run a script as administrator. Windows shows its UAC prompt, Linux the polkit password prompt
-    (pkexec); returns (ok, output). ok is False when the user declines the prompt."""
-    if not IS_WINDOWS:
-        if not shutil.which("pkexec"):
-            return False, "pkexec tidak tersedia"
-        try:
-            r = subprocess.run(["pkexec", "bash", "-c", script], capture_output=True, text=True, errors="replace",
-                               timeout=timeout, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            return False, "melebihi batas waktu"
-        if r.returncode in (126, 127):          # dismissed / not authorized
-            return False, "izin administrator tidak diberikan"
-        return True, (r.stdout + r.stderr).strip()
-    import tempfile
-    work = Path(tempfile.mkdtemp(prefix="digidaw-admin-"))
-    body, out = work / "task.ps1", work / "out.txt"
-    body.write_text("$ErrorActionPreference='Continue'\n& {\n" + script + f"\n}} *>&1 | Out-File -Encoding utf8 '{out}'\n",
-                    encoding="utf-8-sig")
-    launcher = (f"try {{ Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
-                f"'-NoProfile','-ExecutionPolicy','Bypass','-File','\"{body}\"' -ErrorAction Stop; exit 0 }} "
-                f"catch {{ exit 5 }}")
+    """Run a script as root via polkit (pkexec); returns (ok, output). ok is False when the user declines."""
+    if not shutil.which("pkexec"):
+        return False, "pkexec tidak tersedia"
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", launcher], capture_output=True, text=True,
-                           timeout=timeout, creationflags=NO_WINDOW)
+        r = subprocess.run(["pkexec", "bash", "-c", script], capture_output=True, text=True, errors="replace",
+                           timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, "melebihi batas waktu"
-    output = out.read_text(encoding="utf-8", errors="replace").strip() if out.exists() else ""
-    shutil.rmtree(work, ignore_errors=True)
-    if r.returncode != 0:
+    if r.returncode in (126, 127):          # dismissed / not authorized
         return False, "izin administrator tidak diberikan"
-    return True, output
+    return True, (r.stdout + r.stderr).strip()
 
 
 def _known_folder(name: str) -> Path:
-    """Resolve a known folder (Windows: handles OneDrive redirection; Linux: XDG user dirs)."""
-    if not IS_WINDOWS:
-        return ld.known_folder(name)
-    try:
-        from win32com.shell import shell, shellcon
-        fid = {
-            "documents": shellcon.FOLDERID_Documents,
-            "downloads": shellcon.FOLDERID_Downloads,
-            "desktop": shellcon.FOLDERID_Desktop,
-            "pictures": shellcon.FOLDERID_Pictures,
-            "music": shellcon.FOLDERID_Music,
-            "videos": shellcon.FOLDERID_Videos,
-        }[name]
-        return Path(shell.SHGetKnownFolderPath(fid))
-    except Exception:
-        return Path.home() / name.capitalize()
+    """Resolve an XDG user directory."""
+    return ld.known_folder(name)
 
 
 def _fmt_size(num_bytes: float) -> str:
@@ -156,9 +99,7 @@ def _fmt_size(num_bytes: float) -> str:
 
 
 # ── bring what we launch to the front ──
-# Windows' focus-stealing protection keeps windows opened by a background program (Digidaw) behind the
-# current one: Notepad opened, but you don't see it. After launching, wait for the new window and
-# bring it forward the same way focus_window does.
+# After launching an app from the background, wait for its new window to appear and focus it.
 
 def _hwnds() -> set[int]:
     import window_manager
@@ -166,28 +107,15 @@ def _hwnds() -> set[int]:
 
 
 def _default_browser_process() -> str:
-    if not IS_WINDOWS:
-        return {"edge": "msedge"}.get(ld.default_browser(), ld.default_browser())
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
-                            r"\UrlAssociations\https\UserChoice") as key:
-            prog = winreg.QueryValueEx(key, "ProgId")[0].lower()
-    except OSError:
-        return ""
-    for marker, proc in (("firefox", "firefox"), ("chrome", "chrome"), ("msedge", "msedge"), ("brave", "brave"),
-                         ("opera", "opera")):
-        if marker in prog:
-            return proc
-    return ""
+    return {"edge": "msedge"}.get(ld.default_browser(), ld.default_browser())
 
 
 def bring_forward(before: set[int], hint: str = "", timeout: float = 8.0, allow_existing: bool = True):
     """In the background: wait for a new window (preferring one whose process / title matches hint) and
     bring it to the front. With allow_existing, an already open window of that app is used when no new
     window appears (single-window apps, a new browser tab)."""
-    hint = (hint or "").lower().removesuffix(".exe").strip(":/ ")
-    if not IS_WINDOWS and ld.opening_quietly():
+    hint = (hint or "").lower().strip(":/ ")
+    if ld.opening_quietly():
         return                           # a routine: apps open where they belong, the screen stays where the user is
 
     def worker():
@@ -218,23 +146,11 @@ def bring_forward(before: set[int], hint: str = "", timeout: float = 8.0, allow_
 
 
 def launch_on_default_desktop(cmd_or_url: str):
-    """Launch a URL, file, program or shell: URI on the interactive desktop."""
+    """Launch a URL, file, program or URI on the interactive desktop."""
     if cmd_or_url.startswith(("http://", "https://")):
-        webbrowser.open(cmd_or_url)
+        oscompat.open_url(cmd_or_url)
         return True
-    if not IS_WINDOWS:
-        return _linux_launch(cmd_or_url)
-    try:
-        os.startfile(cmd_or_url)
-        return True
-    except Exception:
-        pass
-    try:
-        subprocess.Popen(f'cmd.exe /c start "" {cmd_or_url}', shell=True, creationflags=NO_WINDOW)
-        return True
-    except Exception as e:
-        print(f"[Launch Error] {e}")
-        return False
+    return _linux_launch(cmd_or_url)
 
 
 # ───────────────────────── apps & websites ─────────────────────────
@@ -265,162 +181,100 @@ WEBSITES = {
     "google translate": "https://translate.google.com",
 }
 
+# Arch Linux: each app is a list of candidates, the first one installed is used.
+# "TERM:cmd" runs a console program in a terminal window; URIs / URLs are opened with xdg-open.
+_EDITORS = list(ld.TEXT_EDITORS)
+_FILE_MANAGERS = ["thunar", "nautilus", "dolphin", "nemo", "pcmanfm-qt", "pcmanfm", "caja"]
+_TERMINAL = ld.terminal() or "xterm"
 APPS = {
-    "spotify": "spotify:",
-    "chrome": "chrome",
-    "google chrome": "chrome",
-    "firefox": "firefox",
-    "edge": "msedge",
-    "microsoft edge": "msedge",
-    "notepad": "notepad",
-    "catatan": "notepad",
-    "kalkulator": "calc",
-    "calculator": "calc",
-    "vs code": "code",
-    "vscode": "code",
-    "visual studio code": "code",
-    "explorer": "explorer",
-    "file explorer": "explorer",
-    "file manager": "explorer",
-    "task manager": "taskmgr",
-    "terminal": "wt",
-    "cmd": "cmd",
-    "command prompt": "cmd",
-    "powershell": "powershell",
-    "settings": "ms-settings:",
-    "pengaturan": "ms-settings:",
-    "control panel": "control",
-    "panel kontrol": "control",
-    "paint": "mspaint",
-    "word": "winword",
-    "microsoft word": "winword",
-    "excel": "excel",
-    "microsoft excel": "excel",
-    "powerpoint": "powerpnt",
-    "kamera": "microsoft.windows.camera:",
-    "camera": "microsoft.windows.camera:",
-    "jam": "ms-clock:",
-    "alarm": "ms-clock:",
-    "clock": "ms-clock:",
-    "microsoft store": "ms-windows-store:",
-    "store": "ms-windows-store:",
-    "snipping tool": "ms-screenclip:",
-    "whatsapp": "whatsapp:",
-    "recycle bin": "shell:RecycleBinFolder",
-    "tempat sampah": "shell:RecycleBinFolder",
+    "spotify": ["spotify", "spotify-launcher"],
+    "chrome": ["google-chrome-stable", "google-chrome", "chromium"],
+    "google chrome": ["google-chrome-stable", "google-chrome", "chromium"],
+    "chromium": ["chromium"],
+    "firefox": ["firefox"],
+    "edge": ["microsoft-edge-stable", "microsoft-edge"],
+    "microsoft edge": ["microsoft-edge-stable", "microsoft-edge"],
+    "brave": ["brave", "brave-browser"],
+    "notepad": _EDITORS, "catatan": _EDITORS, "text editor": _EDITORS, "editor teks": _EDITORS,
+    "kalkulator": ["qalculate-gtk", "gnome-calculator", "kcalc", "galculator", "mate-calc"],
+    "calculator": ["qalculate-gtk", "gnome-calculator", "kcalc", "galculator", "mate-calc"],
+    "vs code": ["code", "code-oss", "codium"], "vscode": ["code", "code-oss", "codium"],
+    "visual studio code": ["code", "code-oss", "codium"],
+    "explorer": _FILE_MANAGERS, "file explorer": _FILE_MANAGERS, "file manager": _FILE_MANAGERS,
+    "task manager": ["missioncenter", "gnome-system-monitor", "plasma-systemmonitor", "TERM:btop", "TERM:htop"],
+    "system monitor": ["missioncenter", "gnome-system-monitor", "plasma-systemmonitor", "TERM:btop", "TERM:htop"],
+    "terminal": [_TERMINAL], "cmd": [_TERMINAL], "command prompt": [_TERMINAL], "powershell": [_TERMINAL],
+    "settings": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
+    "pengaturan": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
+    "control panel": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
+    "panel kontrol": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
+    "pengaturan suara": ["pavucontrol", "pwvucontrol"], "sound settings": ["pavucontrol", "pwvucontrol"],
+    "paint": ["pinta", "kolourpaint", "drawing", "gimp"],
+    "word": ["libreoffice --writer", "onlyoffice-desktopeditors", "wps"],
+    "microsoft word": ["libreoffice --writer", "onlyoffice-desktopeditors", "wps"],
+    "excel": ["libreoffice --calc", "onlyoffice-desktopeditors", "et"],
+    "microsoft excel": ["libreoffice --calc", "onlyoffice-desktopeditors", "et"],
+    "powerpoint": ["libreoffice --impress", "onlyoffice-desktopeditors", "wpp"],
+    "kamera": ["snapshot", "cheese", "kamoso", "guvcview"], "camera": ["snapshot", "cheese", "kamoso", "guvcview"],
+    "jam": ["gnome-clocks"], "clock": ["gnome-clocks"],
+    "microsoft store": ["gnome-software", "plasma-discover", "pamac-manager", "octopi"],
+    "store": ["gnome-software", "plasma-discover", "pamac-manager", "octopi"],
+    "snipping tool": ["flameshot gui", "spectacle", "satty", "swappy"],
+    "whatsapp": ["zapzap", "whatsapp-for-linux", "whatsie", "https://web.whatsapp.com"],
+    "whatsapp bisnis": ["wasistlos"], "whatsapp business": ["wasistlos"], "wa bisnis": ["wasistlos"], "wa business": ["wasistlos"],
+    "discord": ["discord", "vesktop", "webcord"], "telegram": ["telegram-desktop", "Telegram"],
+    "steam": ["steam"], "obs": ["obs"], "vlc": ["vlc"], "zoom": ["zoom"], "gimp": ["gimp"],
+    "recycle bin": ["trash:///"], "tempat sampah": ["trash:///"], "trash": ["trash:///"],
 }
-
-# friendly name -> process image name, for close_application
+_editor_proc = os.path.basename(ld.text_editor() or "mousepad")
+_fm_proc = ld.file_manager() or "thunar"
 PROCESS_ALIASES = {
-    "chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msedge.exe",
-    "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "notepad": "notepad.exe",
-    "catatan": "notepad.exe", "kalkulator": "calculatorapp.exe", "calculator": "calculatorapp.exe",
-    "vs code": "code.exe", "vscode": "code.exe", "visual studio code": "code.exe",
-    "word": "winword.exe", "excel": "excel.exe", "powerpoint": "powerpnt.exe",
-    "spotify": "spotify.exe", "paint": "mspaint.exe", "discord": "discord.exe",
-    "telegram": "telegram.exe", "whatsapp": "whatsapp.exe", "task manager": "taskmgr.exe",
-    "terminal": "windowsterminal.exe", "cmd": "cmd.exe", "steam": "steam.exe",
-    "zoom": "zoom.exe", "obs": "obs64.exe", "vlc": "vlc.exe",
+    "chrome": "chrome", "google chrome": "chrome", "chromium": "chromium", "edge": "msedge",
+    "microsoft edge": "msedge", "firefox": "firefox", "brave": "brave", "notepad": _editor_proc,
+    "catatan": _editor_proc, "text editor": _editor_proc, "editor teks": _editor_proc,
+    "kalkulator": "qalculate-gtk", "calculator": "qalculate-gtk",
+    "vs code": "code", "vscode": "code", "visual studio code": "code",
+    "word": "soffice.bin", "excel": "soffice.bin", "powerpoint": "soffice.bin", "libreoffice": "soffice.bin",
+    "spotify": "spotify", "paint": "pinta", "discord": "discord", "telegram": "telegram-desktop",
+    "whatsapp": "zapzap", "whatsapp bisnis": "wasistlos", "whatsapp business": "wasistlos", "wa bisnis": "wasistlos",
+    "wa business": "wasistlos", "task manager": "missioncenter", "terminal": os.path.basename(_TERMINAL),
+    "steam": "steam", "zoom": "zoom", "obs": "obs", "vlc": "vlc", "gimp": "gimp",
+    "file manager": _fm_proc, "explorer": _fm_proc, "file explorer": _fm_proc,
 }
-
 PROTECTED_PROCESSES = {
-    "system", "system idle process", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
-    "lsass.exe", "smss.exe", "svchost.exe", "dwm.exe", "explorer.exe", "fontdrvhost.exe",
-    "python.exe", "pythonw.exe", "registry", "memcompression",
+    "systemd", "init", "kthreadd", "hyprland", "xwayland", "pipewire", "pipewire-pulse", "wireplumber",
+    "dbus-daemon", "dbus-broker", "dbus-broker-launch", "sddm", "gdm", "login", "agetty", "uwsm",
+    "polkitd", "networkmanager", "systemd-logind", "xdg-desktop-portal", "xdg-desktop-portal-hyprland",
+    "python", "python3", "python3.12", "sshd",
 }
-
-if not IS_WINDOWS:
-    # Linux: each app is a list of candidates, the first one installed is used.
-    # "TERM:cmd" runs a console program in a terminal window; URIs / URLs are opened with xdg-open.
-    _EDITORS = list(ld.TEXT_EDITORS)
-    _FILE_MANAGERS = ["thunar", "nautilus", "dolphin", "nemo", "pcmanfm-qt", "pcmanfm", "caja"]
-    _TERMINAL = ld.terminal() or "xterm"
-    APPS = {
-        "spotify": ["spotify", "spotify-launcher"],
-        "chrome": ["google-chrome-stable", "google-chrome", "chromium"],
-        "google chrome": ["google-chrome-stable", "google-chrome", "chromium"],
-        "chromium": ["chromium"],
-        "firefox": ["firefox"],
-        "edge": ["microsoft-edge-stable", "microsoft-edge"],
-        "microsoft edge": ["microsoft-edge-stable", "microsoft-edge"],
-        "brave": ["brave", "brave-browser"],
-        "notepad": _EDITORS, "catatan": _EDITORS, "text editor": _EDITORS, "editor teks": _EDITORS,
-        "kalkulator": ["qalculate-gtk", "gnome-calculator", "kcalc", "galculator", "mate-calc"],
-        "calculator": ["qalculate-gtk", "gnome-calculator", "kcalc", "galculator", "mate-calc"],
-        "vs code": ["code", "code-oss", "codium"], "vscode": ["code", "code-oss", "codium"],
-        "visual studio code": ["code", "code-oss", "codium"],
-        "explorer": _FILE_MANAGERS, "file explorer": _FILE_MANAGERS, "file manager": _FILE_MANAGERS,
-        "task manager": ["missioncenter", "gnome-system-monitor", "plasma-systemmonitor", "TERM:btop", "TERM:htop"],
-        "system monitor": ["missioncenter", "gnome-system-monitor", "plasma-systemmonitor", "TERM:btop", "TERM:htop"],
-        "terminal": [_TERMINAL], "cmd": [_TERMINAL], "command prompt": [_TERMINAL], "powershell": [_TERMINAL],
-        "settings": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-        "pengaturan": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-        "control panel": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-        "panel kontrol": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-        "pengaturan suara": ["pavucontrol", "pwvucontrol"], "sound settings": ["pavucontrol", "pwvucontrol"],
-        "paint": ["pinta", "kolourpaint", "drawing", "gimp"],
-        "word": ["libreoffice --writer", "onlyoffice-desktopeditors", "wps"],
-        "microsoft word": ["libreoffice --writer", "onlyoffice-desktopeditors", "wps"],
-        "excel": ["libreoffice --calc", "onlyoffice-desktopeditors", "et"],
-        "microsoft excel": ["libreoffice --calc", "onlyoffice-desktopeditors", "et"],
-        "powerpoint": ["libreoffice --impress", "onlyoffice-desktopeditors", "wpp"],
-        "kamera": ["snapshot", "cheese", "kamoso", "guvcview"], "camera": ["snapshot", "cheese", "kamoso", "guvcview"],
-        "jam": ["gnome-clocks"], "clock": ["gnome-clocks"],
-        "microsoft store": ["gnome-software", "plasma-discover", "pamac-manager", "octopi"],
-        "store": ["gnome-software", "plasma-discover", "pamac-manager", "octopi"],
-        "snipping tool": ["flameshot gui", "spectacle", "satty", "swappy"],
-        "whatsapp": ["zapzap", "whatsapp-for-linux", "whatsie", "https://web.whatsapp.com"],
-        "whatsapp bisnis": ["wasistlos"], "whatsapp business": ["wasistlos"], "wa bisnis": ["wasistlos"], "wa business": ["wasistlos"],
-        "discord": ["discord", "vesktop", "webcord"], "telegram": ["telegram-desktop", "Telegram"],
-        "steam": ["steam"], "obs": ["obs"], "vlc": ["vlc"], "zoom": ["zoom"], "gimp": ["gimp"],
-        "recycle bin": ["trash:///"], "tempat sampah": ["trash:///"], "trash": ["trash:///"],
-    }
-    _editor_proc = os.path.basename(ld.text_editor() or "mousepad")
-    _fm_proc = ld.file_manager() or "thunar"
-    PROCESS_ALIASES = {
-        "chrome": "chrome", "google chrome": "chrome", "chromium": "chromium", "edge": "msedge",
-        "microsoft edge": "msedge", "firefox": "firefox", "brave": "brave", "notepad": _editor_proc,
-        "catatan": _editor_proc, "text editor": _editor_proc, "editor teks": _editor_proc,
-        "kalkulator": "qalculate-gtk", "calculator": "qalculate-gtk",
-        "vs code": "code", "vscode": "code", "visual studio code": "code",
-        "word": "soffice.bin", "excel": "soffice.bin", "powerpoint": "soffice.bin", "libreoffice": "soffice.bin",
-        "spotify": "spotify", "paint": "pinta", "discord": "discord", "telegram": "telegram-desktop",
-        "whatsapp": "zapzap", "whatsapp bisnis": "wasistlos", "whatsapp business": "wasistlos", "wa bisnis": "wasistlos",
-        "wa business": "wasistlos", "task manager": "missioncenter", "terminal": os.path.basename(_TERMINAL),
-        "steam": "steam", "zoom": "zoom", "obs": "obs", "vlc": "vlc", "gimp": "gimp",
-        "file manager": _fm_proc, "explorer": _fm_proc, "file explorer": _fm_proc,
-    }
-    PROTECTED_PROCESSES = {
-        "systemd", "init", "kthreadd", "hyprland", "xwayland", "pipewire", "pipewire-pulse", "wireplumber",
-        "dbus-daemon", "dbus-broker", "dbus-broker-launch", "sddm", "gdm", "login", "agetty", "uwsm",
-        "polkitd", "networkmanager", "systemd-logind", "xdg-desktop-portal", "xdg-desktop-portal-hyprland",
-        "python", "python3", "python3.12", "sshd",
-    }
 
 
 def _protected(process_name: str) -> bool:
-    name = process_name.lower()
-    return name in PROTECTED_PROCESSES or (IS_WINDOWS and name + ".exe" in PROTECTED_PROCESSES)
+    return process_name.lower() in PROTECTED_PROCESSES
 
 
 def _linux_launch(target: str, cwd: str | None = None) -> str | None:
     """Start one Linux app candidate; returns the program that was started (None if not installed)."""
     if target.startswith(("http://", "https://")):
-        webbrowser.open(target)
+        oscompat.open_url(target)
         return "browser"
     if re.match(r"^[a-z][\w+.-]*:", target) and " " not in target:      # trash:///, spotify:search:..., mailto:
         return target if (ld.open_in_file_manager(target) if target.startswith("trash:") else
                           ld.spawn(["xdg-open", target])) else None
     if target.startswith("TERM:"):
         program = target[5:]
-        argv = ld.terminal_argv(cwd or str(Path.home()), program, title=program) if shutil.which(program) else None
-        return program if argv and ld.spawn(argv) else None
+        if not shutil.which(program):
+            return None
+        return program if ld.open_terminal(cwd or str(Path.home()), command=program, title=program, floating=True) else None
     if os.path.exists(target):
         return target if ld.spawn(["xdg-open", target]) else None
     argv = shlex.split(target)
     if not argv or not shutil.which(argv[0]):
         return None
-    return os.path.basename(argv[0]) if ld.spawn(argv, cwd=cwd) else None
+    base = os.path.basename(argv[0])
+    if len(argv) == 1 and base in ld.TERMINALS:
+        return base if ld.open_terminal(cwd or str(Path.home()), title="terminal", program=argv[0], floating=True) else None
+    return base if ld.spawn(argv, cwd=cwd) else None
 
 
 _start_apps_cache: list[dict] | None = None
@@ -436,21 +290,11 @@ def _match_key(text: str, mapping: dict) -> str | None:
 
 
 def _start_apps() -> list[dict]:
-    """All apps visible in the Start Menu (desktop + Store apps) / the Linux application menu, cached."""
+    """All apps visible in the Linux application menu (.desktop entries), cached."""
     global _start_apps_cache
-    if _start_apps_cache is None and not IS_WINDOWS:
-        try:
-            _start_apps_cache = ld.desktop_apps()
-        except Exception:
-            _start_apps_cache = []
     if _start_apps_cache is None:
         try:
-            r = _ps("Get-StartApps | ConvertTo-Json -Compress", timeout=20)
-            data = json.loads(r.stdout or "[]")
-            _start_apps_cache = [
-                a for a in (data if isinstance(data, list) else [data])
-                if a.get("Name") and not a["Name"].startswith("==")
-            ]
+            _start_apps_cache = ld.desktop_apps()
         except Exception:
             _start_apps_cache = []
     return _start_apps_cache
@@ -501,36 +345,34 @@ def _suggestions(name: str) -> str:
     return f" Maksud Anda {' atau '.join(pretty)}?"
 
 
+JUST_OPENED_SECONDS = 90
+_opening = {"name": "", "at": 0.0, "had": frozenset()}      # the app Digidaw opened last, and the windows it had before that
+
+
+def _note_opening(name: str):
+    try:
+        import window_manager
+        had = frozenset(w["hwnd"] for w in window_manager.app_windows(name))
+    except Exception:
+        had = frozenset()
+    _opening.update(name=name.lower().strip(), at=time.time(), had=had)
+
+
+def _window_just_opened(app_wins: list[dict]) -> dict | None:
+    """The one window of these that Digidaw opened a moment ago. "Buka terminal" … "tutup terminal" (7 s later, 13 Nov) was answered
+    with the list of all four terminals and "Mau tutup yang mana?", twice, and "cukup" both times."""
+    if time.time() - _opening["at"] > JUST_OPENED_SECONDS:
+        return None
+    new = [w for w in app_wins if w["hwnd"] not in _opening["had"]]
+    return new[0] if len(new) == 1 and len(app_wins) > 1 else None
+
+
 def open_application(name: str, new_window: bool = False) -> str:
     """Open any installed application on the PC by name (e.g. 'notepad', 'chrome', 'spotify',
-    'word', 'steam', 'kalkulator', a game name). Searches the Start Menu if not a common app. An app already open is shown instead;
-    new_window=True opens another one ('buka firefox baru')."""
-    if not IS_WINDOWS:
-        return _open_application_linux(name, new_window)
-    key = _match_key(name, APPS)
-    if key:
-        before = _hwnds()
-        ok = launch_on_default_desktop(APPS[key])
-        if ok:
-            proc_key = _match_key(key, PROCESS_ALIASES)
-            bring_forward(before, PROCESS_ALIASES[proc_key] if proc_key else APPS[key])
-        return f"Membuka {key}, {T}." if ok else f"Gagal membuka {key}, {T}."
-
-    app = _find_start_app(name)
-    if app:
-        before = _hwnds()
-        subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app['AppID']}"], creationflags=NO_WINDOW)
-        target = app["AppID"].split("\\")[-1].split("!")[0]
-        bring_forward(before, target if target.lower().endswith(".exe") else app["Name"].split()[0])
-        return f"Membuka {app['Name']}, {T}."
-
-    exe = name.strip()
-    if shutil.which(exe):
-        before = _hwnds()
-        launch_on_default_desktop(exe)
-        bring_forward(before, exe)
-        return f"Menjalankan {exe}, {T}."
-    return f"Aplikasi '{name}' tidak ditemukan di komputer ini, {T}."
+    'word', 'steam', 'kalkulator', a game name). Searches the desktop app menu if not a common app.
+    An app already open is shown instead; new_window=True opens another one ('buka firefox baru')."""
+    _note_opening(name)
+    return _open_application_linux(name, new_window)
 
 
 # these open another window on purpose: "buka terminal" twice is two terminals
@@ -595,17 +437,11 @@ _LINUX_BROWSER_FAMILY = {"chrome": "chrome", "firefox": "firefox", "msedge": "ed
 def _open_url(url: str, browser: str = ""):
     exe = BROWSER_EXES.get(browser.lower().strip()) if browser else None
     bring_forward(_hwnds(), exe or _default_browser_process())
-    if exe and not IS_WINDOWS:
+    if exe:
         command = ld.browser_command(_LINUX_BROWSER_FAMILY[exe])
         if command and ld.spawn([command, url]):
             return
-        exe = None
-    if exe:
-        # "start" resolves the browser through Windows' App Paths registry
-        r = subprocess.run(["cmd", "/c", "start", "", exe, url], capture_output=True, creationflags=NO_WINDOW)
-        if r.returncode == 0:
-            return
-    webbrowser.open(url)
+    oscompat.open_url(url)
 
 
 def open_website(site: str, browser: str = "") -> str:
@@ -655,20 +491,35 @@ def close_many(names: list[str]) -> str:
             for b in running:
                 results.append(close_application(b))
             continue
+        import window_manager_linux
+        if window_manager_linux.MUSIC_WORDS.fullmatch(name.lower()):     # "tutup musik dan Firefox": the music is Digidaw's own player, not an app called "musik" (3 times, 7 Nov)
+            import media
+            results.append(media.media_control("close"))
+            continue
         results.append(close_application(name))
     return " ".join(results) or f"Tidak ada yang ditutup, {T}."
 
 
-def close_all_apps() -> str:
+def close_all_apps(immediate: bool = False) -> str:
     """Close every open app window ('tutup semua aplikasi'); Digidaw itself and its music player stay.
-    Asks for confirmation first."""
+    immediate: True when the user says 'langsung tutup semua aplikasi' / 'tanpa konfirmasi' (closes right away);
+    False asks for confirmation first."""
     import window_manager
     wins = window_manager.closable_windows()
     if not wins:
         return f"Tidak ada aplikasi yang terbuka, {T}."
-    apps = sorted({w.get("class") or w["process"] for w in wins})
-    return safety.guard(f"menutup semua aplikasi ({len(wins)} jendela: {', '.join(apps[:5])})",
-                        window_manager.close_all_windows)
+    if immediate:
+        return window_manager.close_all_windows()
+    import persona
+    apps = sorted({persona.brand((w.get("class") or w["process"]).split(".")[-1]) for w in wins})     # ("com.ktechpit.whatsie" was read out)
+    apps = [a for a in apps if a.lower() != "desktop"] or apps                                          # (a desktop layer is no app to name)
+    apps = [{"Google-chrome": "Google Chrome", "Org.telegram.desktop": "Telegram"}.get(a, a) for a in apps]
+    named = apps[:5]
+    listed = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " dan " + named[-1]
+    more = f" dan {len(apps) - 5} lainnya" if len(apps) > 5 else ""
+    # ("Yakin menutup semua aplikasi (5 jendela: Desktop, Discord, Google-chrome, ...), Tuan?" read like a log line, 21 Nov)
+    return safety.guard(f"menutup semua aplikasi ({len(wins)} jendela: {', '.join(apps[:5])})", window_manager.close_all_windows,
+                        asking=f"Yakin semua aplikasi ditutup, {T}? Yang terbuka: {listed}{more}.")
 
 
 def open_many(names: list[str]) -> str:
@@ -692,7 +543,7 @@ def _closable(p: psutil.Process) -> bool:
         cmdline = p.cmdline()
         if not cmdline:
             return False
-        if not IS_WINDOWS and p.uids().real != os.getuid():
+        if p.uids().real != os.getuid():
             return False
         for proc in [p] + p.parents():           # the player's tab processes don't carry the profile path
             args = " ".join(proc.cmdline())
@@ -729,15 +580,13 @@ def _program_of(name: str) -> str:
 def _matching_processes(name: str) -> list[psutil.Process]:
     key = _match_key(name, PROCESS_ALIASES)
     target = PROCESS_ALIASES[key] if key else name.lower().replace(" ", "")
-    if IS_WINDOWS:
-        target = target if target.endswith(".exe") else target + ".exe"
-    stem = target.removesuffix(".exe")
+    stem = target
     procs = []
     for p in psutil.process_iter(["name", "pid"]):
         pname = (p.info["name"] or "").lower()
         if _protected(pname) or p.info["pid"] == os.getpid() or HELPER_PROCESS_RE.search(pname):
             continue
-        base = pname.removesuffix(".exe")
+        base = pname
         # exact name, or the name starts with it ("fire" -> firefox); a fragment inside a word ("gra" in
         # "migration") never matches
         if pname == target or (len(stem) >= 3 and base.startswith(stem)) or \
@@ -782,35 +631,38 @@ def _quit_soon(procs: list[psutil.Process], names: str, said: str = "") -> tuple
 
 
 def _quit_processes(procs: list[psutil.Process]) -> tuple[list[psutil.Process], list[psutil.Process]]:
-    """Close apps without letting them ask anything ("tutup" is absolute): Linux sends SIGTERM to the app's
-    main processes (apps quit without dialogs; Chromium browsers still save their session cleanly); Windows
-    closes the windows like clicking X. Whatever is still running after CLOSE_GRACE_SECONDS (a "save
-    changes?" dialog, a hung app) is killed. Returns (still_alive, access_denied)."""
+    """Close apps cleanly via SIGTERM (or window close first for Firefox so it saves its session),
+    then SIGKILL whatever stays hung after CLOSE_GRACE_SECONDS. Returns (still_alive, access_denied)."""
     pids = {p.pid for p in procs}
     denied = []
-    if IS_WINDOWS:
+
+    def parent(p):
+        try:
+            return p.ppid()
+        except psutil.Error:
+            return None
+
+    def name_of(p):
+        info = getattr(p, "info", None) or {}
+        try:
+            return (info.get("name") or p.name() or "").lower()
+        except psutil.Error:
+            return ""
+
+    mains = [p for p in procs if parent(p) not in pids]         # main processes; children follow them
+    gentle = [p for p in mains if name_of(p) in WINDOW_CLOSE_FIRST]
+    if gentle:
+        # Firefox treats SIGTERM as a crash ("Restore Session" next start): close its windows like clicking X
         import window_manager
-        window_manager.close_windows_of(pids)
-    else:
-        def parent(p):
-            try:
-                return p.ppid()
-            except psutil.Error:
-                return None
-        mains = [p for p in procs if parent(p) not in pids]         # main processes; children follow them
-        gentle = [p for p in mains if (p.info.get("name") or "").lower() in WINDOW_CLOSE_FIRST]
-        if gentle:
-            # Firefox treats SIGTERM as a crash ("Restore Session" next start): close its windows like clicking X
-            import window_manager
-            window_manager.close_windows_of({p.pid for p in gentle})
-            psutil.wait_procs(gentle, timeout=CLOSE_GRACE_SECONDS)
-        for p in mains:
-            try:
-                p.terminate()
-            except psutil.NoSuchProcess:
-                pass
-            except psutil.AccessDenied:
-                denied.append(p)
+        window_manager.close_windows_of({p.pid for p in gentle})
+        psutil.wait_procs(gentle, timeout=CLOSE_GRACE_SECONDS)
+    for p in mains:
+        try:
+            p.terminate()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            denied.append(p)
     _, alive = psutil.wait_procs(procs, timeout=CLOSE_GRACE_SECONDS)
     for p in alive:
         try:
@@ -852,8 +704,6 @@ def SPOKEN_LABEL(w: dict) -> str:
 def _service_that_comes_back(procs: list) -> str:
     """The user service these processes run in, if systemd brings it back whatever ends it (Restart=always). Ending only the
     process means nothing there: "tutup Hermes" answered "sudah ditutup", and it was back 5 s later (6 Nov)."""
-    if IS_WINDOWS:
-        return ""
     for p in procs:
         try:
             with open(f"/proc/{p.pid}/cgroup") as f:
@@ -865,17 +715,30 @@ def _service_that_comes_back(procs: list) -> str:
     return ""
 
 
+_last_command = {"text": "", "at": 0.0}
+
+
+def _command_has_all() -> bool:
+    return (time.time() - _last_command.get("at", 0.0) < 3.0
+            and bool(re.search(r"\b(?:semua|semuanya|seluruh|seluruhnya)\b", _last_command.get("text", "").lower())))
+
+
 def close_application(name: str, force: bool = False) -> str:
     """Close a running application by name (e.g. 'chrome', 'notepad', 'spotify') completely and without
     questions: the app gets no chance to ask "save changes?" or "close all tabs?"; if it doesn't quit within
     a few seconds it is stopped forcibly. force=True kills it immediately (frozen apps, 'paksa tutup')."""
+    import window_manager
+    clean_name, qual = (window_manager.parse_window_qualifier(name)
+                        if hasattr(window_manager, "parse_window_qualifier") else (name, {}))
+    all_windows = bool(qual.get("all")) or _command_has_all()
+    if clean_name and (qual.get("all") or qual.get("workspace") or qual.get("active") or qual.get("index") is not None):
+        name = clean_name
     procs = _matching_processes(name)
     if not procs:
         program = _program_of(name)      # "kamera" is the app menu's "Kamera", which runs guvcview
         if program and program != name.lower().replace(" ", ""):
             procs = _matching_processes(program)
     if not procs:
-        import window_manager
         w = window_manager._find(name)   # e.g. Store apps whose window has another process
         if not w:
             return _nothing_to_close(name)
@@ -907,12 +770,46 @@ def close_application(name: str, force: bool = False) -> str:
                 return f"{names} sudah ditutup, {T}. Ini berjalan sebagai layanan, jadi layanannya saya hentikan{again}."
 
     if not force:
-        import window_manager
         pids = {p.pid for p in procs}
         if any(window_manager._is_digidaw(w) and w["pid"] in pids and w["pid"] != os.getpid() for w in window_manager._windows()):
             # the HUD is a window of this browser: quitting the browser would take the HUD along ("paksa tutup" still does)
             closed = window_manager.close_windows_of(pids)
             return f"{names} sudah ditutup, {T}. HUD tetap terbuka." if closed else f"Hanya HUD yang terbuka di {names}, {T}."
+        app_wins = window_manager.app_windows(name, pids) if hasattr(window_manager, "app_windows") else []
+        if len(app_wins) > 1 or qual.get("workspace") or qual.get("active") or qual.get("index") is not None:
+            spoken = getattr(window_manager, "SPOKEN_APP", {})
+            raw_lbl = window_manager._app_label(app_wins[0]) if app_wins else names
+            label = spoken.get(raw_lbl.lower(), raw_lbl)
+            if qual.get("workspace"):
+                ws_wins = [w for w in app_wins if str(w.get("workspace")) == qual["workspace"]]
+                if not ws_wins:
+                    return f"Tidak ada {label} di workspace {qual['workspace']}, {T}."
+                for w in ws_wins:
+                    window_manager.close_window(w)
+                return f"{label} di workspace {qual['workspace']} sudah ditutup, {T}."
+            if qual.get("active") and app_wins:
+                w = app_wins[0]
+                window_manager.close_window(w)
+                return f"{label} {window_manager._window_short_desc(w, label)} sudah ditutup, {T}."
+            if qual.get("index") is not None and app_wins and -len(app_wins) <= qual["index"] < len(app_wins):
+                w = app_wins[qual["index"]]
+                window_manager.close_window(w)
+                return f"{label} {window_manager._window_short_desc(w, label)} sudah ditutup, {T}."
+            if len(app_wins) > 1 and not all_windows:
+                SINGLE_SESSION_APPS = {"guvcview", "kamera", "camera", "cheese", "kamoso", "snapshot", "pavucontrol", "alsamixer"}
+                is_single_session = (
+                    name.lower().strip() in SINGLE_SESSION_APPS
+                    or label.lower().strip() in SINGLE_SESSION_APPS
+                    or any(p.info.get("name", "").lower() in SINGLE_SESSION_APPS for p in procs)
+                )
+                newest = None if is_single_session else _window_just_opened(app_wins)
+                if newest:
+                    _opening["at"] = 0.0
+                    window_manager.close_window(newest)
+                    return f"{label} yang baru dibuka sudah ditutup, {T}."
+                if not is_single_session:
+                    return window_manager.ask_which_window("close", label, name, app_wins)
+                all_windows = True
         alive, denied = _quit_soon(procs, names, name)
         if denied:
             pids = sorted({p.pid for p in denied})
@@ -940,8 +837,7 @@ def close_application(name: str, force: bool = False) -> str:
 
 
 def _kill_elevated(pids: list[int], label: str) -> str:
-    ok, out = run_elevated(("Stop-Process -Force -Id " + ",".join(str(p) for p in pids)) if IS_WINDOWS
-                           else "kill -9 " + " ".join(str(p) for p in pids))
+    ok, out = run_elevated("kill -9 " + " ".join(str(p) for p in pids))
     if not ok:
         return f"{label} tidak dihentikan karena {out}, {T}."
     alive = [p for p in pids if psutil.pid_exists(p)]
@@ -990,7 +886,7 @@ def open_first_result() -> str:
 
 def search_youtube(query: str) -> str:
     """Show YouTube search results for a query (does not auto-play)."""
-    webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
+    oscompat.open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
     return f"Menampilkan hasil pencarian YouTube untuk {query}, {T}."
 
 
@@ -1023,35 +919,29 @@ def media_prev() -> str:
 
 # ────────────────────────── volume & display ──────────────────────────
 
-def _endpoint_volume():
-    from pycaw.pycaw import AudioUtilities
-    return AudioUtilities.GetSpeakers().EndpointVolume
+RAISE_SAID_RE = re.compile(r"\b(?:naikkan|naikin|besarkan|besarin|gedein|gedekan|keraskan|kerasin|kencangkan|kencengin|tambah(?:kan)?)\b")
+
+
+def raised_level(level: int, current: int | None) -> int:
+    """"naikkan volume ke 8" with the volume above 8: eighty, its zero not heard. (13 Nov: "naikkan volume ke 8" twice, 8 percent twice; the day
+    before "naikkan volume Chrome ke 7", then "ke-70".) Nobody raises a volume to something lower."""
+    said = _last_command.get("text", "").lower() if time.time() - _last_command.get("at", 0.0) < 3.0 else ""
+    if 1 <= level <= 10 and current is not None and current > level and RAISE_SAID_RE.search(said):
+        return level * 10
+    return level
 
 
 def set_volume(level: int) -> str:
     """Set the master volume to an exact percentage 0-100."""
-    level = max(0, min(100, int(level)))
-    if not IS_WINDOWS:
-        if not ld.set_volume(level):
-            return f"Gagal mengatur volume (wpctl/pactl tidak merespons), {T}."
-        return f"Volume diatur ke {level} persen, {T}."
-    try:
-        ev = _endpoint_volume()
-        ev.SetMute(0, None)
-        ev.SetMasterVolumeLevelScalar(level / 100, None)
-    except Exception as e:
-        return f"Gagal mengatur volume: {e}"
+    level = max(0, min(100, raised_level(int(level), get_volume())))
+    if not ld.set_volume(level):
+        return f"Gagal mengatur volume (wpctl/pactl tidak merespons), {T}."
     return f"Volume diatur ke {level} persen, {T}."
 
 
 def get_volume() -> int:
-    if not IS_WINDOWS:
-        state = ld.get_volume()
-        return state[0] if state else -1
-    try:
-        return round(_endpoint_volume().GetMasterVolumeLevelScalar() * 100)
-    except Exception:
-        return -1
+    state = ld.get_volume()
+    return state[0] if state else -1
 
 
 def volume_up(amount: int = 10) -> str:
@@ -1076,64 +966,52 @@ def volume_down(amount: int = 10) -> str:
 
 def volume_mute() -> str:
     """Toggle mute / unmute of the speakers."""
-    if not IS_WINDOWS:
-        state = ld.get_volume()
-        if state is None:
-            _press_key(VK_VOLUME_MUTE)
-            return f"Mute diubah, {T}."
-        muted = not state[1]
-        ld.set_mute(muted)
-        return f"Suara {'dimatikan' if muted else 'dinyalakan kembali'}, {T}."
-    try:
-        ev = _endpoint_volume()
-        muted = not ev.GetMute()
-        ev.SetMute(int(muted), None)
-        return f"Suara {'dimatikan' if muted else 'dinyalakan kembali'}, {T}."
-    except Exception:
+    state = ld.get_volume()
+    if state is None:
         _press_key(VK_VOLUME_MUTE)
         return f"Mute diubah, {T}."
+    muted = not state[1]
+    ld.set_mute(muted)
+    return f"Suara {'dimatikan' if muted else 'dinyalakan kembali'}, {T}."
 
 
 def set_brightness(level: int) -> str:
     """Set the laptop screen brightness to a percentage 0-100."""
     level = max(0, min(100, int(level)))
-    if not IS_WINDOWS:
-        if not ld.set_brightness(level):
-            return f"Layar ini tidak mendukung pengaturan kecerahan lewat software (butuh brightnessctl), {T}."
-        return f"Kecerahan layar diatur ke {level} persen, {T}."
-    r = _ps("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods)"
-            f" | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=1;Brightness={level}}}")
-    if r.returncode != 0:
-        return f"Layar ini tidak mendukung pengaturan kecerahan lewat software, {T}."
+    if not ld.set_brightness(level):
+        return f"Layar ini tidak mendukung pengaturan kecerahan lewat software (butuh brightnessctl), {T}."
     return f"Kecerahan layar diatur ke {level} persen, {T}."
 
 
 def _copy_image_to_clipboard(image):
     import io
     buf = io.BytesIO()
-    if not IS_WINDOWS:
-        image.save(buf, "PNG")
-        if not ld.clipboard_set_image(buf.getvalue()):
-            raise OSError("wl-copy gagal")
-        return
-    import win32clipboard
-    image.convert("RGB").save(buf, "BMP")
-    win32clipboard.OpenClipboard()
-    try:
-        win32clipboard.EmptyClipboard()
-        win32clipboard.SetClipboardData(win32clipboard.CF_DIB, buf.getvalue()[14:])  # strip BMP file header
-    finally:
-        win32clipboard.CloseClipboard()
+    image.save(buf, "PNG")
+    if not ld.clipboard_set_image(buf.getvalue()):
+        raise OSError("wl-copy gagal")
+
+
+_last_screenshot_at = 0.0
+
+
+def screenshot_lately(seconds: float = 120) -> bool:
+    return bool(_last_screenshot_at and time.time() - _last_screenshot_at < seconds)
+
+
+def _screenshots_dir() -> Path:
+    return Path(config.SCREENSHOT_DIR) if config.SCREENSHOT_DIR else _known_folder("pictures") / "Screenshots"
 
 
 def take_screenshot(open_after: bool = False) -> str:
-    """Take a screenshot of all screens, save it to the screenshot folder and copy it to the
+    """Take a screenshot of all monitors, save it to the screenshot folder and copy it to the
     clipboard (ready to paste). open_after=True also opens the image."""
-    folder = Path(config.SCREENSHOT_DIR) if config.SCREENSHOT_DIR else _known_folder("pictures") / "Screenshots"
+    global _last_screenshot_at
+    folder = _screenshots_dir()
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"Digidaw_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}.png"
     image = oscompat.grab_screen()
     image.save(path)
+    _last_screenshot_at = time.time()
     copied = ""
     try:
         _copy_image_to_clipboard(image)
@@ -1143,6 +1021,57 @@ def take_screenshot(open_after: bool = False) -> str:
     if open_after:
         oscompat.open_path(path)
     return f"Screenshot tersimpan di folder {folder.name}{copied}, {T}."
+
+
+SCREENSHOT_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def _screenshots() -> list[Path]:
+    folder = _screenshots_dir()
+    return [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SCREENSHOT_EXTS] if folder.is_dir() else []
+
+
+def _screenshot_windows(shots: list[Path] | None = None) -> list[dict]:
+    """The windows showing a picture from the screenshots folder (an image viewer's title is the file's name)."""
+    import window_manager
+    names = set()
+    for p in _screenshots() if shots is None else shots:
+        names.add(p.name)
+        if len(p.stem) >= 6:                 # ("a" would be in every title)
+            names.add(p.stem)
+    if not names:
+        return []
+    return [w for w in window_manager._windows() if w.get("pid") != os.getpid() and any(n in w["title"] for n in names)]
+
+
+def open_last_screenshot() -> str:
+    """Open the most recent screenshot image in the screenshot viewer ('buka hasil screenshot', 'hasil screenshot', 'lihat screenshot terakhir')."""
+    shots = _screenshots()
+    if not shots:
+        return f"Belum ada screenshot di folder {_screenshots_dir().name}, {T}."
+    latest = max(shots, key=lambda p: p.stat().st_mtime)
+    shown = _screenshot_windows([latest])
+    if shown:                                # already open: that window, not a second one (two of the same picture on 18 Nov)
+        import window_manager
+        window_manager._force_foreground(shown[0]["hwnd"])
+        return f"Ini screenshot terakhirnya, {T}."
+    before = _hwnds()
+    oscompat.open_path(latest)
+    bring_forward(before, os.path.splitext(latest.name)[0])
+    return f"Membuka screenshot terakhir, {T}."
+
+
+def close_last_screenshot() -> str:
+    """Close the screenshots opened to look at them ('tutup hasil screenshot', 'tutup screenshotnya', 'tutup gambar screenshot'): every
+    viewer window showing a picture from the screenshots folder, without asking which. (On 18 Nov "tutup hasil screenshot" closed the
+    file manager instead, and then asked which of two windows of the same picture.)"""
+    import window_manager
+    shown = _screenshot_windows()
+    if not shown:
+        return f"Tidak ada screenshot yang sedang terbuka, {T}."
+    for w in shown:
+        window_manager.close_window(w)
+    return f"{'Screenshotnya' if len(shown) == 1 else f'{len(shown)} jendela screenshot'} sudah ditutup, {T}."
 
 
 # ───────────────────────── keyboard & clipboard ─────────────────────────
@@ -1162,27 +1091,18 @@ def type_text(text: str, press_enter: bool = False) -> str:
     """Type text into the currently focused window (like dictation into any app).
     press_enter=True also presses Enter afterwards ('ketik ls lalu enter')."""
     text = text.rstrip("\n")
-    if not IS_WINDOWS:
-        previous = ld.clipboard_get()
-        ld.clipboard_set(text)
-        time.sleep(0.2)
-        ld.send_keys(_paste_keys())
-        time.sleep(0.3)
-        if press_enter:
-            ld.send_keys(["enter"])
-        if previous:
-            ld.clipboard_set(previous)
-        return f"Teks sudah saya ketik{' dan Enter ditekan' if press_enter else ''}, {T}."
-    import pyautogui
-    import pyperclip
-    previous = pyperclip.paste()
-    pyperclip.copy(text)
-    time.sleep(0.3)
-    pyautogui.hotkey("ctrl", "v")
+    previous = ld.clipboard_get()
+    picture = b"" if previous else ld.clipboard_image()
+    ld.clipboard_set(text)
     time.sleep(0.2)
+    ld.send_keys(_paste_keys())
+    time.sleep(0.3)
     if press_enter:
-        pyautogui.press("enter")
-    pyperclip.copy(previous)
+        ld.send_keys(["enter"])
+    if previous:
+        ld.clipboard_set(previous)
+    elif picture:
+        ld.clipboard_set_image(picture)       # the clipboard was only borrowed: a copied picture is still there afterwards
     return f"Teks sudah saya ketik{' dan Enter ditekan' if press_enter else ''}, {T}."
 
 
@@ -1192,32 +1112,26 @@ def press_keys(keys: str) -> str:
     parts = [k.strip().lower() for k in keys.replace(" ", "").split("+") if k.strip()]
     aliases = {"windows": "win", "control": "ctrl", "return": "enter", "escape": "esc"}
     parts = [aliases.get(k, k) for k in parts]
-    if not IS_WINDOWS:
-        # Hyprland owns these shortcuts, so do what they mean instead of sending them to a window
-        combo = "+".join(parts)
-        if combo == "win+d":
-            return show_desktop()
-        if combo == "alt+f4":
-            import window_manager
-            return window_manager.window_action("close")
-        if combo in ("alt+tab", "alt+shift+tab"):
-            ld.dispatch("cyclenext", *(["prev"] if "shift" in parts else []))
-            ld.dispatch("bringactivetotop")
-            return f"Pindah jendela, {T}."
-        if not ld.send_keys(parts):
-            return f"Tombol {combo} tidak bisa ditekan, {T}."
-        return f"Menekan {combo}, {T}."
-    import pyautogui
-    pyautogui.hotkey(*parts)
-    return f"Menekan {'+'.join(parts)}, {T}."
+    # Hyprland owns these shortcuts, so do what they mean instead of sending them to a window
+    combo = "+".join(parts)
+    if combo == "win+d":
+        return show_desktop()
+    if combo == "alt+f4":
+        import window_manager
+        return window_manager.window_action("close")
+    if combo in ("alt+tab", "alt+shift+tab"):
+        ld.dispatch("cyclenext", *(["prev"] if "shift" in parts else []))
+        ld.dispatch("bringactivetotop")
+        return f"Pindah jendela, {T}."
+    if not ld.send_keys(parts):
+        return f"Tombol {combo} tidak bisa ditekan, {T}."
+    return f"Menekan {combo}, {T}."
 
 
 def show_desktop() -> str:
     """Minimize all windows and show the desktop."""
-    if not IS_WINDOWS:
-        import window_manager
-        return window_manager.window_action("minimize_all")
-    return press_keys("win+d")
+    import window_manager
+    return window_manager.window_action("minimize_all")
 
 
 def get_clipboard() -> str:
@@ -1274,16 +1188,21 @@ def _latest_note() -> Path | None:
 def _open_note(path: Path):
     before = _hwnds()
     oscompat.open_text_file(path)
-    bring_forward(before, "notepad" if IS_WINDOWS else os.path.basename(ld.text_editor() or path.name))
+    bring_forward(before, os.path.basename(ld.text_editor() or path.name))
 
 
 def write_note(content: str, title: str = "", show: bool = True) -> str:
-    """Write a note: saves the text to a .txt file and opens it in Notepad (a text editor on Linux).
+    """Write a note: saves the text to a .txt file and opens it in the text editor.
     Use for 'buka notepad dan catat ...', 'tulis catatan ...', 'catat ini ...'. show=False: saved without opening a window."""
     safe_title = re.sub(r'[\\/:*?"<>|]+', "", title).strip()[:60]
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     path = _notes_dir() / f"{safe_title or 'Catatan'}_{stamp}.txt"
     path.write_text(content.strip() + "\n", encoding="utf-8")
+    try:
+        import events
+        events.emit("notes")
+    except Exception:
+        pass
     if not show:
         return f"Sudah saya catat, {T}."
     _open_note(path)
@@ -1297,6 +1216,11 @@ def append_to_last_note(content: str, show: bool = True) -> str:
         return write_note(content, show=show)
     with open(note, "a", encoding="utf-8") as f:
         f.write(content.strip() + "\n")
+    try:
+        import events
+        events.emit("notes")
+    except Exception:
+        pass
     if not show:
         return f"Sudah saya tambahkan ke catatan terakhir, {T}."
     _open_note(note)
@@ -1329,23 +1253,20 @@ def _resolve_folder(name: str) -> str:
     if n in ("sc", "skrip", "script", "scrip", "sekrip"):        # (Google hears "skrip" as "SC")
         return str(config.SCRIPTS_DIR.expanduser())
     if n in ("recycle bin", "sampah", "tempat sampah", "trash"):
-        return "shell:RecycleBinFolder" if IS_WINDOWS else "trash:///"
+        return "trash:///"
     if n in ("this pc", "komputer", "my computer", "pc"):
-        return "shell:MyComputerFolder" if IS_WINDOWS else "/"
+        return "/"
     if n in ("catatan", "notes", "digidaw notes"):
         return str(_notes_dir())
     if n in ("project", "proyek", "project saya", "proyek saya", "folder project", "folder proyek"):
         project = _project_dir()
         return str(project) if project else str(Path.home())
-    m = re.fullmatch(r"(?:drive|disk|local disk)?\s*([a-z])(?::)?", n)
-    if m and IS_WINDOWS:
-        return f"{m.group(1).upper()}:\\"
     if n in ("home", "rumah", "folder home", "folder pengguna"):
         return str(Path.home())
     return os.path.expandvars(os.path.expanduser(name))
 
 
-SPECIAL_FOLDERS = ("shell:", "trash:")
+SPECIAL_FOLDERS = ("trash:",)
 FOLDER_SEARCH_SECONDS = 1.5
 FOLDER_SEARCH_DEPTH = 4
 NOT_SEARCHED = {"node_modules", "__pycache__", "venv", "site-packages", "dist-packages"}
@@ -1385,18 +1306,15 @@ def _find_folder(name: str) -> str | None:
 
 def open_folder(name: str) -> str:
     """Open a folder in the file manager. Accepts 'downloads', 'documents', 'desktop', 'pictures',
-    'music', 'videos', 'recycle bin', 'this pc', 'catatan', 'project', a drive letter like 'D', or a path."""
+    'music', 'videos', 'trash'/'tempat sampah', 'home', 'catatan', 'project', or a path."""
     target = _resolve_folder(name)
     if not target.startswith(SPECIAL_FOLDERS) and not os.path.isdir(target):
         target = _find_folder(name)      # "folder skripsi": wherever it is under the home folder
         if not target:
             return f"Folder '{name}' tidak ditemukan, {T}."
     before = _hwnds()
-    if IS_WINDOWS:
-        subprocess.Popen(["explorer.exe", target])
-    else:
-        ld.open_in_file_manager(target)
-    bring_forward(before, "explorer" if IS_WINDOWS else ld.file_manager(), allow_existing=False)
+    ld.open_in_file_manager(target)
+    bring_forward(before, ld.file_manager(), allow_existing=False)
     return f"Membuka folder {name}, {T}."
 
 
@@ -1421,7 +1339,7 @@ def find_files(name: str, location: str = "") -> str:
     needle = name.lower()
     found: list[str] = []
     deadline = time.time() + 10
-    skip = {"appdata", "node_modules", ".git", "$recycle.bin", "windows", ".venv", "venv"}
+    skip = {"node_modules", ".git", ".venv", "venv", "__pycache__"}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d.lower() not in skip and not d.startswith(".")]
         for f in filenames + dirnames:
@@ -1435,7 +1353,7 @@ def find_files(name: str, location: str = "") -> str:
 
 
 def open_project(app: str = "") -> str:
-    """Open the user's focus project folder (set in the Control Panel) in VS Code, File Explorer
+    """Open the user's focus project folder (set in the Control Panel) in VS Code, file manager
     or a terminal. app: 'vscode', 'explorer', 'terminal' or empty for the user's preferred app."""
     project = _project_dir()
     if not project:
@@ -1444,27 +1362,21 @@ def open_project(app: str = "") -> str:
     if "code" in app and not shutil.which("code"):
         app = "explorer"
     before = _hwnds()
-    if not IS_WINDOWS:
-        if "code" in app:
-            ld.spawn(["code", str(project)])
-        elif "terminal" in app or app in ("cmd", "powershell"):
-            ld.open_terminal(str(project))
-        else:
-            ld.open_in_file_manager(str(project))
-        bring_forward(before, "code" if "code" in app else
-                      (os.path.basename(ld.terminal() or "") if "terminal" in app else ld.file_manager()))
-        return f"Membuka project {project.name}, {T}."
     if "code" in app:
-        subprocess.Popen(f'code "{project}"', shell=True, creationflags=NO_WINDOW)
+        ld.spawn(["code", str(project)])
     elif "terminal" in app or app in ("cmd", "powershell"):
-        if shutil.which("wt"):
-            subprocess.Popen(["wt", "-d", str(project)])
-        else:
-            subprocess.Popen(["cmd", "/c", "start", "powershell", "-NoExit", "-Command", f"Set-Location '{project}'"])
+        ld.open_terminal(str(project))
     else:
-        subprocess.Popen(["explorer.exe", str(project)])
-    bring_forward(before, "code" if "code" in app else ("windowsterminal" if "terminal" in app else "explorer"))
-    return f"Membuka project {project.name}, {T}."
+        ld.open_in_file_manager(str(project))
+    bring_forward(before, "code" if "code" in app else
+                  (os.path.basename(ld.terminal() or "") if "terminal" in app else ld.file_manager()))
+    return _project_opened(project, app)
+
+
+def _project_opened(project: Path, app: str) -> str:
+    # (not "Membuka project Project": the general "Membuka X" wording took "project Project" for an app's name, "Project Projects." on 18 Nov)
+    where = "VS Code" if "code" in app else "terminal" if ("terminal" in app or app in ("cmd", "powershell")) else "pengelola file"
+    return f"Folder {project.name} saya buka di {where}, {T}."
 
 
 def project_location() -> str:
@@ -1497,70 +1409,49 @@ LINUX_SYSTEM_DIRS = ("/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/o
                      "/sbin", "/srv", "/sys", "/usr", "/var", "/home", "/mnt", "/media")
 
 
+def _do_delete_file(p: str) -> str:
+    ok, error = ld.move_to_trash(p)
+    if not ok:
+        return f"Gagal memindahkan {os.path.basename(p)} ke Tempat Sampah ({error or 'tidak diketahui'}), {T}."
+    return f"{os.path.basename(p)} sudah dipindahkan ke Tempat Sampah, {T}."
+
+
 def delete_file(path: str) -> str:
-    """Move a file or folder to the Recycle Bin / Trash (recoverable). Needs a full path;
+    """Move a file or folder to the Trash / Tempat Sampah (recoverable). Needs a path;
     use find_files first if the user only gives a name."""
     p = os.path.abspath(os.path.expandvars(os.path.expanduser(path)))
-    if not IS_WINDOWS and not os.path.isabs(os.path.expanduser(path)):
+    if not os.path.isabs(os.path.expanduser(path)):
         import file_tools
         p = str(file_tools._path(path))     # "downloads/x.txt": the user's folders, never where Digidaw happens to run
     if not os.path.exists(p):
         return f"File {path} tidak ditemukan, {T}."
-    if not IS_WINDOWS:
-        real = os.path.realpath(p)
-        protected = {str(Path.home()), str(config.BASE_DIR), *LINUX_SYSTEM_DIRS}
-        if real in protected or p in protected or \
-                any(real.startswith(d + "/") for d in LINUX_SYSTEM_DIRS if d not in ("/", "/home", "/mnt", "/media")):
-            return f"Demi keamanan, saya tidak akan menghapus {p}, {T}."
-        ok, error = ld.move_to_trash(p)
-        if not ok:
-            return f"Gagal memindahkan {os.path.basename(p)} ke Tempat Sampah ({error or 'tidak diketahui'}), {T}."
-        return f"{os.path.basename(p)} sudah dipindahkan ke Tempat Sampah, {T}."
-    forbidden = {str(Path.home()).lower(), str(config.BASE_DIR).lower(),
-                 os.environ.get("WINDIR", r"C:\Windows").lower()}
-    if p.lower() in forbidden or re.fullmatch(r"[a-zA-Z]:\\?", p) or \
-            p.lower().startswith(os.environ.get("WINDIR", r"C:\Windows").lower()):
+    real = os.path.realpath(p)
+    base = os.path.realpath(config.BASE_DIR)
+    protected = {os.path.realpath(Path.home()), base, *LINUX_SYSTEM_DIRS}
+    if real in protected or p in protected or real.startswith(base + "/") or \
+            any(real.startswith(d + "/") for d in LINUX_SYSTEM_DIRS if d not in ("/", "/home", "/mnt", "/media")):
         return f"Demi keamanan, saya tidak akan menghapus {p}, {T}."
-    from win32com.shell import shell, shellcon
-    flags = shellcon.FOF_ALLOWUNDO | shellcon.FOF_NOCONFIRMATION | shellcon.FOF_SILENT | shellcon.FOF_NOERRORUI
-    result, aborted = shell.SHFileOperation((0, shellcon.FO_DELETE, p, None, flags, None, None))
-    if result != 0 or aborted:
-        return f"Gagal menghapus {os.path.basename(p)} (kode {result}), {T}."
-    return f"{os.path.basename(p)} sudah dipindahkan ke Recycle Bin, {T}."
+    return safety.guard(f"menghapus {os.path.basename(p)} ke {oscompat.TRASH_NAME}", _do_delete_file, p=p)
 
 
-# ───────────────────────── cleanup & recycle bin ─────────────────────────
+# ───────────────────────── cleanup & trash ─────────────────────────
 
 BIN = oscompat.TRASH_NAME
 
-if IS_WINDOWS:
-    class _SHQUERYRBINFO(ctypes.Structure):
-        _fields_ = [("cbSize", wintypes.DWORD), ("i64Size", ctypes.c_longlong),
-                    ("i64NumItems", ctypes.c_longlong)]
-
 
 def _recycle_bin_info() -> tuple[int, int]:
-    if not IS_WINDOWS:
-        return ld.trash_info()
-    info = _SHQUERYRBINFO()
-    info.cbSize = ctypes.sizeof(info)
-    ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info))
-    return info.i64NumItems, info.i64Size
+    return ld.trash_info()
 
 
 def _do_empty_recycle_bin() -> str:
     items, size = _recycle_bin_info()
-    if not IS_WINDOWS:
-        if not ld.empty_trash():
-            return f"Sebagian isi {BIN} tidak bisa dihapus, {T}."
-    else:
-        # SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
-        ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x7)
+    if not ld.empty_trash():
+        return f"Sebagian isi {BIN} tidak bisa dihapus, {T}."
     return f"{BIN} sudah dikosongkan. {items} item, {_fmt_size(size)} dibersihkan, {T}."
 
 
 def empty_recycle_bin() -> str:
-    """Permanently empty the Recycle Bin / Trash (asks the user for confirmation)."""
+    """Permanently empty the Trash / Tempat Sampah (asks the user for confirmation)."""
     items, size = _recycle_bin_info()
     if items == 0:
         return f"Tidak ada yang dihapus: {BIN} memang sudah kosong (0 item), {T}."
@@ -1568,7 +1459,7 @@ def empty_recycle_bin() -> str:
 
 
 def recycle_bin_status() -> str:
-    """Report how many items and how much space is in the Recycle Bin / Trash."""
+    """Report how many items and how much space is in the Trash / Tempat Sampah."""
     items, size = _recycle_bin_info()
     return f"{BIN} berisi {items} item dengan total {_fmt_size(size)}, {T}."
 
@@ -1590,17 +1481,16 @@ def _newest_mtime(item: Path) -> float:
 
 def _do_clean_temp_files() -> str:
     import tempfile
-    temp = Path(os.environ.get("TEMP", Path.home() / "AppData/Local/Temp")) if IS_WINDOWS else Path(tempfile.gettempdir())
+    temp = Path(tempfile.gettempdir())
     cutoff = time.time() - 24 * 3600  # keep anything touched in the last day
     freed, count = 0, 0
-    uid = None if IS_WINDOWS else os.getuid()
+    uid = os.getuid()
     for item in temp.iterdir():
         try:
-            if not IS_WINDOWS:
-                st = item.lstat()
-                if st.st_uid != uid or _KEEP_TEMP.match(item.name) or \
-                        not (item.is_file() or item.is_dir()) or item.is_symlink() or _newest_mtime(item) > cutoff:
-                    continue
+            st = item.lstat()
+            if st.st_uid != uid or _KEEP_TEMP.match(item.name) or \
+                    not (item.is_file() or item.is_dir()) or item.is_symlink() or _newest_mtime(item) > cutoff:
+                continue
             if item.stat().st_mtime > cutoff:
                 continue
             if item.is_dir():
@@ -1617,8 +1507,7 @@ def _do_clean_temp_files() -> str:
 
 
 def clean_temp_files() -> str:
-    """Delete old temporary files (%TEMP% on Windows, your own files in /tmp on Linux) to free disk space
-    (asks for confirmation)."""
+    """Delete your own old temporary files in /tmp to free disk space (asks for confirmation)."""
     return safety.guard("hapus file sementara (temp) yang berumur lebih dari 1 hari", _do_clean_temp_files)
 
 
@@ -1630,7 +1519,7 @@ def _do_system_cleanup() -> str:
 
 
 def system_cleanup() -> str:
-    """'Clean Slate': delete old temp files AND empty the Recycle Bin / Trash in one go (one confirmation)."""
+    """'Clean Slate': delete old temp files AND empty the Trash / Tempat Sampah in one go (one confirmation)."""
     items, size = _recycle_bin_info()
     return safety.guard(f"bersihkan file temp dan kosongkan {BIN} ({items} item, {_fmt_size(size)})",
                         _do_system_cleanup)
@@ -1638,33 +1527,170 @@ def system_cleanup() -> str:
 
 # ─────────────────────────── system & power ───────────────────────────
 
-def get_system_status() -> str:
-    """Report CPU, RAM, disk and battery status."""
+def _gb(value: float) -> str:
+    """6.2 -> "6,2", 16.0 -> "16": how a number is said."""
+    return f"{value:.1f}".removesuffix(".0").replace(".", ",")
+
+
+def get_ram() -> str:
+    """How much RAM is in use right now, and nothing else ('berapa penggunaan ram', 'ram berapa', 'sisa ram', 'ram terpakai berapa')."""
+    mem = psutil.virtual_memory()
+    return f"RAM terpakai {_gb((mem.total - mem.available) / 1024 ** 3)} dari {_gb(mem.total / 1024 ** 3)} GB, {mem.percent:.0f} persen, {T}."
+
+
+def _steady_cpu_heat(heat: float | None) -> float | None:
+    """One reading catches a second of boost (92 degrees at 5 percent CPU, 44 a second later, 20 Nov: "panas sekali; pastikan lubang
+    ventilasinya tidak tertutup"): a hot one is read twice more, and the lowest is the CPU's level (monitor.steady_cpu_temperature)."""
+    if heat and heat >= STEADY_CHECK_FROM:
+        for _ in range(2):
+            time.sleep(0.4)
+            again = temperatures(gpu=False).get("cpu")
+            if again:
+                heat = min(heat, again)
+            if heat < STEADY_CHECK_FROM:
+                break
+    return heat
+
+
+STEADY_CHECK_FROM = 75
+
+
+def get_cpu() -> str:
+    """How busy the processor is right now, and nothing else ('berapa penggunaan cpu', 'cpu berapa persen')."""
+    busy = psutil.cpu_percent(interval=0.5)
+    heat = _steady_cpu_heat(temperatures(gpu=False).get("cpu"))
+    return f"CPU {busy:.0f} persen{f', {heat:.0f} derajat' if heat else ''}, {T}."
+
+
+def _nvidia_asleep() -> bool:
+    """The NVIDIA card is switched off to save power: asking it anything would wake it up."""
+    for dev in Path("/sys/bus/pci/devices").glob("*"):
+        try:
+            if (dev / "vendor").read_text().strip() == "0x10de" and (dev / "class").read_text().startswith("0x03") \
+                    and (dev / "power" / "runtime_status").read_text().strip() == "suspended":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def gpu_info() -> dict:
+    """The NVIDIA card right now: {'name': 'RTX 3050', 'load': 12, 'vram_used': 3.3, 'vram_total': 4.0, 'temp': 44}; {'asleep': True} while it is off, {} without one."""
+    if not shutil.which("nvidia-smi"):
+        return {}
+    if _nvidia_asleep():
+        return {"asleep": True}
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=2).stdout
+        name, load, used, total, temp = [part.strip() for part in out.splitlines()[0].split(",")]
+        name = re.sub(r"\s+(?:Laptop|Max-Q|Mobile)\b.*$|\s+GPU$", "", re.sub(r"^(?:NVIDIA\s+)?(?:GeForce\s+)?", "", name))
+        return {"name": name, "load": int(float(load)), "vram_used": round(float(used) / 1024, 1), "vram_total": round(float(total) / 1024, 1), "temp": int(float(temp))}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return {}
+
+
+def get_gpu() -> str:
+    """The graphics card (RTX) right now: how busy, its memory (VRAM) and temperature ('berapa penggunaan gpu', 'gpu berapa', 'vram berapa', 'cek rtx')."""
+    gpu = gpu_info()
+    if not gpu:
+        return f"GPU NVIDIA tidak terbaca di komputer ini, {T}."
+    if gpu.get("asleep"):
+        return f"GPU sedang tidur, jadi tidak dipakai apa-apa, {T}."
+    return f"GPU {gpu['name']} dipakai {gpu['load']} persen, VRAM {_gb(gpu['vram_used'])} dari {_gb(gpu['vram_total'])} GB, {gpu['temp']} derajat, {T}."
+
+
+def _ac_plugged(battery=None) -> bool | None:
+    """Accurately check whether AC charger/mains is plugged in via Linux sysfs (/sys/class/power_supply) or psutil."""
+    if battery is not None and getattr(battery, "power_plugged", None) is not None:
+        return battery.power_plugged
+    try:
+        from pathlib import Path
+        found_any = False
+        for p in Path("/sys/class/power_supply").glob("*"):
+            tf, of = p / "type", p / "online"
+            if tf.exists() and of.exists():
+                t = tf.read_text().strip().lower()
+                if t in ("mains", "ac", "usb"):
+                    found_any = True
+                    if of.read_text().strip() == "1":
+                        return True
+        if found_any:
+            return False
+    except Exception:
+        pass
+    batt = battery if battery is not None else psutil.sensors_battery()
+    return getattr(batt, "power_plugged", None) if batt is not None else None
+
+
+STATUS_WORRIES = {"cpu": 90, "heat": 85, "ram": 90, "disk_gb": 10, "battery": 20}
+
+
+def get_system_status(detail: bool = False) -> str:
+    """The whole picture at once: CPU, RAM, disk and battery. Only when the user asks for all of it ('status sistem', 'diagnostik'); for one thing use get_ram, get_cpu, get_gpu, get_battery or get_temperature. Says what matters first: everything normal, or what isn't. detail=True: every number ('status lengkap', 'diagnostik lengkap', 'detail sistem')."""
     cpu = psutil.cpu_percent(interval=0.5)
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage(oscompat.system_disk())
     battery = psutil.sensors_battery()
-    heat = temperatures(gpu=False).get("cpu")
+    ac = _ac_plugged(battery)
+    heat = _steady_cpu_heat(temperatures(gpu=False).get("cpu"))      # (one reading catches a second of boost: 90 degrees, 52 the next second, 16 Nov)
+    if not detail:
+        # What matters first, and nothing more: ten of 23 times the full list ("Diagnostik sistem: CPU 11 persen (54 derajat), RAM
+        # terpakai 72 persen dengan 4.3 GB tersedia, disk sistem tersisa ...") was cut off with "cukup" (log of 5-16 Nov).
+        plugged = (ac if ac is not None else (battery.power_plugged if battery else False)) if (battery or ac is not None) else None
+        pct = (round(battery.percent) if battery else 100) if plugged is not None else None
+        free = disk.free / 1024 ** 3
+        worries = []
+        if heat and heat >= STATUS_WORRIES["heat"]:
+            worries.append(f"CPU panas, {heat:.0f} derajat")
+        elif cpu >= STATUS_WORRIES["cpu"]:
+            worries.append(f"CPU sibuk, {cpu:.0f} persen")
+        if mem.percent >= STATUS_WORRIES["ram"]:
+            worries.append(f"RAM hampir penuh, {mem.percent:.0f} persen")
+        if free < STATUS_WORRIES["disk_gb"]:
+            worries.append(f"{oscompat.SYSTEM_DISK_NAME} tinggal {free:.0f} GB")
+        if pct is not None and not plugged and pct <= STATUS_WORRIES["battery"]:
+            worries.append(f"baterai tinggal {pct} persen")
+        if worries:
+            return f"Ada yang perlu diperhatikan, {T}: {'; '.join(worries)}. Lainnya normal."
+        facts = [f"CPU {cpu:.0f} persen" + (f", {heat:.0f} derajat" if heat else ""), f"RAM {mem.percent:.0f} persen"]
+        if pct is not None:
+            facts.append(f"baterai {pct} persen" + (", sedang dicas" if plugged else ""))
+        return f"Semua normal, {T}. {'; '.join(facts)}."
     status = (f"Diagnostik sistem: CPU {cpu:.0f} persen{f' ({heat:.0f} derajat)' if heat else ''}, RAM terpakai "
-              f"{mem.percent:.0f} persen dengan {mem.available / 1024**3:.1f} GB tersedia, {oscompat.SYSTEM_DISK_NAME} "
+              f"{mem.percent:.0f} persen dengan {_gb(mem.available / 1024 ** 3)} GB tersedia, {oscompat.SYSTEM_DISK_NAME} "
               f"tersisa {disk.free / 1024**3:.0f} GB.")
-    if battery:
-        plug = "sedang dicas" if battery.power_plugged else "memakai baterai"
-        status += f" Baterai {battery.percent:.0f} persen, {plug}."
+    if battery or ac is not None:
+        plugged = ac if ac is not None else (battery.power_plugged if battery else False)
+        pct = round(battery.percent) if battery else 100
+        if plugged:
+            plug = "sedang dicas (baterai penuh)" if pct >= 98 else "sedang dicas"
+        else:
+            plug = "memakai baterai"
+        status += f" Baterai {pct:.0f} persen, {plug}."
     return status
 
 
 def get_battery() -> str:
-    """How full the battery is ('berapa baterai', 'cek baterai', 'sisa batre')."""
+    """How full the battery is and whether the charger is connected ('berapa baterai', 'cek baterai', 'sisa batre', 'apakah charger terpasang', 'status casan')."""
     battery = psutil.sensors_battery()
     if not battery:
         return f"Laptop ini tidak memberi tahu baterainya, {T}."
-    state = "sedang dicas" if battery.power_plugged else "memakai baterai"
+    ac = _ac_plugged(battery)
+    plugged = ac if ac is not None else battery.power_plugged
+    pct = round(battery.percent)
+    if plugged is True:
+        state = "sedang dicas (baterai penuh)" if pct >= 98 else "sedang dicas"
+    elif plugged is False:
+        state = "memakai baterai"
+    else:
+        state = "memakai baterai"
     left = ""
-    if not battery.power_plugged and battery.secsleft and battery.secsleft > 0:
+    if not plugged and battery.secsleft and battery.secsleft > 0:
         hours, minutes = battery.secsleft // 3600, battery.secsleft % 3600 // 60
-        left = f", cukup sekitar {f'{hours} jam ' if hours else ''}{minutes} menit lagi"
-    return f"Baterai {battery.percent:.0f} persen, {state}{left}, {T}."
+        left_h = f"{hours} jam " if hours else ""
+        left = f", cukup sekitar {left_h}{minutes} menit lagi"
+    return f"Baterai {pct} persen, {state}{left}, {T}."
 
 
 CPU_SENSORS = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz")   # Intel, AMD, AMD, ARM, the board's
@@ -1672,27 +1698,18 @@ CPU_SENSORS = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz")   # I
 
 def _nvidia_temperature() -> float | None:
     """The NVIDIA card's temperature, unless it is asleep (asking would wake it up and cost battery)."""
-    if not shutil.which("nvidia-smi"):
+    if not shutil.which("nvidia-smi") or _nvidia_asleep():
         return None
-    if not IS_WINDOWS:
-        for dev in Path("/sys/bus/pci/devices").glob("*"):
-            try:
-                if (dev / "vendor").read_text().strip() == "0x10de" and (dev / "class").read_text().startswith("0x03") \
-                        and (dev / "power" / "runtime_status").read_text().strip() == "suspended":
-                    return None
-            except OSError:
-                continue
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=3, creationflags=NO_WINDOW).stdout
+                             capture_output=True, text=True, timeout=3).stdout
         return float(out.split()[0])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
 
 
 def temperatures(sensors: dict | None = None, gpu: bool = True) -> dict:
-    """{'cpu': 52.0, 'gpu': 47.0, 'ssd': 41.9} in °C, whatever this computer's sensors report (Linux; Windows only
-    the NVIDIA card)."""
+    """{'cpu': 52.0, 'gpu': 47.0, 'ssd': 41.9} in °C, whatever this computer's sensors report."""
     if sensors is None:
         try:
             sensors = psutil.sensors_temperatures()
@@ -1718,23 +1735,36 @@ def temperatures(sensors: dict | None = None, gpu: bool = True) -> dict:
     return found
 
 
-def get_temperature() -> str:
-    """How hot the computer is: CPU, graphics card (GPU) and SSD temperature, and the fan speed. Use for
-    "suhu laptop berapa", "laptop panas nggak", "cek suhu CPU", "kipasnya kencang kenapa"."""
-    heat = temperatures()
+def _heat_verdict(hottest: float) -> str:
+    return ("masih sejuk" if hottest < 60 else "normal" if hottest < 80 else
+            "cukup panas, wajar saat bekerja berat" if hottest < 90 else
+            "panas sekali; pastikan lubang ventilasinya tidak tertutup")
+
+
+def get_temperature(part: str = "") -> str:
+    """How hot the computer is. part: 'cpu', 'gpu' or 'ssd' when the user asks about only that one ("suhu gpu berapa"); empty for all of them and the fan.
+    Use for "suhu laptop berapa", "berapa suhu", "laptop panas nggak", "kipasnya kencang kenapa"."""
+    part = (part or "").lower().strip()
+    names = {"cpu": "CPU", "gpu": "GPU", "ssd": "SSD"}
+    if part not in names:
+        part = ""
+    heat = temperatures(gpu=part in ("", "gpu"))
+    if heat.get("cpu"):
+        heat["cpu"] = _steady_cpu_heat(heat["cpu"])
+    if part:
+        if part not in heat:
+            asleep = part == "gpu" and _nvidia_asleep()
+            return f"GPU sedang tidur, {T}, suhunya tidak saya baca supaya tidak terbangun." if asleep else f"Maaf {T}, suhu {names[part]} tidak bisa dibaca di komputer ini."
+        return f"Suhu {names[part]} {heat[part]:.0f} derajat, {_heat_verdict(heat[part])}, {T}."
     if not heat:
         return f"Maaf {T}, sensor suhu tidak bisa dibaca di komputer ini."
-    names = {"cpu": "CPU", "gpu": "GPU", "ssd": "SSD"}
     parts = [f"{names[k]} {v:.0f} derajat" for k, v in heat.items()]
     try:
         fans = [f.current for group in (psutil.sensors_fans() or {}).values() for f in group if f.current]
     except (AttributeError, OSError):
         fans = []
     fan = f", kipas {max(fans)} rpm" if fans else ""
-    hottest = max(heat.get("cpu", 0), heat.get("gpu", 0))
-    verdict = ("masih sejuk" if hottest < 60 else "normal" if hottest < 80 else
-               "cukup panas, wajar saat bekerja berat" if hottest < 90 else
-               "panas sekali; pastikan lubang ventilasinya tidak tertutup")
+    verdict = _heat_verdict(max(heat.get("cpu", 0), heat.get("gpu", 0)))
     return f"Suhu {', '.join(parts)}{fan}. {verdict[0].upper() + verdict[1:]}, {T}."
 
 
@@ -1742,13 +1772,7 @@ def get_network_info() -> str:
     """Report WiFi network name, local IP and public IP."""
     parts = []
     try:
-        if IS_WINDOWS:
-            out = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, text=True,
-                                 creationflags=NO_WINDOW, errors="replace").stdout
-            m = re.search(r"^\s*SSID\s*:\s*(.+)$", out, re.M)
-            ssid = m.group(1).strip() if m else ""
-        else:
-            ssid = ld.wifi_name()
+        ssid = ld.wifi_name()
         if ssid is not None:
             parts.append(f"terhubung ke WiFi {ssid}" if ssid else "tidak terhubung ke WiFi")
     except Exception:
@@ -1787,12 +1811,9 @@ def get_date(when: str = "") -> str:
 
 
 def lock_workstation() -> str:
-    """Lock the PC (lock screen)."""
-    if not IS_WINDOWS:
-        if not ld.lock_screen():
-            return f"Layar tidak bisa dikunci (hyprlock / loginctl tidak merespons), {T}."
-        return f"Mengunci komputer sekarang, {T}."
-    ctypes.windll.user32.LockWorkStation()
+    """Lock the PC (Hyprland lock screen)."""
+    if not ld.lock_screen():
+        return f"Layar tidak bisa dikunci (hyprlock / loginctl tidak merespons), {T}."
     return f"Mengunci komputer sekarang, {T}."
 
 
@@ -1808,10 +1829,10 @@ def calculate(sum_said: str) -> str:
     return f"Hasilnya {result}, {T}." if result else f"Hitungan itu tidak bisa saya selesaikan, {T}."
 
 
-POWER_UNIT = "digidaw-power"      # Linux: the delayed shutdown/restart is a cancellable systemd user timer
+POWER_UNIT = "digidaw-power"      # delayed shutdown/restart is a cancellable systemd user timer
 
 
-def _do_power_linux(action: str) -> str:
+def _do_power(action: str) -> str:
     import sysadmin
     if sysadmin.updating():                # pacman cut off halfway can leave the system unable to boot
         return f"Update sistem masih berjalan, {T}. Tunggu sampai selesai dulu."
@@ -1842,24 +1863,6 @@ def _do_power_linux(action: str) -> str:
     return "Aksi tidak dikenal."
 
 
-def _do_power(action: str) -> str:
-    if not IS_WINDOWS:
-        return _do_power_linux(action)
-    if action == "shutdown":
-        subprocess.run(["shutdown", "/s", "/t", "15"], creationflags=NO_WINDOW)
-        return f"Komputer akan dimatikan dalam 15 detik. Katakan 'batalkan shutdown' untuk membatalkan, {T}."
-    if action == "restart":
-        subprocess.run(["shutdown", "/r", "/t", "15"], creationflags=NO_WINDOW)
-        return f"Komputer akan restart dalam 15 detik. Katakan 'batalkan shutdown' untuk membatalkan, {T}."
-    if action == "logoff":
-        subprocess.run(["shutdown", "/l"], creationflags=NO_WINDOW)
-        return f"Sign out sekarang, {T}."
-    if action == "sleep":
-        threading.Timer(2, lambda: ctypes.windll.powrprof.SetSuspendState(False, True, False)).start()
-        return f"Masuk mode sleep, {T}. Sampai jumpa."
-    return "Aksi tidak dikenal."
-
-
 def shutdown_pc() -> str:
     """Shut down the computer (asks confirmation, 15s delay, can be cancelled)."""
     return safety.guard("matikan komputer", _do_power, action="shutdown")
@@ -1877,21 +1880,15 @@ def sleep_pc() -> str:
 
 def log_off() -> str:
     """Sign out of the desktop session (asks confirmation)."""
-    return safety.guard("sign out dari Windows" if IS_WINDOWS else "keluar (log out) dari sesi desktop",
-                        _do_power, action="logoff")
+    return safety.guard("keluar (log out) dari sesi desktop", _do_power, action="logoff")
 
 
 def cancel_shutdown() -> str:
     """Cancel a scheduled shutdown or restart."""
-    if not IS_WINDOWS:
-        active = ld.out(["systemctl", "--user", "is-active", f"{POWER_UNIT}.timer"]) == "active"
-        ld.run(["systemctl", "--user", "stop", f"{POWER_UNIT}.timer"])
-        legacy = ld.run(["shutdown", "-c"])           # a `shutdown +N` scheduled outside Digidaw
-        if active or (legacy and legacy.returncode == 0 and not legacy.stderr):
-            return f"Shutdown dibatalkan, {T}."
-        return f"Tidak ada jadwal shutdown yang aktif, {T}."
-    r = subprocess.run(["shutdown", "/a"], capture_output=True, creationflags=NO_WINDOW)
-    if r.returncode == 0:
+    active = ld.out(["systemctl", "--user", "is-active", f"{POWER_UNIT}.timer"]) == "active"
+    ld.run(["systemctl", "--user", "stop", f"{POWER_UNIT}.timer"])
+    legacy = ld.run(["shutdown", "-c"])           # a `shutdown +N` scheduled outside Digidaw
+    if active or (legacy and legacy.returncode == 0 and not legacy.stderr):
         return f"Shutdown dibatalkan, {T}."
     return f"Tidak ada jadwal shutdown yang aktif, {T}."
 
@@ -1920,10 +1917,10 @@ def _run_command_elevated(command: str) -> str:
 
 
 def run_command(command: str) -> str:
-    """Run a command on the PC (PowerShell on Windows, the shell on Linux) and return its output. A command that only
-    looks (df -h, ls, pacman -Qi ...) runs right away; anything else asks confirmation. Use only when no other specific
-    tool can do the job. A command that needs sudo: run_as_root."""
-    if not IS_WINDOWS and re.match(r"\s*sudo\s", command):
+    """Run a bash shell command on this Arch Linux PC and return its output. A command that only
+    looks (df -h, ls, pacman -Qi ...) runs right away; anything else asks confirmation. Use only
+    when no other specific tool can do the job. A command that needs sudo: run_as_root."""
+    if re.match(r"\s*sudo\s", command):
         import sysadmin
         return sysadmin.run_as_root(command)
     if _read_only_command(command):
@@ -1943,27 +1940,38 @@ READ_ONLY_SUBCOMMANDS = {"pacman": r"-Q\w*", "systemctl": r"(?:--user )?(?:statu
 
 
 def _read_only_command(command: str) -> bool:
-    if IS_WINDOWS or re.search(r"[;|&><`$\n]", command):
+    if re.search(r"[;|&><`$\n]", command):
         return False
-    words = command.split()
+    import shlex
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
     if not words:
         return False
     tool = words[0]
-    rest = " ".join(words[1:])
+    args = words[1:]
+    rest = " ".join(args)
     if tool in ("cat", "head", "tail", "ls", "stat", "file", "wc"):
         import file_tools
-        if file_tools.SECRET_RE.search(rest):
+        for tok in args:
+            # Check both standalone file tokens and --flag=value paths (e.g. "head -n 20 .env", "cat settings.json")
+            candidate = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
+            if candidate.startswith("-") or not candidate:
+                continue
+            expanded = Path(os.path.expandvars(os.path.expanduser(candidate)))
+            if file_tools.SECRET_RE.search(candidate) or file_tools._secret(expanded):
+                return False
+            if tool != "ls" and file_tools._refused(expanded):
+                return False
+            if tool == "ls" and expanded.exists() and file_tools._refused(expanded):
+                return False
+    if tool == "git":
+        if any(a.startswith(("--exec", "--upload-pack", "--ext-diff", "--textconv")) or a == "-c" for a in args):
             return False
     if tool in READ_ONLY_SUBCOMMANDS:
         return bool(re.match(READ_ONLY_SUBCOMMANDS[tool], rest))
     return tool in READ_ONLY_COMMANDS
-
-
-if not IS_WINDOWS:   # these docstrings are what Gemini reads about the tools
-    run_command.__doc__ = """Run a bash shell command on this Arch Linux PC and return its output (asks confirmation).
-    Use only when no other specific tool can do the job. sudo is not available non-interactively."""
-    lock_workstation.__doc__ = "Lock the PC (Hyprland lock screen)."
-    take_screenshot.__doc__ = take_screenshot.__doc__.replace("all screens", "all monitors")
 
 
 # ─────────────────────────── info & timers ───────────────────────────
@@ -1990,6 +1998,15 @@ def _weather_words(text: str) -> str:
 def get_weather(city: str = "") -> str:
     """Current weather for a city (empty = current location based on IP)."""
     city = (city or config.DEFAULT_CITY or "").strip()
+    try:
+        import weather
+        now = weather.now_here(city) if city else None
+    except Exception:
+        now = None
+    if now:
+        extra = "".join(part for part in (f", kelembapan {now['humidity']}" if now["humidity"] else "",
+                                          f", angin {now['wind'].replace('km/j', 'km per jam')}" if now["wind"] else ""))
+        return f"Cuaca {now['place']} sekarang {now['condition']}, suhu {now['temp']}{extra}, {T}."
     words = city.split()
     # "Kota Bekasi bantar gebang" isn't known: try "Kota Bekasi bantar", then "Kota Bekasi", ... and
     # finally the location of the internet connection
@@ -2026,9 +2043,27 @@ def sleep_timer(minutes: float, target: str = "music") -> str:
     if target.lower() in ("laptop", "komputer", "pc", "shutdown", "computer"):
         return safety.guard(f"mematikan komputer dalam {label}", _schedule_shutdown, minutes=minutes, label=label)
     import alarms
-    import media
-    alarms.schedule_action(minutes * 60, "Sleep timer: musik dihentikan", lambda: media.media_control("pause"))
+    while (earlier := alarms.pending_action(_stop_music_for_sleep)):
+        alarms.drop_item(earlier["id"])      # the new one counts: "30 menit lagi" from bed, with the bedtime hour ending sooner, isn't cut short by it
+    alarms.schedule_action(minutes * 60, "Sleep timer: musik dihentikan", _stop_music_for_sleep, says_itself=True)
     return f"Musik akan saya hentikan dalam {label}, {T}."
+
+
+def _stop_music_for_sleep() -> str:
+    """The end of "matikan musik N menit lagi". Said to no one asleep or away from the laptop: the music fades out and stops, and that is all
+    (19 Nov 01.19 and 13 Nov 02.55: "Waktunya sudah habis, Tuan. Musik aku hentikan dulu." out loud, to someone asleep).
+    ("Sleep timer: musik dihentikan. Tidak ada media yang sedang diputar" was said on 6 Nov: it had already ended.)"""
+    import media
+    import sleep_assistant
+    quiet = sleep_assistant.quiet_now()
+    said = media.fade_out_and_pause(sleep_assistant.MUSIC_FADE_SECONDS if quiet else 4.0)
+    ended_before = "Tidak ada media" in str(said)
+    if quiet:
+        print(f"[tidur] sleep timer musik selesai tanpa suara: {'musiknya sudah berhenti lebih dulu' if ended_before else 'musik dihentikan pelan-pelan'}")
+        return ""
+    if ended_before:
+        return f"Waktu sleep timer habis, {T}. Musiknya sudah berhenti lebih dulu."
+    return f"Musik saya hentikan karena waktunya habis, {T}."
 
 
 def _schedule_shutdown(minutes: float, label: str) -> str:
@@ -2076,12 +2111,12 @@ def recall_memories() -> str:
 AI_TOOLS = [
     get_battery, open_first_result, open_application, open_many, close_application, close_many, close_all_apps, list_running_apps, open_website, google_search, project_location,
     search_youtube, play_spotify,
-    set_volume, volume_up, volume_down, volume_mute, set_brightness, take_screenshot,
+    set_volume, volume_up, volume_down, volume_mute, set_brightness, take_screenshot, open_last_screenshot, close_last_screenshot,
     type_text, press_keys, get_clipboard, set_clipboard, start_dictation,
     write_note, append_to_last_note, read_last_note,
     open_folder, create_folder, find_files, open_file, delete_file, open_project,
     empty_recycle_bin, recycle_bin_status, clean_temp_files, system_cleanup,
-    get_system_status, get_temperature, get_network_info, get_time, get_date, lock_workstation, unlock_screen, calculate,
+    get_ram, get_cpu, get_gpu, get_system_status, get_temperature, get_network_info, get_time, get_date, lock_workstation, unlock_screen, calculate,
     shutdown_pc, restart_pc, sleep_pc, log_off, cancel_shutdown, run_command,
     get_weather, sleep_timer,
     remember, forget, forget_latest, recall_memories,

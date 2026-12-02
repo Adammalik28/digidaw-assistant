@@ -280,6 +280,7 @@ def test_routines_by_talking():
     for tool in ("open_application", "open_website", "lamp_color", "set_volume", "switch_workspace", "close_application"):
         brain.TOOL_MAP[tool] = (lambda t: lambda **kw: (done.append((t, kw)), brain._calls_this_turn.append((t, kw, "ok")), "ok")[2])(tool)
     real_sleep, protocols.time.sleep = protocols.time.sleep, lambda s: done.append(("tunggu", s))
+    real_wait, protocols._wait_for_window = protocols._wait_for_window, lambda before, tool, result, expected=1: done.append(("tunggu", "jendela"))
     try:
         routines._teaching.clear()
         # step by step
@@ -366,6 +367,7 @@ def test_routines_by_talking():
     finally:
         protocols.PROTOCOLS_FILE, habits.HABITS_FILE, habits._data = real_file, real_alias_file, real_data
         protocols.time.sleep = real_sleep
+        protocols._wait_for_window = real_wait
         brain.TOOL_MAP.clear()
         brain.TOOL_MAP.update(real_map)
         routines._teaching.clear()
@@ -917,7 +919,7 @@ def test_undo_only_the_alarm_just_set():
         assert alarms.just_added() and brain._route("batalin") == ("undo_last_alarm", {}) and brain._route("gak jadi") == ("undo_last_alarm", {})
         assert "dibatalkan" in alarms.undo_last_alarm()
         assert [i["label"] for i in alarms._items] == ["bangun"]                                                 # the morning alarm stays
-        assert brain._route("batalin")[0] == "say"
+        assert brain._route("batalin")[0] == "never_mind"          # (which takes back the last deed, or only says "tidak jadi": undo.py)
     finally:
         alarms.STATE_FILE = real[0]
         alarms._items[:] = real[1]

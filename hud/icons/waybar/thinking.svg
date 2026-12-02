@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <defs>
+    <linearGradient id="torb" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <circle cx="10" cy="10" r="8.1" fill="#291804" fill-opacity="0.68"/>
+  <circle cx="10" cy="10" r="8.1" fill="none" stroke="url(#torb)" stroke-width="1.5" stroke-dasharray="5.4 3.08" stroke-linecap="round"/>
+  <path d="M9.7 5.2 C9.95 8.0 11.5 9.55 14.3 9.8 C11.5 10.05 9.95 11.6 9.7 14.4 C9.45 11.6 7.9 10.05 5.1 9.8 C7.9 9.55 9.45 8.0 9.7 5.2 Z" fill="#fef3c7"/>
+  <circle cx="13.8" cy="6.1" r="1.0" fill="#fde68a"/>
+</svg>

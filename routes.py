@@ -17,37 +17,48 @@ import agenda
 import alarms
 import calculator
 import media
+import assist
 import pc_control
 import smarthome
 import system_control as sc
-from brain import (  # noqa: E402  (brain imports this module last, when all of these exist)
-    FORECAST_WHEN,
-    NUMBER_WORDS,
-    WORKSPACE,
-    WS_NUM,
-    _ask_close,
-    _close_known,
-    _flagged_delete,
-    _focus_known,
-    _forecast_when,
-    _num,
-    _open_in_browser,
-    _open_known,
-    _play,
-    _read_offered,
-    _read_unread,
-    _repeat_last,
-    _resolved,
-    _search_route,
-    _that_app,
-    _ws,
-    _ws_route,
-)
+import workspace_sessions
+from route_constants import FORECAST_WHEN, NUMBER_WORDS, WORKSPACE, WS_NUM
+def _brain():
+    import brain
+    return brain
+
+def _ask_close(*a, **kw): return _brain()._ask_close(*a, **kw)
+def _close_known(*a, **kw): return _brain()._close_known(*a, **kw)
+def _flagged_delete(*a, **kw): return _brain()._flagged_delete(*a, **kw)
+def _focus_known(*a, **kw): return _brain()._focus_known(*a, **kw)
+def _forecast_when(*a, **kw): return _brain()._forecast_when(*a, **kw)
+def _num(*a, **kw): return _brain()._num(*a, **kw)
+def _open_in_browser(*a, **kw): return _brain()._open_in_browser(*a, **kw)
+def _open_known(*a, **kw): return _brain()._open_known(*a, **kw)
+def _play(*a, **kw): return _brain()._play(*a, **kw)
+def _read_offered(*a, **kw): return _brain()._read_offered(*a, **kw)
+def _read_unread(*a, **kw): return _brain()._read_unread(*a, **kw)
+def _repeat_last(*a, **kw): return _brain()._repeat_last(*a, **kw)
+def _resolved(*a, **kw): return _brain()._resolved(*a, **kw)
+def _search_route(*a, **kw): return _brain()._search_route(*a, **kw)
+def _that_app(*a, **kw): return _brain()._that_app(*a, **kw)
+def _ws(*a, **kw): return _brain()._ws(*a, **kw)
+def _ws_route(*a, **kw): return _brain()._ws_route(*a, **kw)
+
+
+_NOT_A_WORKSPACE = {"kiri", "kanan", "atas", "bawah", "tengah", "monitor", "layar", "sana", "sini", "situ", "folder", "tab", "jendela",
+                    "berikutnya", "selanjutnya", "sebelumnya", "depan", "belakang", "fullscreen", "pojok", "samping"}
+
+
+def _ws_known(word: str) -> bool:
+    """A word after "ke" that is a place Digidaw understands (a number, a side of the screen): not a misheard "workspace"."""
+    word = word.lower()
+    return word.isdigit() or word in NUMBER_WORDS or word in _NOT_A_WORKSPACE
 
 _COIN = "|".join(sorted(quick_facts.COINS, key=len, reverse=True))
 _CURRENCY = "|".join(sorted(quick_facts.CURRENCIES, key=len, reverse=True))
 # a lamp named in a command ("lampu", "lampu kamar"), not the words after it ("lampu ke merah", "lampu lebih terang")
-_LAMP = (r"(lampu(?:nya)?(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|mode\b|suasana\b|nuansa\b|"
+_LAMP = (r"(lampu(?:nya)?(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|mode\b|model\b|mood\b|suasana\b|nuansa\b|"
          r"untuk\b|buat\b|lebih\b|agak\b|sedikit\b|dikit\b|kurang\b|\d)\w+)?)")
 _SCENE = (r"(baca|membaca|kerja|bekerja|fokus|belajar|konsentrasi|santai|rileks|relax|chill|malam|tidur|film|nonton|"
           r"menonton|bioskop|romantis|pesta|party|disko|warna warni|pelangi)")
@@ -63,7 +74,7 @@ _NOT_AN_APP = frozenset("""lagi dikit sedikit banyak aja saja dong deh ya yuk ni
 def _app_sound(app: str, **what):
     """The sound of one app, or None (the general volume routes below) when the word is no app. ("turunkan volume 20"
     lowers the volume by 20; it was an app called "20" for an hour on 6 Nov.)"""
-    return None if app.isdigit() or app in _NOT_AN_APP else ("app_volume", {"app": app, **what})
+    return None if any(word.isdigit() or word in _NOT_AN_APP for word in app.split()) else ("app_volume", {"app": app, **what})
 
 
 # what "musik …" can be followed by when it is a kind of music rather than a title
@@ -95,9 +106,82 @@ SITE_SEARCH = [
 
 
 # Digidaw itself: is the AI working, the HUD window
+def _in_minutes(number: str, unit: str) -> float:
+    return int(number) * {"jam": 60, "menit": 1, "detik": 1 / 60}[unit]
+
+
+def _heat_part(said: str) -> dict:
+    """Which part the question about heat is about; none = all of them."""
+    for part, words in (("gpu", r"gpu|vga|kartu grafis|rtx|nvidia"), ("cpu", r"cpu|prosesor|processor"), ("ssd", r"ssd")):
+        if re.search(words, said):
+            return {"part": part}
+    return {}
+
+
+_NEWS_NUMBER = {"pertama": 1, "kedua": 2, "ketiga": 3, "keempat": 4, "kelima": 5}
 ASSISTANT = [
+    # on the internet by itself (web_agent): reads several pages and says what it found; "cari X" alone still opens Google
+    # the index, the news: no AI needed (15.8 s for one headline, 6 Nov)
+    (r"(?:(?:cari tahu|cari|carikan|cek|lihat|berapa)(?: harga| nilai| indeks| posisi)? |(?:harga|nilai|indeks|posisi) )?ihsg(?: (?:hari ini|sekarang|saat ini|berapa|terakhir))*",
+     lambda m: ("ihsg", {})),
+    (r"(?:(?:cari|carikan|cariin|kasih|berikan|bacakan|lihat|minta|ada|apa) )*(?:rangkuman |ringkasan )?berita(?: apa)?(?: (?:terbaru|terkini|hari ini|sekarang|saat ini|di indonesia|indonesia))*",
+     lambda m: ("latest_news", {})),
+    # the morning report and its news
+    (r"(?:(?:bacakan|berikan|kasih|minta|mana)(?: lagi)? )?(?:laporan pagi|briefing(?: pagi| harian| hari ini)?|laporan harian|berita pagi)(?: lagi| ini| hari ini| dong| sekarang)?",
+     lambda m: ("daily_briefing", {})),
+    (r"(?:buka|tampilkan) berita (?:(?:yang|nomor|ke) ?)?(pertama|kedua|ketiga|keempat|kelima|\d)(?: tadi)?",
+     lambda m: ("open_web_source", {"number": _NEWS_NUMBER.get(m[1], int(m[1]) if m[1].isdigit() else 1)})),
+    (r"(?:ceritakan|jelaskan|rincian|detail|cari tahu|lengkapnya) (?:soal |tentang )?berita (?:(?:yang|nomor|ke) ?)?(pertama|kedua|ketiga|keempat|kelima|\d)(?: tadi)?|"
+     r"(?:apa|jelaskan|ceritakan|bacakan|lihat)?\s*(?:paket|poin|berita|nomor|opsi|bagian|rincian)\s+(?:ke[- ]?)?(pertama|kedua|ketiga|keempat|kelima|[1-5])(?: itu| tadi)?",
+     lambda m: ("news_details", {"number": _NEWS_NUMBER.get(m[1] or m[2], int(m[1] or m[2]) if (m[1] or m[2]).isdigit() else 1)})),
+    (r"(?:tambah|tambahkan|masukkan) topik(?: berita| laporan pagi)? (.{2,40})", lambda m: ("add_news_topic", {"topic": m[1]})),
+    (r"(?:hapus|buang|hilangkan) topik(?: berita| laporan pagi)? (.{2,40})", lambda m: ("remove_news_topic", {"topic": m[1]})),
+    (r"topik(?: berita| laporan pagi)?(?: saya)?(?: apa saja| apa)?", lambda m: ("list_news_topics", {})),
+    (r"(?:cari|carikan|cariin|kasih|berikan|bacakan|lihat|minta)?(?: rangkuman| ringkasan)? ?berita (?:(?:terbaru|terkini|hari ini) )*(?:tentang |soal |di |dari )?(?!pagi\b)(.{2,40}?)(?: (?:terbaru|terkini|hari ini|sekarang|saat ini))*",
+     lambda m: ("latest_news", {"topic": m[1]})),
+    (r"(?:cari tahu|carikan tahu|riset|risetkan|cari informasi|carikan informasi|cari info|carikan info|telusuri internet)",
+     lambda m: ("research_web", {"question": ""})),                # (cut off: it went off to read about what had been said before, 7 Nov)
+    (r"(?:browsing|jelajahi|jelajah)(?: (?:web|internet))? (?:di|ke) (.{3,200})", lambda m: ("browse_web", {"task": m[0]})),
+    (r"(?:cari tahu|carikan tahu|riset|risetkan|cek di internet|cek internet|cari di internet|carikan di internet|cari informasi|carikan informasi|cari info|"
+     r"carikan info|telusuri internet|telusuri di internet|browsing|browsing internet|jelajahi internet)(?: (?:tentang|soal|mengenai) (.{2,200})| (.{3,200}))",
+     lambda m: ("research_web", {"question": m[1] or m[2]})),
+    (r"bandingkan .{3,200}", lambda m: ("research_web", {"question": m[0]})),
+    (r"(?:baca|bacakan|apa|lihat) (?:rincian|hasil riset|detail riset|hasil pencarian)(?:nya)?(?: (?:riset|tadi))*|rincian(?:nya)? riset(?:nya)?(?: tadi)?|hasil riset(?:nya)?(?: tadi)?(?: apa)?",
+     lambda m: ("web_details", {})),
+    (r"buka (?:sumber|link sumber)(?:nya)?(?: (pertama|kedua|ketiga|keempat|kelima|\d))?",
+     lambda m: ("open_web_source", {"number": {"pertama": 1, "kedua": 2, "ketiga": 3, "keempat": 4, "kelima": 5}.get(m[1], int(m[1]) if (m[1] or "").isdigit() else 1)})),
     (r"(?:latih|ajari|belajar|rekam)(?: ulang)?(?: suara)? (?:panggilan|nama digidaw|suara panggilan|panggil digidaw)(?: saya|ku)?", lambda m: ("train_my_call", {})),
+    (r"(?:perbarui|adaptasi|optimalkan|segarkan) (?:model |suara |deteksi )?panggilan(?: saya|ku)?", lambda m: ("refresh_wake_model", {})),
     (r"(?:hapus|lupakan) (?:latihan|rekaman|suara) panggilan(?: saya|ku)?", lambda m: ("forget_my_call", {})),
+    # ── terminal coding agents (Antigravity, Claude Code, Gemini CLI, Codex, Aider) ──
+    (r"(?:cek |lihat |apa |bagaimana )?(?:status|keadaan|progres) (agen(?: koding)?|agent|antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini cli|codex|aider|opencode)(?: sekarang| di terminal)?|"
+     r"(?:apakah |apa )?(antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini cli|codex|aider|opencode|agen(?: koding)?)(?:nya)? (?:sudah |udah |masih )?(?:selesai|beres|kelar|jalan|bekerja|ngapain)(?: belum| sekarang)?|"
+     r"(antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini cli|codex|aider|opencode) (?:lagi |sedang )?ngapain",
+     lambda m: ("agent_status", {"agent": m[1] or m[2] or m[3] or ""})),
+    (r"(?:pindah|beralih|fokus|lompat|buka|lihat|tampilkan)(?: ke)? (?:jendela |terminal )?(antigravity|anti gravity|antifravity|agy|claude code|codex|aider|opencode)(?: (?:di )?(?:workspace|work space|ws) (\d+)| (?:proyek |project )?([a-z0-9_-]{2,25}))?|"
+     r"(?:pindah|beralih|fokus|lompat|buka|lihat|tampilkan)(?: ke)? (?:terminal|jendela) (antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini(?: cli)?|codex|aider|opencode|agen|agent)(?: (?:di )?(?:workspace|work space|ws) (\d+)| (?:proyek |project )?([a-z0-9_-]{2,25}))?",
+     lambda m: ("focus_agent", {
+         "agent": " ".join(x for x in (m[1] or m[4] or "", m[3] or m[6] or "") if x),
+         **({"workspace": m[2] or m[5]} if (m[2] or m[5]) else {}),
+     })),
+    (r"(?:apa (?:saja |aja )?yang |file apa (?:saja )?yang )?(?:diubah|diedit|dimodifikasi)(?: oleh)? (?:agen|agent|antigravity|anti gravity|antifravity|agy|claude(?: code)?|codex|aider)(?: tadi)?|"
+     r"(?:ringkas|rangkum|cek|lihat) perubahan (?:agen|proyek|project|git)(?: (?:tadi|terakhir|sekarang))?",
+     lambda m: ("agent_changes", {})),
+    (r"(?:ketik|ketikkan|kirim|kirimkan)(?: instruksi| perintah| pesan)? ke (?:terminal |agen )?(antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini cli|codex|aider|opencode|agen) "
+     r"(.+?)(?: (?:dan|lalu) (?:tekan |klik )?enter)?",
+     lambda m: ("send_to_agent", {"agent": m[1], "instruction": m[2], "press_enter": bool(re.search(r" (?:dan|lalu) (?:tekan |klik )?enter$", m[0]))})),
+    (r"(?:lanjutkan|buka)(?: lagi)? (?:ngoding |koding |coding )?(?:proyek|project) (?:koding )?(?:terakhir|kemarin|tadi|yang dikerjakan agen(?: tadi)?)",
+     lambda m: ("open_last_coding_project", {})),
+    # ── smart automation rules ("aturan otomatis") ──
+    (r"(?:daftar|lihat|cek|apa saja|apa aja) (?:aturan otomatis|otomasi|aturan otomasi)(?: saya| yang aktif)?|"
+     r"(?:aturan otomatis|otomasi)(?: saya)? apa(?: saja| aja)?",
+     lambda m: ("list_automations", {})),
+    (r"(?:matikan|nonaktifkan) (?:aturan(?: otomatis)?|otomasi) (.{2,40})",
+     lambda m: ("toggle_automation", {"keyword": m[1], "enabled": False})),
+    (r"(?:aktifkan|nyalakan|hidupkan) (?:aturan(?: otomatis)?|otomasi) (.{2,40})",
+     lambda m: ("toggle_automation", {"keyword": m[1], "enabled": True})),
+    (r"(?:hapus|buang) (?:semua )?(?:aturan(?: otomatis)?|otomasi)(?: (.{2,40}))?",
+     lambda m: ("delete_automation", {"keyword": "semua" if "semua" in m[0] and not m[1] else (m[1] or "")})),
     (r"(?:tes|test|uji|coba|coba bunyikan|bunyikan)(?: suara)? alarm(?: nya)?", lambda m: ("test_alarm", {})),
     (r"(?:jadikan|jadiin|pakai)(?: (?:lagu|musik|video))?(?: (?:ini|yang ini))? (?:sebagai |jadi |untuk |menjadi )?(?:nada |suara |bunyi )?alarm(?:nya| saya|ku)?",
      lambda m: ("song_as_alarm", {})),
@@ -115,6 +199,8 @@ ASSISTANT = [
      lambda m: ("exchange_rate", {"currency": m[2], "amount": _num(m[1])}) if _num(m[1]) else None),
     (r"(?:sekarang |saat ini )?(?:jam|pukul) berapa(?: sekarang)? di (.{2,20})|di (.{2,20}?) (?:sekarang )?(?:jam|pukul) berapa(?: sekarang)?",
      lambda m: ("world_time", {"place": m[1] or m[2]}) if quick_facts.knows_place(m[1] or m[2]) else None),
+    (r"(?:jam|waktu|pukul)(?: sekarang)?(?: di)? (.{2,20})",                      # "jam london", "waktu new york" (Gemini, 20 Nov)
+     lambda m: ("world_time", {"place": m[1]}) if quick_facts.knows_place(m[1]) else None),
     # ── counting out loud is not a sum ("berhitung 1-50" is not 1 minus 50) ──
     (r"(?:coba )?(?:berhitung|menghitung)(?: dari)? (\w+) ?(?:-|sampai|hingga|ke) ?(\w+)|(?:coba )?hitung(?: dari)? (\w+) (?:sampai|hingga) (\w+)",
      lambda m: ("count_aloud", {"start": _num(m[1] or m[3]), "end": _num(m[2] or m[4])}) if str(m[1] or m[3]) == "0" or _num(m[1] or m[3]) else None),
@@ -129,12 +215,17 @@ ASSISTANT = [
      r"(?:apakah|kenapa) ai(?: ?nya)? (?:berfungsi|jalan|normal|tidak (?:jalan|berfungsi|bisa)|error)",
      lambda m: ("ai_status", {})),
     # ── the HUD window ──
-    (r"(?:buka|tampilkan|munculkan|perlihatkan|lihat|open|show|keluarkan)(?: lagi)? (?:hud|h u d|hut|had|ho|hood|hot|"
+    (r"(?:buka|tampilkan|munculkan|perlihatkan|lihat|open|show|keluarkan)(?: lagi)? (?:hud|h u d|uud|u u d|hut|had|ho|hood|hot|"
      r"hut|hat|dashboard|sistem|system|sistim|"
      r"tampilan(?: digidaw)?|panel digidaw|aplikasi digidaw|jendela digidaw|layar digidaw|digidaw)(?: nya|nya| digidaw)?",
      lambda m: ("show_hud", {})),
-    (r"(?:tutup|sembunyikan|minimize|minimalkan|kecilkan) (?:hud|h u d|hut|dashboard|sistem|system|sistim|tampilan digidaw|jendela digidaw)(?:nya)?",
+    (r"(?:tutup|sembunyikan|minimize|minimalkan|kecilkan) (?:hud|h u d|uud|u u d|hut|dashboard|sistem|system|sistim|tampilan digidaw|jendela digidaw)(?:nya)?",
      lambda m: ("hide_hud", {})),
+    (r"(?:(?:perbesar|maksimalkan|maximize|layar penuh(?:kan)?|fullscreen(?:kan)?|full screen(?:kan)?) "
+     r"(?:hud|h u d|uud|u u d|hut|had|hood|dashboard|jendela digidaw|tampilan digidaw)(?:nya)?|"
+     r"(?:hud|h u d|uud|u u d|hut|had|hood|jendela digidaw|tampilan digidaw)(?:nya)? "
+     r"(?:layar penuh|fullscreen|full screen|maksimal|maximize|diperbesar))",
+     lambda m: ("window_action", {"action": "fullscreen" if re.search(r"full ?screen|layar penuh", m[0]) else "maximize", "name": "hud"})),
 ]
 
 
@@ -151,8 +242,10 @@ PROJECTS = [
      r" (?:file|dokumen|document|word|excel|spreadsheet|tabel excel|presentasi|powerpoint|ppt|slide|pdf|laporan|surat|makalah|"
      r"proposal|cv|resume|daftar riwayat hidup|invoice|faktur|template|rpp|esai|essay|artikel|modul|kuesioner)\b.*",
      lambda m: ("create_file", {"description": m[0]})),
-    (r"(?:buka )?(?:hasil generate|gambar (?:tadi|terakhir|yang tadi)|file (?:yang )?(?:tadi|terakhir) (?:dibuat|di-?generate))",
+    (r"(?:buka )?(?:hasil generate|file (?:yang )?(?:tadi|terakhir) (?:dibuat|di-?generate))",
      lambda m: ("open_generated", {"which": "terakhir"})),
+    (r"(?:buka |lihat )?gambar (?:tadi|terakhir|yang tadi)",
+     lambda m: ("open_last_screenshot", {}) if sc.screenshot_lately() else ("open_generated", {"which": "terakhir"})),
     (r"buka folder (?:hasil )?(?:generate|gambar|hasil)", lambda m: ("open_generated", {"which": "folder"})),
     (r"(?:status|progres) (?:pembuatan )?(?:gambar|file|generate)", lambda m: ("generate_status", {})),
     (r"(?:batalkan|batal|hentikan) (?:pembuatan )?(?:gambar|file)(?: nya)?", lambda m: ("cancel_generate", {})),
@@ -192,9 +285,25 @@ SECURITY = [
 
 # sleep timer, browser navigation, the open document, what's on screen
 SCREEN = [
+    # ── vision-to-agenda: save schedules / deadlines visible on screen into Digidaw's agenda ──
+    (r"(?:tolong |coba )?(?:masukkan|catat(?:kan)?|simpan(?:kan)?|tambahkan|tambah|ambil|ekstrak|jadwalkan) "
+     r"(?:semua )?(?:jadwal|agenda|acara|deadline|tenggat(?: tugas| waktu)?|tugas|rapat|meeting)"
+     r"(?: (?:yang (?:ada |tampak )?)?(?:di|dari|pada) layar(?: ini)?)(?: (?:ini )?(?:ke|di|dalam) agenda)?|"
+     r"(?:tolong |coba )?(?:masukkan|catat(?:kan)?|simpan(?:kan)?|tambahkan|tambah) "
+     r"(?:jadwal|acara|deadline|tenggat|tugas)(?: ini)? (?:dari layar )?ke agenda(?: dari layar)?",
+     lambda m: ("capture_agenda_from_screen", {"hint": m[0]})),
+    # ── screen vision & debugging ──
+    (r"(?:bantu |tolong )?debug(?:kan)?(?:\s+(?:error|kodenya|kodingannya|programnya|skripnya|kode|program|skrip))?(?:\s+(?:ini|di terminal|di layar|layar))?|"
+     r"kenapa (?:kodenya|programnya|skripnya|kodingannya) error|"
+     r"(?:cek|periksa|analisis) error (?:kodenya|kodingannya|programnya|skripnya)|"
+     r"ada bug apa(?: di layar| di kode)?",
+     lambda m: ("debug_screen", {"question": m[0]})),
+    (r"(?:apa|lihat|baca|jelaskan) (?:yang ada di )?(?:layar(?:ku)?|tampilan)(?: ini)?|"
+     r"layarku lagi (?:buka|tampilkan) apa",
+     lambda m: ("analyze_screen", {"question": m[0]})),
     # ── sleep timer ──
-    (r"(?:matikan|hentikan|stop|pause) (?:musik|lagu)(?:nya)? (?:dalam|setelah|sesudah) (\d+) (menit|jam)|sleep timer (\d+) (menit|jam)",
-     lambda m: ("sleep_timer", {"minutes": int(m[1] or m[3]) * (60 if (m[2] or m[4]) == "jam" else 1), "target": "music"})),
+    (r"(?:matikan|hentikan|stop|pause) (?:musik|lagu)(?:nya)? (?:(?:dalam|setelah|sesudah) )?(\d+) (menit|jam|detik)(?: lagi)?|sleep timer (\d+) (menit|jam|detik)",
+     lambda m: ("sleep_timer", {"minutes": _in_minutes(m[1] or m[3], m[2] or m[4]), "target": "music"})),
     (r"(?:matikan|shutdown) (?:laptop|komputer|pc)(?:nya)? (?:dalam|setelah|sesudah) (\d+) (menit|jam)",
      lambda m: ("sleep_timer", {"minutes": int(m[1]) * (60 if m[2] == "jam" else 1), "target": "laptop"})),
     # ── browser / window navigation ──
@@ -227,8 +336,8 @@ SCREEN = [
     (r"(?:pindah|beralih|switch|balik|kembali|buka|ke) ke tab (?!baru|berikutnya|selanjutnya|sebelah|sebelumnya)(.+)|"
      r"(?:kembali|balik) ke tab (?!baru|berikutnya|selanjutnya|sebelah|sebelumnya)(.+)",
      lambda m: ("switch_tab", {"name": m[1] or m[2]})),
-    (r"(?:ringkas|ringkaskan|rangkum|rangkumkan|jelaskan|simpulkan) (?:isi )?(?:halaman|artikel|berita|web|website|situs|page|tab)"
-     r"(?: web)? (?:ini|yang (?:sedang )?(?:saya )?(?:buka|baca))", lambda m: ("summarize_current_page", {})),
+    (r"(?:ringkas|ringkaskan|rangkum|rangkumkan|jelaskan|simpulkan|ringkasan|rangkuman) (?:isi )?(?:halaman|artikel|berita|web|website|situs|page|tab)"
+     r"(?: web)? (?:ini|yang (?:lagi |sedang )?(?:saya |aku )?(?:buka|baca|kebuka|terbuka|dibuka|dibaca))", lambda m: ("summarize_current_page", {})),
     (r"(?:halaman|artikel|berita) ini (?:tentang|membahas) apa", lambda m: ("summarize_current_page", {})),
     (r"(?:simpan|bookmark|tandai) (?:link|halaman|url|alamat|situs)(?: web)? ini", lambda m: ("save_current_link", {})),
     (r"(?:salin|copy|kopi) (?:link|url|alamat)(?: (?:halaman|web))?(?: ini)?", lambda m: ("copy_current_link", {})),
@@ -251,6 +360,12 @@ DAY = [
      r"(?: (hari ini|minggu ini))?",
      lambda m: ("performance_report", {"days": 7 if (m[1] or m[2] or "").startswith(("minggu", "seminggu", "tujuh", "7"))
                                        else 1})),
+    (r"(?:(?:berikan|kasih|bacakan|minta|cek|bagaimana|gimana) )?(?:laporan )?mutu(?: (?:kamu|digidaw|anda|mu))?(?: (?:hari ini|minggu ini|mingguan|seminggu))?|"
+     r"apa (?:saja )?yang (?:memburuk|membaik)(?: minggu ini)?|apakah (?:kamu|digidaw) (?:membaik|memburuk)(?: minggu ini)?",
+     lambda m: ("quality_report", {"days": 7})),
+    (r"(?:sudah |tadi |ada )?berapa lama(?: (?:saya|aku))?(?: tadi)? (?:pergi|keluar|meninggalkan laptop|tidak di sini|nggak di sini)(?: tadi)?|"
+     r"(?:tadi )?(?:saya|aku) (?:pergi|keluar) (?:sudah )?berapa lama(?: tadi)?",       # 11 Nov 20:29: answered with the day's screen time
+     lambda m: ("how_long_away", {})),
     (r"(?:sudah )?berapa lama (?:saya|aku) (?:di depan|pakai|main|memakai|menggunakan|nge-?laptop di) (?:laptop|komputer|pc)"
      r"(?: hari ini)?|(?:screen time|waktu layar)(?: (?:saya|ku|aku))?(?: hari ini)?",
      lambda m: ("screen_time", {})),
@@ -263,14 +378,46 @@ DAY = [
 
 
 # smart lamps (smarthome.py)
+def _sounds_back(said: str) -> bool:
+    """A phrase of at most four words, one of them close to "kembali"/"pulang"/"balik", while the user is out or just back."""
+    import difflib
+    words = said.split()
+    if not 1 <= len(words) <= 4 or re.search(r"\b(?:pergi|keluar|berangkat|tidur|jangan|kabari|kabarin)\b", said):
+        return False
+    if not any(max(difflib.SequenceMatcher(None, w, t).ratio() for t in ("kembali", "pulang", "balik")) >= 0.75 for w in words if len(w) >= 4):
+        return False
+    return assist.gone_out() or assist.just_back(60)
+
+
+def _is_routine(name: str) -> bool:
+    """A routine of this name exists ("mode santai" is the routine, which runs first: this route stays out of its way)."""
+    import protocols
+    return name.lower() in protocols.names()
+
+
 LAMPS = [
+    # the keyboard's own light first: "matikan lampu keyboard" is no lamp called "keyboard" (the room lamp would have gone off)
+    (r"(?:matikan|padamkan|matiin|offkan|nonaktifkan) (?:lampu |rgb |cahaya |backlight |lampu rgb )?(?:keyboard|papan ketik)(?:nya)?(?: laptop)?|"
+     r"(?:matikan|padamkan|matiin|offkan|nonaktifkan) (?:rgb|lampu rgb|backlight|cahaya)(?:nya)?(?: (?:laptop|keyboard))?|"
+     r"(?:matikan|padamkan|matiin|offkan|nonaktifkan) lampu laptop(?:nya)?|"
+     r"(?:lampu |rgb |cahaya |backlight )(?:keyboard|papan ketik|laptop)(?:nya)? (?:mati|matikan|off|dimatikan)|rgb(?: laptop| keyboard)?(?:nya)? (?:mati|matikan|off)",
+     lambda m: ("keyboard_backlight", {"on": False})),                      # ("matikan RGB keyboard": "kurang jelas", 21 Nov)
+    (r"(?:nyalakan|hidupkan|nyalain|hidupin|aktifkan) (?:lampu |rgb |cahaya |backlight |lampu rgb )?(?:keyboard|papan ketik)(?:nya)?(?: laptop)?(?: lagi)?|"
+     r"(?:nyalakan|hidupkan|nyalain|hidupin|aktifkan) (?:rgb|lampu rgb|backlight|cahaya)(?:nya)?(?: (?:laptop|keyboard))?(?: lagi)?|"
+     r"(?:nyalakan|hidupkan|nyalain|hidupin|aktifkan) lampu laptop(?:nya)?(?: lagi)?|"
+     r"(?:lampu |rgb |cahaya |backlight )(?:keyboard|papan ketik|laptop)(?:nya)? (?:nyala|nyalakan|on|hidup|dinyalakan)|rgb(?: laptop| keyboard)?(?:nya)? (?:nyala|nyalakan|on|hidup)",
+     lambda m: ("keyboard_backlight", {"on": True})),
     # smart lamps (smarthome.py): moods, a bit brighter / dimmer, then on / off, brightness, colour, status
     # (not "matikan lampu kamar tidur": that's the bedroom lamp going off, not the "tidur" mood)
     (rf"(?!(?:matikan|padamkan|matiin|padamin|nyalakan|hidupkan|nyalain|hidupin|idupin|redupkan|terangkan|redupin|"
-     rf"terangin|status|cek) )(?:\w+ )?{_LAMP} (?:ke |jadi |menjadi )?(?:(?:mode|suasana|nuansa|untuk|buat) )?{_SCENE}",
-     lambda m: ("lamp_scene", {"scene": m[2], "name": m[1]})),
+     rf"terangin|status|cek) )(?:\w+ )?{_LAMP} (?:ke |jadi |menjadi )?(?:(?:mode|model|mood|suasana|nuansa|untuk|buat) )?{_SCENE}",
+     lambda m: ("lamp_scene", {"scene": m[2], "name": m[1]})),     # ("lampu model santai": "model" was taken for the lamp's name, 18 Nov)
     (rf"(?:(?:aktifkan|nyalakan|pasang|ubah ke|ganti ke|set) )?(?:suasana|nuansa|mode lampu|lampu mode) {_SCENE}",
      lambda m: ("lamp_scene", {"scene": m[1]})),
+    # "mode kerja" with no routine of that name (the user deleted the built-in one): the lamp's mood of that name. A routine called so
+    # runs first (routines.handle), and "mode tidur" is the smart sleep
+    (rf"(?:(?:aktifkan|pasang|ubah ke|ganti ke|set) )?mode (?!tidur\b){_SCENE}",
+     lambda m: ("lamp_scene", {"scene": m[1]}) if smarthome.has_lamps() and not _is_routine(m[1]) else None),
     (rf"{_LAMP} (?:lebih|agak|sedikit|dikit|kurang) (terang|redup|gelap)(?:in|kan)?(?: lagi| sedikit| dikit)?|"
      rf"(?:terangkan|redupkan|terangin|redupin|gelapkan) {_LAMP} (?:lagi|sedikit|dikit|sedikit lagi)",
      lambda m: ("lamp_brightness", {"percent": 30 if "terang" in m[0] else -30,     # ("kurang terang" = brighter)
@@ -286,6 +433,9 @@ LAMPS = [
     (r"(?:kapan|jam berapa|pukul berapa) matahari (?:terbenam|terbit|tenggelam)(?: hari ini)?|"
      r"matahari (?:terbenam|terbit|tenggelam) (?:jam|pukul) berapa(?: hari ini)?",
      lambda m: ("sun_today", {})),
+    (r"(?:nyalakan|hidupkan|nyalain|idupin|hidupin) lampu(?:nya)? (?:(?:jadi|ke|warna|menjadi) )*(merah muda|biru muda|putih hangat|putih dingin|kuning hangat|merah|hijau|biru|kuning|oranye|jingga|ungu|pink|toska|cyan|putih)",
+     lambda m: ("lamp_color", {"color": m[1], "name": "lampu"})),      # on, and that colour (it was a lamp called "lampu merah": on, in whatever colour it had)
+    (r"(?:ada )?(?:pengingat|alarm|timer) apa(?: saja| aja)?(?: hari ini| sekarang)?", lambda m: ("list_timers", {})),
     (r"(?:nyalakan|hidupkan|nyalain|idupin|hidupin|aktifkan) (?:semua )?(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?)|(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?) (?:nyala|on|hidup)(?:kan)?",
      lambda m: ("lamp_power", {"on": True, "name": m[1] or m[2]})),
     (r"(?:matikan|padamkan|matiin|padamin) (?:semua )?(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?)|(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?) (?:mati|off|padam)(?:kan)?",
@@ -295,12 +445,16 @@ LAMPS = [
     (r"(?:\w{3,8} |(?:atur|set|setel|ubah|turunkan|naikkan|tingkatkan) )?(?:kecerahan )?(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?) (?:ke |jadi |di )?(\d{1,3}) ?(?:persen|%)?|"
      r"(?:redupkan|terangkan|redupin|terangin) (lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?)(?: (?:ke |jadi )?(\d{1,3}) ?(?:persen|%)?)?",
      lambda m: ("lamp_brightness", {"percent": int(m[2] or m[4] or (30 if "redup" in m[0] else 100)), "name": m[1] or m[3]})),
-    (r"(?:\w+ )?(?:warna )?(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?) (?:jadi |ke |warna |menjadi )*"
+    (r"(lampu)(?:nya)? (?:redupin|redupkan|diredupin|diredupkan|dibikin redup|dibuat redup)(?: dong| dikit| sedikit)?",
+     lambda m: ("lamp_brightness", {"percent": 30, "name": "lampu"})),
+    (r"(?:\w+ )?(?:warna )?(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d|putih\b|merah\b|biru\b|kuning\b|hijau\b|ungu\b)\w+)?) (?:jadi |ke |warna |menjadi |mode )*"
      r"(merah muda|biru muda|putih hangat|putih dingin|kuning hangat|merah|hijau|biru|kuning|oranye|jingga|ungu|pink|toska|"
      r"cyan|putih|hangat|netral)",
-     lambda m: ("lamp_color", {"color": m[2], "name": m[1]})),
+     lambda m: ("lamp_color", {"color": m[2], "name": re.sub(r"\s+(?:mode|warna)$", "", m[1])})),     # ("lampu mode merah": a lamp called "lampu mode")
     (r"(?:\w{3,8} )?warna (merah muda|biru muda|putih hangat|putih dingin|kuning hangat|merah|hijau|biru|kuning|oranye|jingga|ungu|pink|toska|cyan|putih)",
      lambda m: ("lamp_color", {"color": m[1], "name": "lampu"}) if smarthome.has_lamps() else None),
+    (r"(?:apakah |apa )(lampu(?:nya)?(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|sedang\b|lagi\b|masih\b|nyala|menyala|mati|hidup|padam|on\b|off\b|\d)\w+)?) (?:(?:sedang|lagi|masih) )?(?:nyala|menyala|hidup|mati|padam|on|off)(?: (?:gak|nggak|tidak|enggak|ga|ngga|kah|ya|sekarang))?",
+     lambda m: ("lamp_status", {"name": m[1]})),
     (r"(?:status|cek) (lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?)|(lampu(?: (?!jadi\b|ke\b|warna\b|menjadi\b|di\b|nyala|mati|hidup|padam|on\b|off\b|\d)\w+)?) (?:nyala|menyala|mati) (?:nggak|gak|tidak|enggak)",
      lambda m: ("lamp_status", {"name": m[1] or m[2]})),
 ]
@@ -311,8 +465,9 @@ def _seek(action: str, amount: str, unit: str):
 
 
 def _fullscreen():
-    """The video when Digidaw's player is open, otherwise the window in front."""
-    return ("media_control", {"action": "fullscreen"}) if media._alive() else ("window_action", {"action": "maximize"})
+    """The video: in Digidaw's player, else in the user's own YouTube tab; no video, the window in front (media_control decides, at run time:
+    the route stays quick)."""
+    return "media_control", {"action": "fullscreen"}
 
 
 _AMOUNT = rf"(\d+|{'|'.join(NUMBER_WORDS)})"
@@ -324,48 +479,122 @@ _REALLY = r"(?: (?:gak|nggak|tidak|enggak|ga|engga|kah))?"
 EVERYDAY = [
     # ── a greeting ──
     (r"(?:halo+|hallo+|hai+|hei|hey|hi)(?: digidaw| lagi)?", lambda m: ("small_talk", {"kind": "hello"})),
-    (r"(?:selamat )?(pagi|siang|sore|malam)(?: digidaw)?", lambda m: ("small_talk", {"kind": "part", "said": m[1]})),
+    (r"(?:selamat )?(pagi|siang|sore|malam)(?: digidaw)?",
+     lambda m: ("wake_up", {}) if m[1].lower() == "pagi" and __import__("sleep_assistant").asleep() else ("small_talk", {"kind": "part", "said": m[1]})),
     (r"(?:apa kabar|gimana kabar(?:nya|mu)?|kabar(?:mu|nya)? (?:gimana|bagaimana))(?: digidaw)?", lambda m: ("small_talk", {"kind": "how"})),
-    (r"(?:makasih|terima ?kasih|thanks|thank you)(?: banyak| digidaw)*", lambda m: ("small_talk", {"kind": "thanks"})),
+    (r"(?:makasih|terima ?kasih|thanks|thank you)(?: banyak| ya| sekali| digidaw)*", lambda m: ("small_talk", {"kind": "thanks"})),
     (r"(?:wah |kamu |digidaw )?(?:keren|hebat|mantap|pintar|pinter|bagus)(?: banget| sekali| juga| ya)*(?: digidaw)?", lambda m: ("small_talk", {"kind": "praise"})),
+    (r"(?:(?:kamu |digidaw )?(?:(?:lagi|sedang) (?:apa(?:an)?|ngapain)|ngapain))(?:\s+(?:sekarang|sih|nih))?(?:\s+digidaw)?", lambda m: ("small_talk", {"kind": "doing"})),
+    (r"(?:aduh )?maaf(?: ya| banget| sekali)?(?: digidaw)?", lambda m: ("small_talk", {"kind": "apology"})),
+    (r"(?:(?:kamu|digidaw)\s+)?masih\s+(?:di\s+(?:sana|situ|sini)|hidup|nyala|bangun|melek|mendengarkan|dengar)(?:\s+(?:nggak|gak|tidak|ga|kan|ya))?(?:\s+digidaw)?|"
+     r"(?:tes(?:\s+tes)?|cek\s+suara|cek\s+mikrofon|halo\s+tes)(?:\s+(?:satu\s+dua(?:\s+tiga)?|1\s*2(?:\s*3)?|digidaw))?|"
+     r"(?:kamu|digidaw)\s+(?:nggak|gak|tidak)\s+(?:mati|tidur)(?:\s+kan)?",
+     lambda m: ("small_talk", {"kind": "presence"})),
+    (r"(?:tolong\s+)?(?:temani|temenin)\s+(?:saya|aku|gue)(?:\s+(?:kerja|ngoding|koding|belajar|begadang|lembur|nugas|malam\s+ini|dulu|sebentar|ya))*|"
+     r"jangan\s+tidur\s+dulu(?:\s+ya)?(?:\s+digidaw)?",
+     lambda m: ("small_talk", {"kind": "accompany"})),
+    (r"(?:tolong\s+)?(?:semangati|kasih\s+semangat(?:\s+buat)?|beri\s+semangat|doakan|doain)\s+(?:saya|aku|gue)(?:\s+(?:dong|ya|biar\s+lancar|lancar|berhasil))*|"
+     r"kasih\s+(?:saya|aku)\s+semangat(?:\s+dong)?|wish\s+me\s+luck",
+     lambda m: ("small_talk", {"kind": "encourage"})),
+    (r"(?:hahaha+|hehehe+|wkwkwk+|awok\w*|lucu\s+(?:banget|sekali|juga)|ngakak(?:\s+banget)?)(?:\s+digidaw)?",
+     lambda m: ("small_talk", {"kind": "laugh"})),
+    (r"(?:ceritakan|kasih|buatkan|bikin|coba)\s+(?:satu\s+)?(?:lelucon|jokes?|candaan|lawakan)(?:\s+(?:dong|lucu|receh|lagi))?|"
+     r"ngelawak\s+dong(?:\s+digidaw)?",
+     lambda m: ("small_talk", {"kind": "joke"})),
+    # ── emotional empathy & rapport ──
+    (r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:capek|lelah|letih|cape)(?:\s+(?:banget|sekali|nih|hari ini|deh|ya|beneran|parah|amat|bgt))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:pusing|mumet|sakit kepala|migrain)(?:\s+(?:banget|sekali|nih|hari ini|deh|ya|beneran|parah|amat|kepala(?: saya|ku)?|bgt))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:stres|stress|penat|tertekan)(?:\s+(?:banget|sekali|nih|hari ini|deh|ya|beneran|parah|amat|bgt|kerjaan))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:bad mood|sedih|galau|down|kecewa)(?:\s+(?:banget|sekali|nih|hari ini|deh|ya|beneran|parah|amat|bgt))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:bosan|bosen|gabut|jenuh|mager)(?:\s+(?:banget|sekali|nih|hari ini|deh|ya|beneran|parah|amat|bgt))*|"
+     r"(?:aduh |duh |hoa+m+ )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+|sudah\s+|udah\s+)?(?:ngantuk|mengantuk|mata berat)(?:\s+(?:banget|sekali|nih|berat|parah|deh|ya|bgt))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+|sudah\s+|udah\s+)?(?:lapar|laper|keroncongan|belum makan)(?:\s+(?:banget|sekali|nih|parah|deh|ya|bgt))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:kesal|kesel|sebel|jengkel|bete)(?:\s+(?:banget|sekali|nih|hari ini|parah|deh|ya|bgt))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?(?:gugup|deg[- ]?degan|grogi|cemas|overthinking)(?:\s+(?:banget|sekali|nih|parah|deh|ya|bgt))*|"
+     r"(?:(?:aduh|duh|tidak|enggak|nggak|gak)\s+)?(?:(?:saya|aku|gue)\s+)?(?:masih\s+|kok\s+|lagi\s+)?(?:tidak bisa|nggak bisa|enggak bisa|gak bisa|ga bisa|susah|sulit|belum bisa)\s+tidur(?:\s+(?:nih|ya|deh|banget|malam ini|dari tadi))*|"
+     r"(?:aduh |duh )?(?:(?:saya|aku|gue)\s+)?(?:lagi\s+)?insomnia(?:\s+(?:nih|ya|deh|banget|malam ini))*|"
+     r"(?:hore+|yeay|yey|alhamdulillah|akhirnya)\s+(?:tugas(?:ku|nya|\s+saya)?|kerjaan(?:ku|nya|\s+saya)?|kodingan(?:ku|nya)?|proyek(?:ku|nya)?|skripsi(?:ku)?|bug(?:nya)?)\s+(?:sudah\s+|udah\s+)?(?:selesai|kelar|beres|ketemu)(?:\s+juga)?|"
+     r"(?:saya|aku|gue)\s+(?:lagi\s+|hari ini\s+)?(?:senang|bahagia|lega)(?:\s+(?:banget|sekali|hari ini|nih|ya|deh|bgt))+",
+     lambda m: ("handle_emotion", {"text": m[0]})),
     # ── what was said ──
     (r"(?:tadi )?(?:kamu |anda |digidaw )?(?:bilang|ngomong|berkata) apa(?: tadi)?|apa tadi|ulangi(?: lagi)?|coba ulangi|bisa (?:di)?ulangi|"
-     r"ulangi (?:jawaban|yang tadi)(?:nya)?|(?:kurang|nggak|gak|tidak|ga) (?:dengar|kedengaran|jelas tadi)", lambda m: ("repeat_reply", {})),
+     r"ulangi (?:jawaban|yang tadi)(?:nya)?|(?:kurang|nggak|gak|tidak|ga) (?:dengar|denger|kedengaran|kedengeran|jelas tadi)", lambda m: ("repeat_reply", {})),
     (r"(?:apa )?perintah (?:saya |aku )?(?:terakhir|tadi)(?: apa)?", lambda m: ("last_command", {})),
+    # ── sleep & wake assistant ──
+    (r"(?:(?:saya|aku|gue|gw|kita)\s+)?(?:mau|ingin|pengen|akan|bakal|hendak|mulai|lanjut|waktunya|saatnya)\s+(?:pergi\s+|berangkat\s+|istirahat\s+)?tidur(?:nya)?(?:\s+(?:dulu|sekarang|malam(?:\s+ini)?|ya|nih|deh))*|"
+     r"(?:sayakan|saya\s+kan|akukan|aku\s+kan)\s+(?:pergi\s+)?tidur(?:\s+(?:dulu|sekarang|malam(?:\s+ini)?|ya|nih))*|"
+     r"(?:(?:saya|aku|gue|gw)\s+)?(?:pergi|berangkat)\s+tidur(?:\s+(?:dulu|sekarang|ya))*|"
+     r"(?:saya|aku)\s+tidur(?:\s+(?:dulu|sekarang))?(?:\s+ya)?|"
+     r"tidur\s+(?:dulu|sekarang)(?:\s+ya)?|selamat malam(?:,?\s+(?:saya|aku)\s+(?:mau|ingin|akan)\s+tidur)?|mode tidur|good ?night|selamat tidur",
+     lambda m: ("go_to_sleep", {})),
+    (r"(?:(?:cek|lihat)\s+)?(?:sudah\s+|tadi\s+|semalam\s+|tadi\s+malam\s+)?berapa\s+(?:lama|jam)\s+(?:(?:saya|aku|gue)\s+)?(?:sudah\s+|tadi\s+)?tidur(?:\s+(?:tadi(?:\s+malam)?|semalam|hari\s+ini|barusan))*|"
+     r"(?:semalam|tadi\s+malam|tadi|hari\s+ini)\s+(?:saya|aku|gue)\s+tidur\s+berapa\s+(?:lama|jam)|"
+     r"(?:(?:cek|lihat|berapa)\s+)?(?:durasi|waktu|lama|catatan|riwayat)\s+tidur(?:\s+(?:saya|aku|ku|semalam|tadi(?:\s+malam)?))*|"
+     r"jam\s+berapa\s+(?:tadi\s+|semalam\s+|tadi\s+malam\s+)?(?:saya|aku|gue)\s+(?:mulai\s+)?tidur(?:\s+(?:semalam|tadi(?:\s+malam)?))?",
+     lambda m: ("sleep_summary", {})),
+    (r"(?:(?:saya|aku|gue|gw|kita|daya|kaya|cahaya|sayang|saja|saia|sy)\s+)?(?:sudah|udah|baru|telah)\s+(?:bangun|kebangun|terbangun|bangunan|bangunin)(?:\s+(?:tidur|pagi|siang|sore|nih|ya|dong|kok|sekarang|lagi))*|"
+     r"(?:saya|aku|gue|gw|daya|kaya|cahaya|sayang|saja|saia|sy)\s+(?:bangun|kebangun|terbangun|bangunan|bangunin|mangun|pangun)(?:\s+(?:tidur|pagi|siang|sore|nih|ya|dong|kok|sekarang|lagi))*|"
+     r"bangun\s+(?:tidur|pagi|dong|ya|sekarang)|ayo\s+bangun|mode\s+bangun|"
+     r"(?:selamat\s+pagi,?\s+)?(?:saya|aku|gue)\s+(?:(?:sudah|udah|baru)\s+)?bangun",
+     lambda m: ("wake_up", {})),
+    (r"selamat\s+pagi(?:\s+digidaw)?|(?:(?:saya|aku|gue)\s+)?(?:tidak|gak|nggak|enggak|ga|batal)\s+jadi\s+tidur|batal\s+tidur",
+     lambda m: ("wake_up", {}) if __import__("sleep_assistant").asleep() else None),
+    (r"(?:tutup|close|sembunyikan|hilangkan) (?:daftar|kumpulan|list|menu) (?:perintah|print|printer|printah)(?: digidaw)?(?:nya)?",   # "tutup daftar printer" (10 Nov)
+     lambda m: ("hide_commands", {})),
+    (r"(?:buka |tampilkan |lihat |tunjukkan |tunjukin )?(?:daftar|kumpulan|list|menu) perintah(?: digidaw)?|"
+     r"(?:buka |tampilkan |lihat )perintah(?: digidaw)?|"
+     r"daftar perintah(?: digidaw)?|cheat sheet(?: digidaw)?|semua perintah(?: digidaw)?",
+     lambda m: ("show_commands", {})),
     (r"(?:kamu |anda |digidaw )?bisa apa(?: saja| aja)?|apa (?:saja |aja )?yang bisa (?:kamu|anda|digidaw) (?:lakukan|kerjakan|bantu)|bantuan|help|"
      r"(?:fitur|kemampuan)(?:mu| kamu| digidaw)?(?: apa saja| apa aja)?|perintah apa saja(?: yang (?:ada|bisa))?", lambda m: ("what_i_can_do", {})),
-    (r"batal|batalkan|batalin|cancel|(?:tidak|nggak|gak|enggak|ga|ngga) jadi|gajadi", lambda m: ("undo_last_alarm", {}) if alarms.just_added() else ("say", {"text": f"Baik, {sc.T}, tidak jadi"})),
+    (r"batal|batalkan|batalin|cancel|(?:tidak|nggak|gak|enggak|ga|ngga) jadi|gajadi|(?:tidak|nggak|gak|enggak|ga|ngga) usah|jangan(?: deh| dulu)?", lambda m: ("undo_last_alarm", {}) if alarms.just_added() else ("never_mind", {})),      # (right after a deed, "tidak jadi" takes it back: undo.py)
+    (r"(?:batalkan|batalin|hapus|matikan|hentikan|cancel|stop)\s+(?:semua\s+)?(timer|alarm|pengingat|reminder)(?:nya)?(?:\s+(.+))?",
+     lambda m: ("cancel_timers", {"keyword": (("semua " if "semua" in m[0] else "") + (f"{m[1]} {m[2]}" if m[2] and re.match(r"^(?:dan|serta|sama|atau|,)\b", m[2]) else (m[2] or m[1]))).strip()})),
     # ── music ──
     (r"(?:volume|suara)(?:nya)?(?: sekarang| saat ini)? berapa(?: sekarang)?|berapa volume(?:nya)?(?: sekarang)?|cek volume", lambda m: ("get_volume", {})),
     (r"(?:musik|lagu|video)(?:nya)? berhenti|berhentikan (?:musik|lagu|video)(?:nya)?", lambda m: ("media_control", {"action": "pause"})),
     (r"(?:ulang|ulangi|putar ulang|mulai ulang)(?: lagi)? (?:lagu|musik|video)(?:nya)?(?: ini)?(?: dari awal)?|(?:ulang|ulangi)(?: lagu)? dari awal|"
      r"(?:putar|mulai)(?: lagi)? dari awal|ulang lagunya", lambda m: ("media_control", {"action": "restart"})),
-    (rf"(?:mundur|mundurkan|balik) {_AMOUNT} (detik|menit)", lambda m: _seek("rewind", m[1], m[2])),
-    (rf"(?:maju|majukan|lompat|skip|lewati|percepat) {_AMOUNT} (detik|menit)", lambda m: _seek("forward", m[1], m[2])),
+    (rf"(?:mundur|mundurkan|mundurin|balik)(?:kan)?(?: (?:musik|lagu|video)(?:nya)?)?(?: sebanyak| sejauh)? {_AMOUNT} (detik|menit)", lambda m: _seek("rewind", m[1], m[2])),
+    (rf"(?:kurangi|kurangin|kurangkan|mundurkan|undur|undurkan) (?:pemutaran|putaran|waktu|durasi|posisi)(?:nya)?(?: (?:musik|lagu|video)(?:nya)?)?(?: sebanyak| sejauh)? "
+     rf"{_AMOUNT} (detik|menit)", lambda m: _seek("rewind", m[1], m[2])),        # "kurangi pemutaran 1 menit": the local brain first chose a timer (18 Nov)
+    (rf"(?:maju|majukan|majuin|madu|laju|baju|padu|lompat|skip|keep|skep|chip|cip|skib|lewati|percepat)(?:kan|in)?(?: (?:musik|lagu|video)(?:nya)?)?(?: ke| sebanyak| sejauh)? {_AMOUNT} (detik|menit)", lambda m: _seek("forward", m[1], m[2])),
+    (rf"(?:lompat|pindah|geser)(?: ke)? (?:menit|detik) {_AMOUNT}(?: (?:musik|lagu|video)(?:nya)?)?|"
+     rf"(?:lompat|pindah|geser|ke|menuju)(?: ke)? {_AMOUNT} (menit|detik)(?: (?:musik|lagu|video)(?:nya)?)?",
+     lambda m: ("media_control", {"action": "seek", "seconds": _num(m[1] or m[2]) * (60 if (m[2] if len(m.groups()) > 1 and m[2] else "") == "menit" or "menit" in m[0] else 1)})),
     (r"(?:ulang|ulangi) (?:lagu ini )?terus|loop(?: lagu| video)?(?: ini)?|putar berulang", lambda m: ("media_control", {"action": "loop"})),
     (r"(?:ini )?lagu siapa(?: ini)?|siapa (?:yang )?(?:nyanyi|penyanyi(?:nya)?|menyanyikan)(?: lagu ini| ini)?|lagu ini siapa(?: yang (?:nyanyi|menyanyikan))?",
      lambda m: ("now_playing", {})),
     (r"(?:simpan|tandai) (?:lagu|musik)(?: ini)?(?: (?:ke|sebagai|jadi) (?:favorit|kesukaan))?|favoritkan(?: lagu)?(?: ini)?|tambah(?:kan)?(?: lagu(?: ini)?)? ke favorit|"
      r"(?:aku|saya) suka lagu ini", lambda m: ("like_song", {})),
-    (r"(?:layar penuh|fullscreen|full screen)(?:kan)?(?: video| lagu)?|keluar(?: dari)? (?:layar penuh|fullscreen)|perbesar video", lambda m: _fullscreen()),
+    (r"(?:(?:youtube|video|videonya) )?(?:layar penuh|fullscreen|full screen)(?:kan)?(?: video(?:nya)?| lagu| youtube(?:nya)?)?|keluar(?: dari)? (?:layar penuh|fullscreen)|perbesar video", lambda m: _fullscreen()),
     (r"(?:putar|setel|mainkan|lanjutkan) (?:lagu|musik)(?: yang)? terakhir|lanjutkan (?:lagu|musik)(?: yang)? (?:tadi|sebelumnya)", lambda m: ("media_control", {"action": "play"})),
-    (r"(?:matikan|hentikan|stop|pause) (?:musik|lagu)(?:nya)? (\d+) (menit|jam) lagi",
-     lambda m: ("sleep_timer", {"minutes": int(m[1]) * (60 if m[2] == "jam" else 1), "target": "music"})),
+    (r"(?:matikan|hentikan|stop|pause) (?:musik|lagu)(?:nya)? (\d+) (menit|jam|detik) lagi",
+     lambda m: ("sleep_timer", {"minutes": _in_minutes(m[1], m[2]), "target": "music"})),
     # ── notes ──
     (r"(?:tambah|tambahkan)(?: ke)? catatan (.{2,300})", lambda m: ("append_to_last_note", {"content": m[1], "show": False})),
     (r"(?:baca|bacakan)(?: lagi)? catatan(?: (?:terakhir|saya|ku|tadi))?|catatan terakhir(?: saya)?(?: apa)?|apa catatan (?:terakhir|tadi)(?: saya)?",
      lambda m: ("read_last_note", {})),
     (r"catatan (?:saya|ku)(?: apa saja| apa aja)?|(?:daftar|lihat|cek) catatan(?: saya)?|ada catatan apa(?: saja| aja)?", lambda m: ("list_notes", {})),
-    (r"(?:buka|tampilkan) catatan(?: (?:yang )?(?:terakhir|saya|tadi))?", lambda m: ("open_last_note", {})),
+    (r"(?:buka|tampilkan|lihat) (?:pengelola |manajer |jendela |aplikasi )?catatan(?:ku)?(?: (?:yang )?(?:terakhir|saya|tadi|ku))?|"
+     r"(?:buka|kelola) catatan(?:ku)?(?: (?:saya|ku))?|"
+     r"(?:pengelola|manajer|jendela|aplikasi) catatan(?:ku)?", lambda m: ("open_last_note", {})),
     (r"(?:hapus|buang) catatan(?: (?:terakhir|tadi|ini))?", lambda m: ("delete_last_note", {})),
     (r"(?:catat|catatkan|tulis catatan|buat catatan|bikin catatan)(?: ini| bahwa| kalau)? (.{2,300})", lambda m: ("write_note", {"content": m[1], "show": False})),
+    # ── deadlines & proactive memory ──
+    (r"(?:ada |cek |lihat |tampilkan )?(?:daftar )?deadline(?: tugas)?(?: saya)?(?: apa saja| apa aja| apa)?|"
+     r"deadline(?: tugas)?(?: saya)?(?: apa saja| apa aja| apa)?|"
+     r"(?:ada |cek )?tugas (?:apa )?(?:yang )?(?:mendekati deadline|di catatan|dari catatan)|"
+     r"ingatkan tugas (?:dari|di) catatan|deadline catatan",
+     lambda m: ("check_deadlines", {})),
     # ── the machine ──
-    (r"(?:cek |berapa |lihat )?(?:sisa |kapasitas |ruang )?(?:penyimpanan|storage|disk|hardisk|hard disk|ssd)(?: (?:saya|laptop|ku))?(?: (?:sisa|tersisa|berapa|sekarang|masih))*",
+    (r"(?:cek |berapa |lihat )?(?:sisa |kapasitas |ruang )?(?:penyimpanan|storage|disk|hardisk|harddisk|hard disk|hdd|ssd)(?: (?:saya|laptop|ku))?(?: (?:sisa|tersisa|berapa|sekarang|masih))*",
      lambda m: ("disk_space", {})),
-    (rf"(?:sudah )?berapa lama {_LAPTOP} (?:menyala|nyala|hidup|aktif)|uptime", lambda m: ("uptime", {})),
+    (rf"(?:(?:cek|lihat|itu|udah|sudah|butuh|tahu|kira[- ]?kira)\s+)*berapa lama {_LAPTOP} (?:sudah\s+)?(?:menyala|nyala|hidup|aktif)(?:\s+(?:sekarang|hari ini))?|"
+     rf"{_LAPTOP} (?:sudah )?(?:menyala|nyala|hidup) berapa lama|uptime", lambda m: ("uptime", {})),
     (rf"(?:aplikasi|proses|program) apa(?: saja| aja)? yang (?:paling )?(?:berat|makan ram|makan cpu|boros)|apa yang (?:bikin|membuat) {_LAPTOP} (?:lambat|lemot|berat|panas|lelet)|"
      rf"kenapa {_LAPTOP} (?:lambat|lemot|berat|lelet)|(?:cek |lihat )?(?:pemakaian|penggunaan) (?:aplikasi|proses)|"
-     r"(?:apa |berapa |cek |lihat |siapa )?(?:pemakaian|penggunaan|pemakai|pengguna|konsumsi) (?:ram|memori|memory|cpu|prosesor)(?: yang)?(?: paling)? (?:terbesar|terbanyak|tertinggi|terberat|besar|banyak|tinggi|boros)|"
+     r"(?:(?:apa|siapa)(?: saja| aja)? |berapa |cek |lihat )?(?:pemakaian|penggunaan|pemakai|pengguna|konsumsi) (?:ram|memori|memory|cpu|prosesor)(?: yang)?(?: paling)? (?:terbesar|terbanyak|tertinggi|terberat|besar|banyak|tinggi|boros)|"
      r"(?:apa|siapa)(?: saja| aja)?(?: yang)?(?: paling)? (?:makan|memakan|menghabiskan|boros) (?:ram|memori|memory|cpu)", lambda m: ("heavy_apps", {})),
     (r"tutup(?: (?:aplikasi|program|proses))?(?: yang)?(?: paling)? berat", lambda m: ("close_heaviest", {})),
     (rf"(?:tes|test|cek|ukur)(?: kecepatan)? (?:internet|koneksi|wi ?fi)(?: saya)?(?<!cek internet)(?<!cek koneksi)(?<!cek wifi)|speed ?test|(?:berapa )?kecepatan internet(?: saya| berapa)?|"
@@ -375,7 +604,8 @@ EVERYDAY = [
     (r"(?:kamu |anda )?(?:bisa|dapat) apa(?: saja)?|apa (?:yang )?(?:kamu|anda) bisa(?: lakukan)?|apa saja (?:kemampuan(?:mu| kamu| anda)?|yang (?:kamu|anda) bisa(?: lakukan)?)",
      lambda m: ("what_i_can_do", {})),
     (r"(?:apa )?(?:aplikasi|program) (?:apa )?(?:yang )?(?:paling )?(?:berat|boros)(?: sekarang)?|kenapa laptop(?:nya)? (?:lambat|lemot|berat)", lambda m: ("heavy_apps", {})),
-    (r"(?:berapa )?isi (?:tempat sampah|recycle bin|sampah)|tempat sampah(?:nya)? (?:isinya )?berapa", lambda m: ("recycle_bin_status", {})),
+    (r"(?:berapa )?isi (?:tempat sampah|recycle bin|sampah)|tempat sampah(?:nya)? (?:isinya )?berapa|(?:cek|lihat|status) (?:tempat sampah|recycle bin)(?:nya)?",
+     lambda m: ("recycle_bin_status", {})),
     (r"apakah (.{2,50}?) (?:masih )?(?:berjalan|jalan|terbuka|kebuka|dibuka)(?: sekarang)?",
      lambda m: ("apps_open", {"names": m[1]}) if not re.search(r"\b(?:lampu|internet|wifi|wi fi|timer|alarm|musik|lagu|update)\b", m[1]) else None),
     (r"(?:daftar|apa saja) (?:pengawasan|pantauan)|apa (?:saja )?yang (?:sedang )?(?:kamu|anda) pantau", lambda m: ("list_watches", {})),
@@ -385,10 +615,13 @@ EVERYDAY = [
     (r"buka hasil(?: yang)? pertama", lambda m: ("open_first_result", {})),
     (r"(?:mulai )?(?:mode )?dikte", lambda m: ("start_dictation", {})),
     (r"(?:sukai|like) lagu(?: ini)?", lambda m: ("like_song", {})),
-    (r"(?:status|progres|progress) (?:update|pembaruan)(?: sistem)?|(?:update|pembaruan)(?:nya)?(?: sistem)?(?: sudah)? sampai mana|sampai mana (?:update|pembaruan)(?:nya)?", lambda m: ("update_status", {})),
+    (r"(?:status|progres|progress) (?:update|pembaruan)(?: sistem)?|(?:update|pembaruan)(?:nya)?(?: sistem)?(?: sudah)? sampai mana|sampai mana (?:update|pembaruan)(?:nya)?|"
+     r"(?:sudah |udah )?berapa persen(?: (?:update|pembaruan)(?:nya)?(?: sistem)?)|(?:update|pembaruan)(?:nya)?(?: sistem)? (?:sudah |udah )?berapa persen|"
+     r"(?:update|pembaruan)(?:nya)?(?: sistem)? (?:sudah|udah) (?:selesai|beres)(?: belum)?|(?:apakah |apa )?(?:update|pembaruan)(?:nya)? (?:sudah|udah) selesai",
+     lambda m: ("update_status", {})),      # ("sudah berapa persen update": Gemini, 3.4 s, 18 Nov)
     (r"(?:update|perbarui|upgrade)(?: sistem)? (?:lewat|di|pakai) terminal", lambda m: ("update_in_terminal", {})),
     (r"(?:update|perbarui|upgrade) (?:paket )?(?:aur|yay)", lambda m: ("update_aur", {})),
-    (r"(?:cek|ada|lihat) (?:update|pembaruan)(?: (?:sistem|gak|nggak|apa saja|apa aja))*|update apa saja", lambda m: ("check_updates", {})),
+    (r"(?:apakah |apa )?(?:cek|ada|lihat) (?:update|pembaruan)(?: (?:sistem|gak|nggak|apa saja|apa aja))*|update apa saja", lambda m: ("check_updates", {})),
     (rf"update|(?:update|perbarui|upgrade) (?:sistem|arch|{_LAPTOP})|(?:jalankan|lakukan) update(?: sistem)?", lambda m: ("system_update", {})),
     (r"(?:kecerahan|brightness)(?: layar)?(?: sekarang)? berapa|berapa kecerahan(?: layar)?", lambda m: ("get_brightness", {})),
     (r"(?:naikkan|tingkatkan|tambah|besarkan) (?:kecerahan|brightness)(?: layar)?|terangkan layar|layar(?:nya)? (?:lebih|agak) terang", lambda m: ("brightness_step", {"change": 15})),
@@ -414,6 +647,7 @@ EVERYDAY = [
     (r"pulihkan jendela(?: ini)?|kembalikan ukuran jendela", lambda m: ("window_action", {"action": "restore"})),
     (r"jendela (?:apa )?(?:yang )?aktif(?: apa)?|sekarang di (?:aplikasi|jendela) apa|aplikasi apa yang (?:sedang )?aktif", lambda m: ("active_window_info", {})),
     (r"(?:jendela|aplikasi|window|program) apa(?: saja| aja)? yang (?:sedang )?(?:terbuka|dibuka|jalan|berjalan)(?: sekarang)?", lambda m: ("list_windows", {})),
+    (r"(?:salin|copy|kopi) semua(?: (?:teks|tulisan|ketikan|isi))?(?: ini)?", lambda m: ("edit_action", {"action": "copy_all"})),
     (r"salin(?: (?:teks|ini|itu|tulisan)(?: ini)?)?|copy(?: ini)?|kopi ini", lambda m: ("edit_action", {"action": "copy"})),
     (r"potong(?: (?:teks|ini|itu))?|cut(?: ini)?", lambda m: ("edit_action", {"action": "cut"})),
     (r"tempel(?:kan)?(?: (?:di sini|ini|teks|(?:salinan |yang )?tadi))?|paste(?:kan)?(?: (?:di sini|(?:yang )?tadi))?", lambda m: ("edit_action", {"action": "paste"})),
@@ -465,12 +699,28 @@ MESSAGES = [
      lambda m: _read_offered()),
     (r"(?:coba )?(?:bacakan|bacain|baca)(?: (?:saja|aja|pesannya|semuanya|semua))*|apa isinya|isinya apa",
      lambda m: _read_offered() or _read_unread()),
+    # voice / video calls (missed or incoming) in WhatsApp, Telegram, Discord, etc.
+    (r"(?:tolong |coba )?(?:cek|lihat|periksa|baca|bacakan)(?: semua)? (?:panggilan|telepon|telpon|telfon|missed call)"
+     r"(?: (?:suara|video))?(?: (?:yang )?(?:masuk|tak terjawab|tidak terjawab|baru|tadi))?"
+     r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|instagram|messenger))?(?: (?:ada )?apa(?: saja)?)?|"
+     r"(?:apakah |apa )?ada (?:yang )?(?:panggilan|telepon|telpon|telfon|missed call|nelpon|menelepon|menelpon)"
+     r"(?: (?:suara|video))?(?: (?:masuk|tak terjawab|tidak terjawab|baru|tadi|ke saya|saya))?"
+     r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|instagram|messenger))?(?: tidak| nggak| gak| enggak)?|"
+     r"(?:tadi )?siapa(?: saja)? yang (?:tadi |barusan )?(?:telepon|telpon|telfon|nelpon|menelepon|menelpon|memanggil|panggil)(?: saya| aku)?(?: tadi| barusan)?",
+     lambda m: ("read_notifications", {"calls_only": True, "app": next((g for g in m.groups() if g), "")})),
+    # private local summarization of unread / group chats (100% local Ollama, never sent to cloud)
+    (r"(?:tolong |coba )?(?:rangkum(?:kan)?|ringkas(?:kan)?|buat(?:kan)? ringkasan|apa inti|intinya)(?: (?:semua|isi))? "
+     r"(?:pesan|chat|obrolan|percakapan)(?: (?:grup|group))?(?: yang)?(?: (?:masuk|baru|terbaru|tadi|belum dibaca))?"
+     r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?"
+     r"(?: (?:dari|di) (.{2,40}))?",
+     lambda m: ("summarize_notifications", {"app": m[1] or "", "sender": (m[2] or "").strip()})),
     # notifications that came in (WhatsApp etc.): who sent it and what it says
-    (r"(?:tolong )?(?:cek|lihat|baca|bacakan|bacain|periksa|tampilkan|kode|cok|cik|check|jek)(?: semua)? (?:pesan|chat)(?: yang)?(?: (?:masuk|baru|terbaru|tadi))?"
+    (r"(?:tolong )?(?:cek|lihat|baca|bacakan|bacain|periksa|tampilkan|kode|cok|cik|check|jek)(?: semua)? (?:pesan|chat)(?: yang)?(?: (?:masuk|baru|terbaru|tadi|belum dibaca))?"
      r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?(?: (?:ada )?apa(?: saja)?)?|"
-     r"(?:apakah |apa )?ada (?:pesan|chat)(?: (?:baru|masuk|baru masuk))?(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?(?: tidak| nggak| gak)?|"
+     r"(?:apakah |apa )?ada (?:pesan|chat)(?:(?: yang)? (?:baru|masuk|baru masuk|belum dibaca))?(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?(?: tidak| nggak| gak)?|"
      r"(?:apakah |apa )?ada (?:pesan|chat) (whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram)(?: (?:baru|masuk))?",
-     lambda m: ("read_notifications", {"messages_only": True, "app": next((g for g in m.groups() if g), "")})),
+     lambda m: ("read_notifications", {"messages_only": True, "app": next((g for g in m.groups() if g), ""),
+                                       **({"ask_first": True} if re.match(r"(?:apakah |apa )?ada ", m[0]) else {})})),   # asked whether: who and how many first
     (r"(?:tolong )?(?:cek|lihat|baca|bacakan|bacain|periksa|tampilkan)(?: semua)? (?:notifikasi|notif)(?: (?:yang )?(?:masuk|baru|tadi))?"
      r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?(?: (?:ada )?apa(?: saja)?)?|"
      r"(?:apakah |apa )?ada (?:notifikasi|notif)(?: (?:baru|masuk))?(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?(?: tidak| nggak| gak)?|"
@@ -498,7 +748,7 @@ WEATHER = [
      rf"(?:(?:bagaimana|gimana|apa|cek|lihat) )?(?:(?:prakiraan|ramalan|perkiraan) )?cuaca(?: untuk)? {FORECAST_WHEN}"
      r"(?: (?:gimana|bagaimana|seperti apa|kayak apa))?(?: (?:hujan|cerah))?(?: (?:nggak|gak|tidak|enggak))?|"
      rf"(?:prakiraan|ramalan|perkiraan) cuaca(?: {FORECAST_WHEN})?",
-     lambda m: ("get_forecast", {"when": _forecast_when(m[0])})),
+     lambda m: ("get_forecast", {"when": _forecast_when(m[0]), **({"rain": True} if "hujan" in m[0] else {})})),     # "apakah besok hujan": yes or no first
     (r"(?:hari ini |sekarang |ini )?(?:tanggal|hari) (?:berapa|apa)(?: (?:hari ini|sekarang|ini))?", lambda m: ("get_date", {})),
 ]
 
@@ -511,8 +761,8 @@ SOUND = [
     (r"(?:bisukan|mute|matikan) (?:suara|volume|audio) (?:whatsapp|wa) (?:bisnis|business)", lambda m: ("app_volume", {"app": "wasistlos", "action": "mute"})),
     (r"(?:nyalakan|hidupkan|unmute|bunyikan) (?:lagi )?(?:suara|volume|audio) (?:whatsapp|wa) (?:bisnis|business)(?: lagi)?",
      lambda m: ("app_volume", {"app": "wasistlos", "action": "unmute"})),
-    (r"(?:(?:atur|set|ubah|setel|kecilkan|besarkan|naikkan|turunkan|pelankan|keraskan) )?(?:volume|suara) (?!ke\b|jadi\b|menjadi\b|sampai\b|hingga\b|di\b|pada\b|naik\b|turun\b|lebih\b|mikrofon\b|mic\b|mike\b|sistem\b|laptop\b)(\w{2,20}) (?:ke |jadi |menjadi |di |pada )?(\d{1,3})(?: ?(?:persen|%))?",
-     lambda m: _app_sound(m[1], level=int(m[2]))),
+    (r"(?:(?:atur|set|ubah|setel|kecilkan|besarkan|naikkan|turunkan|pelankan|keraskan) )?(?:volume|suara) (?!ke\b|jadi\b|menjadi\b|sampai\b|hingga\b|di\b|pada\b|naik\b|turun\b|lebih\b|mikrofon\b|mic\b|mike\b|sistem\b|laptop\b)(\w{2,20}(?: (?!ke\b|jadi\b|menjadi\b|di\b|pada\b)[a-z]\w{1,19})?) (?:ke[- ]|jadi |menjadi |di |pada )?(\d{1,3})(?: ?(?:persen|%))?",
+     lambda m: _app_sound(m[1], level=int(m[2]))),          # ("atur volume Google Chrome ke-70" went the slow way through the local brain, 13 Nov)
     (r"(?:bisukan|mute|matikan) (?:suara|volume|audio) (?!mikrofon\b|mic\b|mike\b)(\w{2,20})|(?:suara|volume) (?!mikrofon\b|mic\b|mike\b)(\w{2,20}) (?:dibisukan|mute|mati)",
      lambda m: _app_sound(m[1] or m[2], action="mute")),
     (r"(?:nyalakan|hidupkan|unmute|bunyikan) (?:lagi )?(?:suara|volume|audio) (?!mikrofon\b|mic\b|mike\b)(\w{2,20})(?: lagi)?",
@@ -532,45 +782,59 @@ SOUND = [
     (r"(?:status|cek) (?:mikrofon|mic|mike)|(?:mikrofon|mic)(?:nya)? (?:nyala|mati|aktif|dibisukan)(?: (?:gak|nggak|tidak))?",
      lambda m: ("mic_control", {"action": "status"})),
     # "volume 50" / "naikkan volume ke 80" set a level; "turunkan volume 5 persen" (no "ke") lowers BY 5 (below)
-    (r"(?:(?:atur|set|ubah|setel) )?(?:volume|suara)(?:nya)? (?:ke |jadi |menjadi |sampai |hingga |di |pada )?(\d{1,3})(?: ?(?:persen|%))?|"
+    (r"(?:(?:atur|set|ubah|setel|aktifkan) )?(?:volume|suara)(?:nya)? (?:ke |jadi |menjadi |sampai |hingga |di |pada )?(\d{1,3})(?: ?(?:persen|%))?|"
      r"(?:naikkan|turunkan|kecilkan|besarkan|keraskan|pelankan|kurangi|tambah) (?:volume|suara)(?:nya)? "
      r"(?:ke|jadi|menjadi|sampai|hingga) (\d{1,3})(?: ?(?:persen|%))?",
      lambda m: ("set_volume", {"level": int(m[1] or m[2])})),
     (r"(?:naikkan|naikin|besarkan|besarin|gedein|gedekan|keraskan|kerasin|kencangkan|kencengin|tambah(?:kan)?) (?:volume|suara)(?:nya)?(?: (?:sebanyak |sebesar )?(\d{1,3}) ?(?:persen|%)?)?(?: lagi| dikit| sedikit)?"
-     r"|(?:volume|suara) (?:naik|lebih (?:keras|besar|kencang))(?: (\d{1,3}) ?(?:persen|%)?)?(?: lagi)?",
-     lambda m: ("volume_up", {"amount": int(m[1] or m[2] or 10)})),
-    (r"(?:turunkan|turunin|kecilkan|kecilin|pelankan|pelanin|kurangi|kurangin) (?:volume|suara)(?:nya)?(?: (?:sebanyak |sebesar )?(\d{1,3}) ?(?:persen|%)?)?(?: lagi| dikit| sedikit)?"
-     r"|(?:volume|suara) (?:turun|lebih (?:pelan|kecil))(?: (\d{1,3}) ?(?:persen|%)?)?(?: lagi)?",
-     lambda m: ("volume_down", {"amount": int(m[1] or m[2] or 10)})),
+     r"|(?:volume|suara) (?:naik|lebih (?:keras|besar|kencang))(?: (\d{1,3}) ?(?:persen|%)?)?(?: lagi)?"
+     r"|(?:naikkan|naikin|besarkan|keraskan|kencangkan|tambah(?:kan)?) (\d{1,3}) ?(?:persen|%) (?:volume|suara)(?:nya)?",     # "naikkan 10% volume"
+     lambda m: ("volume_up", {"amount": int(m[1] or m[2] or m[3] or 10)})),
+    (r"(?:turunkan|turunin|kecilkan|kecilin|pelankan|pelanin|kurangi|kurangin|kurangkan) (?:volume|suara)(?:nya)?(?: (?:sebanyak |sebesar )?(\d{1,3}) ?(?:persen|%)?)?(?: lagi| dikit| sedikit)?"
+     r"|(?:volume|suara) (?:turun|lebih (?:pelan|kecil))(?: (\d{1,3}) ?(?:persen|%)?)?(?: lagi)?"
+     r"|(?:turunkan|turunin|kecilkan|pelankan|kurangi|kurangin|kurangkan) (\d{1,3}) ?(?:persen|%) (?:volume|suara)(?:nya)?",   # "kurangkan 10% volume": Gemini, 3.1 s (18 Nov)
+     lambda m: ("volume_down", {"amount": int(m[1] or m[2] or m[3] or 10)})),
+    (r"(?:pelankan|pelanin)(?: dikit| sedikit)?(?: lagi)?|(?:kecilkan|kecilin) (?:dikit|sedikit)(?: lagi)?|(?:lebih )?pelan (?:dikit|sedikit|lagi)",
+     lambda m: ("volume_down", {"amount": 10})),                    # (no object: what plays, not a window ("kecilkan" alone is minimize))
     (r"mute|unmute|bisukan|matikan suara|nyalakan suara|hidupkan suara", lambda m: ("volume_mute", {})),
-    (r"(?:putar|putarkan|lanjut ke|ke) (?:lagu |musik |video )?(?:selanjutnya|berikutnya)|(?:musik|lagu) (?:selanjutnya|berikutnya)",
+    (r"next(?: (?:song|music|track|video|lagu|lagunya|musik|musiknya|videonya))?|"
+     r"(?:skip|lewati)(?: (?:lagu|lagunya|musik|musiknya|music|video|videonya)(?: ini)?)?|"
+     r"(?:putar|putarkan|setel|mainkan|play|lanjut ke|pindah(?: ke)?|ganti(?: ke)?|ke)(?: lagii*)? "
+     r"(?:(?:lagu|musik|music|video)(?:nya)? )?(?:selanjutnya|berikutnya|selanjut nya|berikut nya|(?:yang )?lain(?:nya)?)(?: lagii*| dong)?|"
+     r"(?:(?:lagu|musik|music|video)(?:nya)? )?(?:selanjutnya|berikutnya|selanjut nya|berikut nya)(?: lagii*| dong)?|"
+     r"(?:ganti|pindah) (?:lagu|musik|music|video)(?:nya)?(?: lagii*| dong)?|"
+     r"(?:lagu|musik|music) (?:yang )?lain(?:nya)?(?: lagii*| dong)?",
      lambda m: ("media_control", {"action": "next"})),
-    (r"(?:pause|paus|pos|jeda|stop|setop|hentikan|berhenti|matikan)(?: dulu)?(?: (?:musik|musiknya|music|lagu|lagunya|song|video|videonya))?"
-     r"|(?:pause|paus|jeda|stop|matikan) (?:musik|lagu|video)(?:nya)?(?: dulu)?",
+    (r"(?:pause|paus|pos|jeda|stop|setop|hentikan|berhenti|matikan)(?: dulu)?(?: (?:musik|musiknya|music|lagu|lagunya|song|video|videonya|youtube|youtubenya))?(?: sekarang)?"
+     r"|(?:pause|paus|jeda|stop|matikan) (?:musik|lagu|video|youtube)(?:nya)?(?: dulu| sekarang| sekarang juga)?",
      lambda m: ("media_control", {"action": "pause"})),
     (r"musik|music|musiknya|(?:hidupkan|nyalain|nyalakan) (?:musik|lagu)(?:nya)?(?: lagi)?|play music|"
      r"(?:play|resume|lanjut|lanjutkan|putar lagi|putar kembali|putar|putarkan|nyalakan|setel)(?: (?:musik|musiknya|lagu|lagunya|video|videonya))?"
-     r"|(?:play|resume|lanjut|lanjutkan|putar lagi|putar kembali)(?: (?:musik|musiknya|lagu|lagunya|video|videonya))?",
+     r"|(?:play|resume|lanjut|lanjutkan|putar lagi|putar kembali)(?: (?:musik|musiknya|lagu|lagunya|video|videonya))?|(?:play|resume) lagi",
      lambda m: ("media_control", {"action": "play"})),
-    (r"next|skip|lewati|(?:ganti|pindah)(?: ke)? (?:lagu|musik|music|video)(?:nya)?(?: (?:yang )?lain)?|(?:lagu|musik|music) (?:yang )?lain(?:nya)?|(?:lagu|musik|music|video) (?:selanjutnya|berikutnya)", lambda m: ("media_control", {"action": "next"})),
-    (r"(?:mau|pengen|pingin|ingin|kepengen) (?:denger|dengar|dengerin|mendengarkan|nonton)(?: (?:lagu|musik|video))? (.{2,60})", lambda m: _play(m[1])),
-    (r"previous|(?:lagu|musik|music|video)(?: yang)? sebelumnya|(?:putar|putarkan|setel|mainkan|balik ke|kembali ke)(?: lagi)?(?: (?:lagu|musik|music|video))?(?: yang)? (?:sebelumnya|tadi)|(?:lagu|musik|music)(?: yang)? tadi",
+    (r"previous(?: (?:song|music|track|video|lagu|lagunya|musik|musiknya|videonya))?|prev(?: (?:song|track|lagu|musik))?|"
+     r"(?:putar|putarkan|setel|mainkan|play|balik ke|kembali ke|pindah(?: ke)?|ke)(?: lagii*)? "
+     r"(?:(?:lagu|musik|music|video)(?:nya)? )?(?:yang )?(?:sebelumnya|sebelum nya|tadi)(?: lagii*| dong)?|"
+     r"(?:(?:lagu|musik|music|video)(?:nya)? )(?:yang )?(?:sebelumnya|sebelum nya|tadi)(?: lagii*| dong)?|"
+     r"(?:sebelumnya|sebelum nya)(?: lagii*| dong)?|"
+     r"(?:lagu|musik|music)(?: yang)? tadi(?: lagii*| dong)?",
      lambda m: ("media_control", {"action": "previous"})),
-    (r"(?:ini )?lagu apa(?: ini)?|judul lagu(?: ini|nya)?(?: apa)?|lagu apa yang (?:sedang )?(?:diputar|main)",
+    (r"(?:mau|pengen|pingin|ingin|kepengen) (?:denger|dengar|dengerin|mendengarkan|nonton)(?: (?:lagu|musik|video))? (.{2,60})", lambda m: _play(m[1])),
+    (r"(?:ini )?lagu apa(?: ini)?|judul lagu(?: ini|nya)?(?: apa)?|lagu apa yang (?:sedang )?(?:diputar|main)|(?:lagu|musik) ini judulnya apa|judulnya apa(?: lagu ini)?",
      lambda m: ("now_playing", {})),
     (r"(?:putar|putarkan|play|setel|mainkan) (?:playlist|lagu-lagu|mix) (.+)", lambda m: _play(m[1], mix=True)),
     # "putar youtube / putar musik / lanjutkan musik": resume (or pick up the last music), not a search for "youtube"
     (r"(?:putar|putarkan|play|setel|mainkan|lanjutkan|lanjut)(?: lagi)? (?:pemutaran )?(?:youtube|musik(?:nya)?|lagu(?:nya)?|video(?:nya)?)"
      r"(?: (?:di )?youtube)?(?: lagi)?", lambda m: ("media_control", {"action": "play"})),
     # "putar musik tradisional": "musik" stays in the search (a genre); "putar musik I was never there": a title, and the extra
-    # word found the wrong song twice; "putar lagu X": X is the title
-    (r"(?:putar|putarkan|play|setel|mainkan) (lagu|musik|video) (.+?)(?: di youtube)?",
+    # word found the wrong song twice; "putar lagu X": X is the title (never "pindahkan musik ke workspace 3": 27 Nov)
+    (rf"(?:putar|putarkan|play|setel|mainkan|ganti|gantikan|ubah) (lagu|musik|music|video)(?:nya)? (?:ke |jadi |dengan )?(?!(?:selanjutnya|berikutnya|selanjut nya|berikut nya|sebelumnya|sebelum nya|tadi|(?:yang )?lain(?:nya)?|alarm|lagii*|dong)\b)(?!(?:ke |di )?{WORKSPACE}\b)(.+?)(?: di youtube)?",
      lambda m: _play(re.sub(r"^(?:dari|oleh|by) ", "", m[2]) if re.match(r"(?:dari|oleh|by) ", m[2])
-                     else f"musik {m[2]}" if m[1] == "musik" and _GENRE_RE.match(m[2]) else m[2])),
-    (r"(?:putar|putarkan|setel|mainkan) (?!(?:lagu|musik|video|playlist)$)(.{3,}?)(?: di youtube)?", lambda m: _play(m[1])),
-    (r"(?:ambil |tangkap )?(?:screenshot|tangkapan layar|tangkap layar)(?: layar)?", lambda m: ("take_screenshot", {})),
+                     else f"musik {m[2]}" if m[1] in ("musik", "music") and _GENRE_RE.match(m[2]) else m[2])),
+    (r"(?:putar|putarkan|setel|mainkan) (?!(?:lagu|musik|video|playlist)$)(?!(?:layar|kecerahan|volume|suara|kipas|lampu|alarm|timer|wifi|bluetooth|mode|daya|mic|mikrofon|jam)\b)(.{3,}?)(?: di youtube)?", lambda m: _play(m[1])),
+    (r"(?:ambil |tangkap )?(?:screenshot|tangkapan layar|tangkap layar)(?: layar)?|(?:ambil )?foto layar(?:nya)?", lambda m: ("take_screenshot", {})),
     (r"buka kunci(?: (?:komputer|laptop|pc|layar))?", lambda m: ("unlock_screen", {})),
-    (r"kunci (?:komputer|laptop|pc|layar)", lambda m: ("lock_workstation", {})),
+    (r"kunci (?:komputer|laptop|pc|layar)|lock (?:screen|layar|laptop|komputer|pc)", lambda m: ("lock_workstation", {})),
 ]
 
 
@@ -578,19 +842,22 @@ SCRIPT_WORD = r"(?:skrip|script|scrip|sekrip)"
 # the PC's settings and jobs on the screen (pc_control.py, screen_agent.py, file_tools.py)
 CONTROL = [
     (r"(?:matikan|nonaktifkan|off(?:kan)?) (?:koneksi )?wi ?fi", lambda m: ("wifi_power", {"on": False})),
-    (r"(?:nyalakan|hidupkan|aktifkan|on(?:kan)?) (?:koneksi )?wi ?fi", lambda m: ("wifi_power", {"on": True})),
+    (r"(?:nyalakan|hidupkan|aktifkan|nyolakan|nyolain|naikkan|on(?:kan)?) (?:koneksi )?wi ?fi", lambda m: ("wifi_power", {"on": True})),
     (r"(?:sambungkan|hubungkan|konek\w*|connect)(?: ke)? wi ?fi(?: ke)? (.{2,40})", lambda m: ("wifi_connect", {"name": m[1]})),
     (r"(?:matikan|nonaktifkan) bluetooth", lambda m: ("bluetooth", {"action": "off"})),
     (r"(?:nyalakan|hidupkan|aktifkan) bluetooth", lambda m: ("bluetooth", {"action": "on"})),
-    (r"(?:sambungkan|hubungkan|konek\w*|connect) (?:bluetooth (?:ke )?|ke )?((?:headset|earphone|earbuds|tws|speaker bluetooth|.{2,30} bluetooth).*)|"
-     r"(?:sambungkan|hubungkan|konek\w*|connect) bluetooth (?:ke )?(.{2,40})",
-     lambda m: ("bluetooth", {"action": "connect", "device": re.sub(r"\s*bluetooth\s*", " ", m[1] or m[2]).strip()})),
+    (r"(?:sambungkan|sambungin|hubungkan|konek\w*|connect) (?:ke )?(?:perangkat )?bluetooth (?:ke )?(.{2,40})|"
+     r"(?:sambungkan|sambungin|hubungkan|konek\w*|connect) (?:ke )?((?:headset|earphone|earbuds|tws|speaker bluetooth|(?!bluetooth\b).{2,30} bluetooth).*)",
+     lambda m: ("bluetooth", {"action": "connect", "device": re.sub(r"^(?:ke|dengan|sama)\s+", "", re.sub(r"\s*\bbluetooth\b\s*", " ", m[1] or m[2]).strip(), flags=re.I).strip()})),
     (r"putuskan bluetooth(?: (.{2,40}))?", lambda m: ("bluetooth", {"action": "disconnect", "device": m[1] or ""})),
     (r"(?:atur |ubah |ganti |set )?(?:power|daya|mode daya)", lambda m: ("power_mode", {})),
-    (r"(?:atur |ubah |ganti |set |\w+ )?(?:power|daya|mode daya)(?: ke| jadi)?(?: mode)? (hemat(?: daya| baterai| batre)?|seimbang|performa(?: tinggi)?)",
+    (r"(?:atur |ubah |ganti |set |\w+ )?(?:power|daya|mode daya|profil daya|profil power|power profile)(?: ke| jadi)?(?: mode)? (hemat(?: daya| baterai| batre)?|seimbang|performa(?: tinggi)?)",
      lambda m: ("power_mode", {"mode": m[1]})),
     (r"(?:pakai |aktifkan |ubah ke |ganti ke |set )?mode (hemat(?: daya| baterai| batre)?|seimbang|performa(?: tinggi)?|gaming|game)",
      lambda m: ("power_mode", {"mode": m[1]})),
+    (r"(?:apakah |apa )?(?:mode )?jangan ganggu(?:nya)? (?:(?:sedang|lagi|masih) )?(?:aktif|nyala|menyala|hidup|mati|on|off)(?: (?:gak|nggak|tidak|enggak|ga|ngga|kah|ya|sekarang))?|"
+     r"(?:status|cek) (?:mode )?jangan ganggu(?:nya)?",
+     lambda m: ("do_not_disturb", {"status": True})),
     (r"(?:matikan|nonaktifkan)(?: mode)? jangan ganggu", lambda m: ("do_not_disturb", {"on": False})),
     (r"(?:aktifkan |nyalakan |pakai )?(?:mode )?jangan ganggu", lambda m: ("do_not_disturb", {"on": True})),
     # "matikan notifikasi" is the opposite of "matikan jangan ganggu": notifications off = do not disturb ON
@@ -603,6 +870,9 @@ CONTROL = [
     (r"(?:fan ?set|van ?set|pan ?set|(?:atur |set |setel |ubah |ganti |naikkan |turunkan |kecilkan |besarkan )?(?:kecepatan )?"
      r"(?:kipas|fan)(?:nya)?(?: laptop)?(?: ke| jadi| di)?) (\d{1,3})(?: ?persen| ?%)?",
      lambda m: ("fan_speed", {"percent": int(m[1])})),
+    # phone / far-field mic often clips or mishears "kipas 5%" into "pas 5%", "kelas 5 persen", or "IPA 10%" (27-28 Nov)
+    (r"(?:atur |set |setel |ubah )?(?:pas|kupas|kapas|kibas|kelas|ipa|ipas|kipa|pipa) (\d{1,3}) ?(?:persen|%)",
+     lambda m: ("fan_speed", {"percent": int(m[1])}) if 0 <= int(m[1]) <= 100 else None),
     (r"(?:atur |set |setel |ubah |ganti )?(?:kecepatan )?(?:kipas|fan)(?:nya)?(?: laptop)?(?: ke| jadi| di)? (?:maksimal|maksimum|penuh|full)",
      lambda m: ("fan_speed", {"percent": 100})),
     (r"(?:fan ?set |(?:atur |set |setel |ubah |ganti |kembalikan |balikin )?(?:kecepatan )?(?:kipas|fan)(?:nya)?(?: laptop)?(?: ke| jadi| di)? )"
@@ -620,10 +890,15 @@ CONTROL = [
     (rf"tutup(?: jendela)? (?:{SCRIPT_WORD}|sc|screen)(?: saya|ku|nya)?", lambda m: ("close_script_window", {})),
     (rf"(?:buka|tampilkan|lihat|jalankan)?(?: ?(?:pengelola|manajer|manager|menu|daftar))? ?{SCRIPT_WORD}(?: saya|ku)?",
      lambda m: ("open_script_manager", {})),
-    (r"(?:pindahkan |pindah |alihkan |ubah |ganti )?(?:suara|audio|keluaran suara)(?:nya)? ke (.{2,30})",
-     lambda m: ("audio_output", {"name": m[1]})),
-    (r"(?:matikan|padamkan|offkan) (?:layar|monitor)(?: laptop)?", lambda m: ("screen_power", {"on": False})),
-    (r"(?:nyalakan|hidupkan|aktifkan|onkan) (?:layar|monitor)(?: laptop)?", lambda m: ("screen_power", {"on": True})),
+    (r"(?:pindahkan |pindah |alihkan |ubah |ganti )?(?:suara|audio|keluaran suara)(?:nya)? ke (.{2,30})|"
+     r"(?:keluarkan|keluarin) (?:suara|audio)(?:nya)? (?:lewat|melalui|ke|di) (.{2,30})",
+     lambda m: ("audio_output", {"name": m[1] or m[2]})),
+    (r"(?:matikan|padamkan|offkan) (?:layar|monitor)(?: laptop)?|(?:layar|monitor)(?:nya)? (?:matikan|dimatikan|mati|off)", lambda m: ("screen_power", {"on": False})),
+    (r"(?:layar|monitor)(?:nya)? (?:lebih )?(terang|terangin|terangkan|redup|redupin|redupkan|gelap)(?: lagi| dikit| sedikit)?",      # (the answer to "Layarnya mau diapakan?")
+     lambda m: ("brightness_step", {"change": 15 if m[1].startswith("terang") else -15})),
+    (r"(?:layar|monitor)(?:nya)? (?:ke |jadi )?(?:(\d{2,3}) ?(?:persen|%)?|(\d) ?(?:persen|%))",      # ("layar 2" may be the second screen: a digit alone needs "persen")
+     lambda m: ("set_brightness", {"level": int(m[1] or m[2])})),
+    (r"(?:nyalakan|hidupkan|nyalain|hidupin|aktifkan|onkan|kan) (?:layar|monitor)(?: laptop|nya)?", lambda m: ("screen_power", {"on": True})),
     (r"(?:hentikan|batalkan|stop|setop) tugas(?:nya)?(?: (?:di )?layar)?", lambda m: ("stop_task", {})),
     (r"lanjutkan tugas(?:nya)?", lambda m: ("resume_task", {})),
     (r"(?:apa )?isi folder (.{2,40}?)(?: apa saja| apa aja)?", lambda m: ("list_folder", {"path": m[1]})),
@@ -666,11 +941,18 @@ SYSTEM = [
     (r"klik kanan(?: di ?sini)?", lambda m: ("click_here", {"button": "right"})),
     (r"klik (?:dua kali|dobel|double)(?: di ?sini)?", lambda m: ("click_here", {"double": True})),
     (r"klik (.{2,60})", lambda m: ("click_on_screen", {"target": m[1]})),
-    # ── close everything (asks first) ──
+    # ── close everything: immediate ("langsung tutup semua aplikasi") vs asks first ("tutup semua aplikasi") ──
+    (r"(?:tolong |coba )?(?:"
+     r"langsung tutup semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:sedang )?(?:terbuka|ada|berjalan|jalan))?(?: sekarang)?|"
+     r"tutup (?:langsung|paksa) semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:sedang )?(?:terbuka|ada|berjalan|jalan))?(?: sekarang)?|"
+     r"tutup semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:sedang )?(?:terbuka|ada|berjalan|jalan))?(?: sekarang)? "
+     r"(?:langsung|sekarang langsung|tanpa konfirmasi|tanpa tanya(?: dulu)?|paksa)"
+     r")",
+     lambda m: ("close_all_apps", {"immediate": True})),
     (r"tutup semua(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:sedang )?(?:terbuka|ada|berjalan|jalan))?(?: sekarang)?",
      lambda m: ("close_all_apps", {})),
-    # ── "katakan X": just say it ──
-    (r"(?:katakan|ucapkan|coba katakan|coba ucapkan) (?!apa\b|kenapa\b|ke\b|bahwa\b)(.{1,80})",
+    # ── "katakan X" / "bilang X": just say it (never steal "bilang ke Rina..." or "bilang apa tadi") ──
+    (r"(?:katakan|ucapkan|bilang|coba katakan|coba ucapkan|coba bilang) (?!apa\b|kenapa\b|ke\b|kepada\b|sama\b|pada\b|kalau\b|bahwa\b)(.{1,80})",
      lambda m: ("say", {"text": m[1]})),
     (r"(?:atur |set |ubah |setel |turunkan |kecilkan |kurangi |naikkan |tingkatkan |tambah |besarkan |redupkan |terangkan )?"
      r"(?:kecerahan|brightness)(?: layar)?(?:nya)? (?:ke |jadi |menjadi |di )?(\d{1,3})(?: ?(?:persen|%))?",
@@ -689,20 +971,47 @@ SYSTEM = [
      lambda m: ("security_scan", {})),
     (r"(?:buka )?laporan (?:keamanan|analisis keamanan)(?: terakhir)?", lambda m: ("last_security_report", {})),
     # how hot the laptop is (not the weather)
-    (r"(?:cek |lihat |berapa |cek berapa )?(?:suhu|temperatur|temperature|panas)(?: (?:cpu|prosesor|processor|gpu|vga|"
+    (r"(?:cek |lihat |berapa |cek berapa )?(?:suhu|temperatur|temperature|panas)(?: (?:cpu|prosesor|processor|gpu|vga|rtx|nvidia|"
      r"kartu grafis|laptop|komputer|pc|mesin|hardware|ssd|perangkat))+(?: (?:saya|ku|aku|sekarang|berapa|saat ini|sih))*|"
-     r"(?:apakah |apa )?(?:laptop|komputer|pc|cpu|prosesor)(?:nya)?(?: (?:saya|ku|aku|ini))? (?:panas|kepanasan|overheat|terlalu panas)"
+     r"(?:cek |lihat |berapa |cek berapa )?(?:suhu|temperatur|temperature)(?: (?:sekarang|berapa|saat ini|sih))*|"
+     r"(?:berapa derajat (?:cpu|prosesor|gpu|vga|rtx|ssd)|(?:cpu|prosesor|gpu|vga|rtx|ssd)(?:nya)? berapa derajat)(?: sekarang)?|"
+     r"(?:apakah |apa )?(?:laptop|komputer|pc|cpu|prosesor|gpu|vga|rtx)(?:nya)?(?: (?:saya|ku|aku|ini))? (?:panas|kepanasan|overheat|terlalu panas)"
      r"(?: (?:nggak|gak|tidak|enggak|ga|banget|sekali))*|kenapa kipas(?:nya)?(?: laptop)? (?:kencang|berisik|bunyi)(?: banget| sekali)?",
-     lambda m: ("get_temperature", {})),
-    (r"(?:status sistem|diagnostik(?: sistem)?)", lambda m: ("get_system_status", {})),
-    (r"(?:cek |berapa )?(?:penggunaan|pemakaian|pakai|sisa|kapasitas)? ?(?:ram|memori|memory|cpu|prosesor|processor)"
-     r"(?: (?:saya|laptop|komputer|ku))?(?: (?:berapa|sekarang|sudah berapa|terpakai))*(?: persen)?",
+     lambda m: ("get_temperature", _heat_part(m[0]))),
+    (r"(?:status|diagnostik|detail|rincian)(?: sistem)? (?:lengkap|detail|rinci|semuanya)|(?:detail|rincian) sistem|status sistem (?:secara )?lengkap",
+     lambda m: ("get_system_status", {"detail": True})),
+    (r"(?:status sistem|diagnostik(?: sistem)?)|(?:semua(?:nya)?|sistem(?:nya)?|laptop(?:nya)?) (?:aman|normal|baik baik saja|beres)(?: kan| nggak| tidak| gak)?|"
+     r"(?:bagaimana|gimana) (?:kondisi |keadaan |status )?(?:sistem|laptop|komputer)(?:nya)?(?: sekarang)?|status",
      lambda m: ("get_system_status", {})),
-    (r"(?:cek |lihat |berapa |sisa |tinggal berapa )*(?:baterai|batre|batrai)(?: (?:saya|laptop|laptopnya|ku|nya))?(?: (?:berapa|tinggal berapa|sisa berapa|sisa|sekarang))*(?: persen)?(?: sekarang)?",
+    # one thing asked: that one thing (a question about the RAM got the whole "Diagnostik sistem: ...", 6 Nov)
+    (r"(?:cek |lihat |berapa |cek berapa )?(?:penggunaan |pemakaian |pakai |sisa |kapasitas )?(?:ram|memori|memory)"
+     r"(?: (?:saya|laptop|komputer|ku|nya))?(?: yang)?(?: (?:berapa|sekarang|sudah berapa|terpakai|kepakai|dipakai|tersisa|saat ini))*(?: persen)?",
+     lambda m: ("get_ram", {})),
+    (r"(?:cek |lihat |berapa |cek berapa )?(?:penggunaan |pemakaian |beban )?(?:cpu|prosesor|processor)"
+     r"(?: (?:saya|laptop|komputer|ku|nya))?(?: yang)?(?: (?:berapa|sekarang|sudah berapa|terpakai|kepakai|dipakai|saat ini))*(?: persen)?",
+     lambda m: ("get_cpu", {})),
+    (r"(?:cek |lihat |berapa |cek berapa )?(?:penggunaan |pemakaian |beban |status |kondisi )?(?:gpu|vga|kartu grafis|vram|nvidia|rtx(?: 3050)?)"
+     r"(?: (?:saya|laptop|komputer|ku|nya))?(?: yang)?(?: (?:berapa|sekarang|sudah berapa|terpakai|kepakai|dipakai|saat ini))*(?: persen)?",
+     lambda m: ("get_gpu", {})),
+    (r"(?:cek |lihat |tampilkan |apa )?(?:penggunaan|pemakaian|utilisasi)(?: (?:sistem|laptop|komputer|pc|sumber daya))?(?: saat ini| sekarang)?",
+     lambda m: ("get_system_status", {})),
+    (r"(?:cek |lihat |berapa )?beban (?:sistem|laptop|komputer|pc|cpu)(?: sekarang)?", lambda m: ("get_system_status", {})),
+    (r"(?:status|cek|kondisi|lihat) (?:wifi|wi-fi|jaringan|koneksi internet)(?:nya)?", lambda m: ("get_network_info", {})),
+    (r"(?:apakah |apa )?(?:wifi|wi-fi)(?:nya)? (?:nyala|menyala|aktif|hidup|mati|tersambung|nyambung|konek|connect)(?: (?:gak|nggak|tidak|enggak|ga|ngga|kah|ya|nggak sih))?",
+     lambda m: ("get_network_info", {})),          # (a question, not a switch: "wifi nyala gak" became wifi_power(on=False), 20 Nov)
+    (r"mode daya(?:nya)?(?: sekarang)?(?: apa)?|(?:profil|mode) daya (?:apa|yang aktif)(?: sekarang)?", lambda m: ("power_mode", {})),
+    (r"(?:cek |lihat |berapa |berapa persen |sisa |tinggal berapa |status |kondisi |keadaan )*(?:baterai|batre|batrai)(?: (?:saya|laptop|laptopnya|ku|nya))?(?: (?:berapa|tinggal berapa|sisa berapa|sisa|sekarang))*(?: persen)?(?: sekarang)?|"
+     r"(?:apakah |apakah ada |cek |lihat |status )?(?:charger|casan|cas|adaptor)(?: (?:laptop|komputer|nya))?(?: (?:terpasang|dicolok|nyambung|terhubung|masuk|aktif|ada|berjalan|tersambung|bagaimana))?|"
+     r"(?:apakah |sedang |apakah sedang )?(?:dicas|di-charge|di charge)",
      lambda m: ("get_battery", {})),
+    (r"(?:tambah(?:kan)?|jadwalkan|catat|buat)(?:kan)? agenda (?:baru )?(.+)",
+     lambda m: ("add_event", {})),
+    (r"(?:ada )?agenda apa (?:saja )?(?:hari ini|besok|nanti)|(?:lihat|cek|baca|tampilkan|daftar) agenda(?: (?:hari ini|saya))?",
+     lambda m: ("list_events", {})),
     (r"(?:cek |lihat |tampilkan |sebutkan |coba cek )?(?:ada )?(?:jendela|aplikasi|window) apa saja(?: yang)? (?:terbuka|sedang terbuka|dibuka|berjalan|jalan)(?: sekarang)?|"
      r"(?:daftar|list) (?:jendela|window)(?: yang terbuka)?", lambda m: ("list_windows", {})),
-    (r"(?:buka|open) (?:folder )?(?:project|proyek)(?: saya| ku)?", lambda m: ("open_project", {})),
+    (r"(?:buka|open|tampilkan|lihat) folder (?:project|proyek|projek)(?:nya| saya| ku)?", lambda m: ("open_project", {"app": "explorer"})),   # "folder": the files, not the editor (18 Nov: asked three times, VS Code didn't come)
+    (r"(?:buka|open) (?:project|proyek)(?: saya| ku)?", lambda m: ("open_project", {})),
     (r"(?:buat|bikin|buatkan|bikinkan)(?: saya| aku)?(?: sebuah| satu)? (?:project|proyek|aplikasi|app|website|web|situs|game|program)\b.*",
      lambda m: ("create_project", {"description": m[0]})),
     (r"(?:status|progres|progress) (?:project|proyek|pembuatan project)(?: (.+))?",
@@ -736,12 +1045,47 @@ WINDOWS = [
      lambda m: _ws_route("move_all_to_workspace", {"workspace": _ws(m[1])})),
     (rf"(?:buka|open|jalankan) (?!{WORKSPACE}\b)(?:(?:situs|website|web|laman|halaman|aplikasi) )?(.{{2,30}}?)(?: (?:di|ke))? {WORKSPACE} ({WS_NUM})",
      lambda m: _ws_route("open_on_workspace", {"name": m[1], "workspace": _ws(m[2])})),
-    (rf"(?!pindah|beralih|pergi|ke |balik|kembali)(.{{2,30}}?) di {WORKSPACE} ({WS_NUM})",        # "whatsapp di workspace 1"
+    (r"(?:buka|open|jalankan) (.{2,30}?) di ([1-9])",                                       # "buka discord di 3": the number was dropped (8 Nov)
+     lambda m: _ws_route("open_on_workspace", {"name": m[1], "workspace": m[2]}) if _resolved("open", m[1], sure_only=True) else None),
+    # "buka discord di PS4" (21 Nov): "workspace 4" heard as "PS4", and Discord opened where the user was. Only with a number and an app it
+    # knows: "ke PS" alone is a place the user goes to
+    (r"(?:buka|open|jalankan) (.{2,30}?) (?:di|ke) ps ?([1-9])",
+     lambda m: _ws_route("open_on_workspace", {"name": m[1], "workspace": m[2]}) if _resolved("open", m[1], sure_only=True) else None),
+    (rf"(?!pindah|beralih|pergi|ke |balik|kembali|tutup|close|fokus|lihat|buka)\w{{3,14}} (.{{2,30}}?) ke {WORKSPACE} ({WS_NUM})(?: \w{{2,10}})?",
+     lambda m: _ws_route("move_to_workspace", {"workspace": _ws(m[2]), "follow": False, "name": m[1]}) if _resolved("focus", m[1], sure_only=True) else None),   # "menyenangkan discord ke word PS3": the AI moved Firefox (8 Nov)
+    (rf"(?:pindahkan|pindahin) (?!semua\b)(.{{2,30}}?) (?:ke|que|di) {WORKSPACE}$",
+     lambda m: ("move_to_workspace", {"workspace": "", "name": m[1]})),
+    (rf"(?:pindahkan|pindahin) (?!semua\b)(?!.* (?:ke|di|dari) )(?!.* {WORKSPACE} (?:{WS_NUM}|berikutnya|selanjutnya|sebelumnya)$)(.{{2,30}})", lambda m: ("move_to_workspace", {"workspace": "", "name": m[1]})),
+    (rf"(?:pindahkan|pindahin) (?!semua\b)(.{{2,30}}?) ke (?!{WORKSPACE}\b)(\w{{3,12}})",                 # "pindahkan WhatsApp bisnis ke urbex": the workspace misheard
+     lambda m: ("move_to_workspace", {"workspace": "", "name": m[1]}) if _resolved("focus", m[1], sure_only=True) and not _ws_known(m[2]) else None),     # no place heard ("pindahkan musik": a YouTube video played, 8 Nov)
+    (rf"(?:tutup|close) (.{{2,30}}?)(?: yang)? (?:di|pada) {WORKSPACE} ({WS_NUM})",
+     lambda m: ("close_application", {"name": f"{m[1]} di workspace {_ws(m[2])}"})),
+    (r"(?:tutup|close) (?!jendela\b|tab\b|halaman\b|aplikasi\b|musik\b|lagu\b|folder\b|pengelola file\b)(.{2,30}?) ((?:yang )?(?:ini|aktif|pertama|kesatu|kedua|ketiga|keempat|kelima|terakhir)|nomor [1-5]|ke-[1-5])",
+     lambda m: ("close_application", {"name": f"{m[1]} {m[2]}"})),
+    (rf"(?!pindah|beralih|pergi|ke |balik|kembali|tutup|close|fokus|lihat|buka|switch|lompat)(.{{2,30}}?) ke {WORKSPACE} ({WS_NUM})",   # "WhatsApp ke word PS1":
+     lambda m: _ws_route("move_to_workspace", {"workspace": _ws(m[2]), "follow": False, "name": m[1]})       # it went to workspace 1 instead (18 Nov)
+     if _resolved("focus", m[1], sure_only=True) else None),
+    (rf"(?!pindah|beralih|pergi|ke |balik|kembali|tutup|close|fokus|lihat)(.{{2,30}}?) di {WORKSPACE} ({WS_NUM})",        # "whatsapp di workspace 1"
      lambda m: _ws_route("open_on_workspace", {"name": m[1], "workspace": _ws(m[2])}) if _resolved("open", m[1], sure_only=True) else None),
     (r"(?:(?:buka|klik|pilih) )?(?:(?:yang|hasil|link|situs) )(?:pertama|paling atas)",
      lambda m: ("open_first_result", {}) if sc.searched_lately() else None),
     (r"(?:buka|lihat|tampilkan) folder", lambda m: ("open_folder", {"name": "home"})),
-    (r"(?:buka|lihat|tampilkan) (?:folder )?(?:screenshots?|tangkapan layar)", lambda m: ("open_folder", {"name": "screenshots"})),
+    (r"(?:(?:buka|lihat|tampilkan)(?:kan|in)? )?(?:hasil|gambar|foto|file)(?:nya)? (?:screen ?sho+ts?|skrin ?sh?o+t|tangkapan layar)(?:nya| (?:yang )?(?:terakhir|terbaru|tadi))?|"
+     r"(?:buka|lihat|tampilkan)(?:kan|in)? (?:screen ?sho+ts?|skrin ?sh?o+t|tangkapan layar)(?:nya| (?:yang )?(?:terakhir|terbaru|tadi))",
+     lambda m: ("open_last_screenshot", {})),
+    (r"(?:(?:buka|lihat|tampilkan)(?:kan|in)? )?(?:hasilnya|hasil tadi|gambarnya)",
+     lambda m: ("open_last_screenshot", {}) if sc.screenshot_lately(60) else None),
+    # "tutup hasil screenshot": the picture being looked at (18 Nov: the local brain closed the file manager instead)
+    (r"(?:tutup|close|tutupkan|tutupin)(?: (?:hasil|gambar|foto|jendela|file))?(?: (?:hasil|gambar|foto))? (?:screen ?sho+ts?|skrin ?sh?o+t|tangkapan layar)"
+     r"(?:nya| (?:yang )?(?:terakhir|terbaru|tadi|itu|ini))?",
+     lambda m: ("close_last_screenshot", {})),
+    (r"(?:tutup|close|tutupkan|tutupin) (?:hasilnya|hasil tadi|gambarnya|gambar (?:tadi|itu|ini)|fotonya)",
+     lambda m: ("close_last_screenshot", {}) if sc._screenshot_windows() else None),
+    (r"(?:untuk|untung|utuk|tuk)(?: (?:hasil|gambar|foto|jendela|file))? (?:screen ?sho+ts?|skrin ?sh?o+t|tangkapan layar)"
+     r"(?:nya| (?:yang )?(?:terakhir|terbaru|tadi|itu|ini))?",
+     lambda m: ("_ask", {"heard": m[0], "purpose": "close", "options": [("Screenshot", "screenshot", ("close_last_screenshot", {}))]})
+     if sc._screenshot_windows() else None),
+    (r"(?:buka|lihat|tampilkan) (?:folder )?(?:screen ?sho+ts?|tangkapan layar)", lambda m: ("open_folder", {"name": "screenshots"})),
     (r"(?:buka|lihat|tampilkan) folder (.{2,40})", lambda m: ("open_folder", {"name": m[1]})),
     (r"(?:tutup|close) (?:semua )?(?:folder|pengelola file)(?: ini| itu| tadi|nya)?", lambda m: ("close_application", {"name": "file manager"})),
     (r"(?:buka|jalankan) (?:terminal|kitty|konsol|console)(?: baru)? (?:di|ke|pada)(?: folder| direktori)? (.{2,40})",
@@ -749,9 +1093,12 @@ WINDOWS = [
     # ── workspaces (Hyprland) ──
     (rf"(?:pindahkan|pindahin|kirim|kirimkan|lempar|taruh) ke {WORKSPACE} ({WS_NUM})",      # right after "buka whatsapp": that app
      lambda m: _ws_route("move_to_workspace", {"workspace": _ws(m[1]), "follow": False, "name": _that_app("opened")}) if _that_app("opened") else _ws_route("switch_workspace", {"workspace": _ws(m[1])})),
+    (rf"(?:pindah|beralih|switch|pergi|lompat)(?: ke)? {WORKSPACE}", lambda m: ("switch_workspace", {"workspace": ""})),   # no number heard ("pindah ke wordpres"): it opened Word
     (rf"(?:(?:pindah|beralih|switch|balik|kembali|pergi|buka|lompat)(?: ke)? |ke |\w{{3,8}}(?: ke)? )?{WORKSPACE} ({WS_NUM}|berikutnya|selanjutnya|sebelumnya)",
      lambda m: _ws_route("switch_workspace", {"workspace": _ws(m[1])})),
-    (rf"(?:pindahkan|pindahin|kirim|kirimkan|lempar|taruh|move) (.+?) ke {WORKSPACE} ({WS_NUM}|berikutnya|selanjutnya|sebelumnya)"
+    (rf"(?:pindah|beralih|switch|balik|kembali|pergi|lompat)(?: ke)? {WORKSPACE} (?:-?\d+|minus \d+)",
+     lambda m: ("switch_workspace", {"workspace": ""})),
+    (rf"(?:pindahkan|pindahin|kirim|kirimkan|lempar|taruh|move) (?!ke\b)(.+?) (?:(?:ke|di) )?{WORKSPACE} ({WS_NUM}|berikutnya|selanjutnya|sebelumnya)"
      r"( (?:dan|lalu|terus) (?:ikut(?: pindah)?|ikuti|ke sana|pindah ke sana))?",
      lambda m: _ws_route("move_to_workspace", {"workspace": _ws(m[2]), "follow": bool(m[3]),
                                                "name": "" if re.fullmatch(r"(?:jendela|aplikasi)? ?(?:ini|itu|dia|aktif|yang aktif|sekarang)|jendela|aplikasi", m[1]) else m[1]})),
@@ -764,9 +1111,9 @@ WINDOWS = [
      lambda m: _focus_known(m[1], raw_fallback=False)),
     (r"(?:pindah|beralih) (?!ke\b|keluar\b|dong\b|lagi\b)(.{2,30})", lambda m: _focus_known(m[1], raw_fallback=False)),   # "pindah WhatsApp"
     (r"(?:pindah|pindah dong|pindah lagi|geser)", lambda m: _ws_route("switch_workspace", {"workspace": "next"})),
-    (r"(?:lagu|song) (?!apa\b|ini\b|itu\b|berikutnya\b|selanjutnya\b|sebelumnya\b|yang\b|lagi\b|tadi\b|favorit)(.{2,60})",
+    (r"(?:lagu|song) (?!apa\b|ini\b|itu\b|berikutnya\b|berikut nya\b|selanjutnya\b|selanjut nya\b|sebelumnya\b|sebelum nya\b|yang\b|lagi\b|tadi\b|favorit|lain\b)(.{2,60})",
      lambda m: _play(m[1])),
-    (r"([a-z][a-z ]{1,30}) music", lambda m: _play(m[0])),
+    (r"(?!(?:pindah\w*|tutup|matikan|hentikan|stop|buka|ganti|kecilkan|besarkan|keraskan|pelankan)\b)([a-z][a-z ]{1,30}) music", lambda m: _play(m[0])),
     (r"(?:buka|open) (.+?) (?:di|pakai|pake|lewat|dengan) (firefox|chrome|google chrome|brave|edge|chromium)",
      lambda m: _open_in_browser(m[1], m[2])),
     (r"(?:butuh|perlu|pengen buka|mau buka) (.{2,40})", lambda m: _open_known(m[1], single=True)),
@@ -785,5 +1132,150 @@ WINDOWS = [
 ]
 
 
-ORDER = [SITE_SEARCH, ASSISTANT, PROJECTS, SECURITY, SCREEN, DAY, LAMPS, EVERYDAY, MESSAGES, WEATHER, SOUND, CONTROL, MEMORY, SYSTEM, WINDOWS]
+# ── what is meant, when it isn't a command (assist.py, undo.py, mind.py) ──
+_VERY = r"(?: (?:banget|sekali|amat|nih|ya|deh|sih|bgt|parah|dong|kok))*"
+_ME = r"(?:aku|saya|gue|gua|gw)"
+# going out: "saya ingin pergi keluar", "aku berangkat kuliah", "aku mau ke kampus" (18 Nov: "Saya ingin keluar" got the gold price, twice)
+_WANT = r"(?:(?:mau|ingin|pengen|pingin|pengin|kepingin|akan|hendak|mo|izin|pamit|harus|mesti|musti|udah mau|sudah mau|lagi mau|siap siap|siap) )"
+_GO = r"(?:pergi|keluar|berangkat|cabut|pamit|otw|jalan)"
+_OUT = r"(?: (?:ke luar|keluar)| (?:dari )?(?:rumah|kamar|kos|kost|kosan))?"
+_NOT_A_PLACE = (r"(?!(?:workspace|work space|ws|wordpress|space|sp|ps|desktop|layar|tab|situs|website|web|link|url|folder|direktori|file|berkas|"
+                r"aplikasi|app|menu|pengaturan|setting|settings|mode|lagu|musik|video|menit|detik|nomor|chat|pesan|grup|group|kontak|obrolan|jendela|"
+                r"window|halaman (?:berikutnya|sebelumnya|utama|web|awal)|youtube|google|github|whatsapp|wa|instagram|ig|facebook|fb|tiktok|twitter|"
+                r"discord|spotify|chrome|firefox|terminal|netflix|shopee|tokopedia|gmail|email|drive|chatgpt|gemini|hud|tidur|\d)\b)")
+_ERRAND = (r"(?:kuliah|ngampus|kampus|kerja|ngantor|kantor|sekolah|belanja|olahraga|jogging|joging|lari pagi|jalan jalan|jalan|nongkrong|ngopi|"
+           r"jumatan|cari makan|makan di luar|beli [a-z]+(?: [a-z]+)?|main(?: [a-z]+)?|ketemu [a-z]+(?: [a-z]+)?|jemput [a-z]+(?: [a-z]+)?|"
+           r"antar [a-z]+(?: [a-z]+)?|nganter [a-z]+(?: [a-z]+)?)")
+_TO = rf"(?: ke {_NOT_A_PLACE}[a-z]+(?: [a-z]+){{0,2}}| {_ERRAND})?"
+_A_BIT = r"(?: (?:dulu|sebentar|bentar|ya|yah|nih|deh|dong|sekarang|duluan|aja|saja|kok|lagi))*"
+_SOON = r"(?: (?:dulu|sebentar|bentar))+(?: (?:ya|yah|nih|deh|dong))*"
+_WHERE_RE = re.compile(rf"\bke ({_NOT_A_PLACE}(?!luar\b)[a-z]+(?: [a-z]+)?)|\b({_ERRAND})\b")
+
+
+def _going_where(said: str) -> str:
+    """Where to, from "aku berangkat kuliah" / "saya mau ke kampus dulu" ("kuliah", "kampus"); "" when not said."""
+    found = _WHERE_RE.search(said)
+    where = (found[1] or found[2]) if found else ""
+    return re.sub(r"(?: (?:dulu|sebentar|bentar|ya|yah|nih|deh|dong|sekarang|duluan|aja|saja|kok|lagi))+$", "", where).strip()
+UNDERSTAND = [
+    # taking back what was just done
+    (r"(?:tolong )?(?:kembalikan|balikin|balikkan|urungkan)(?: lagi| dong| saja| aja)*(?: (?:yang |perintah )?(?:tadi|barusan|itu|terakhir))?"
+     r"(?: (?:seperti|kayak|ke) (?:tadi|semula|sebelumnya|awal))?|(?:batalkan|batalin) (?:yang |perintah )?(?:tadi|barusan|itu|terakhir)|"
+     r"kembali (?:seperti|kayak) (?:tadi|semula|sebelumnya)|(?:bukan|jangan) (?:begitu|gitu)(?: maksud(?:ku|nya| saya))?",
+     lambda m: ("undo_last", {})),
+    # how it feels: too bright / too dark / too loud / too quiet
+    (rf"(?:(lampu|layar)(?:nya)? )?(?:terlalu|kelewat|agak) (?:terang|silau|cerah){_VERY}(?: (lampu|layar)(?:nya)?)?|"
+     rf"(?:(lampu|layar)(?:nya)? )?(?:silau|kesilauan|terang banget|terang sekali){_VERY}|mata(?:ku| saya)? silau{_VERY}",
+     lambda m: ("comfort", {"feeling": "terang", "target": m[1] or m[2] or m[3] or ""})),
+    # ("lampu redup" is a command, the lamp made dim: only a complaint counts here, "terlalu redup", "redup banget", "kok gelap")
+    (rf"(?:(lampu|layar)(?:nya)? )?(?:terlalu|kelewat|agak|kok) (?:gelap|remang|redup){_VERY}(?: (lampu|layar)(?:nya)?)?|"
+     rf"(?:(lampu|layar)(?:nya)? )?(?:kegelapan|(?:gelap|redup|remang) (?:banget|sekali|amat)){_VERY}|"
+     rf"gelap{_VERY}|remang remang{_VERY}|kurang (?:terang|cerah){_VERY}",       # ("lampunya kurang terang" has its own route: brighter by 30)
+     lambda m: ("comfort", {"feeling": "gelap", "target": m[1] or m[2] or m[3] or ""})),
+    (rf"kipas(?:nya)? (?:berisik|(?:terlalu|kelewat|agak) (?:keras|kencang|kenceng|berisik|nyaring|bising)|kekencangan|kekencengan|kebesaran){_VERY}",
+     lambda m: ("comfort", {"feeling": "keras", "target": "kipas"})),
+    (rf"kipas(?:nya)? (?:(?:terlalu|kelewat|agak) (?:pelan|kecil|lemah)|kurang (?:kencang|kenceng|cepat|kuat)|kepelanan){_VERY}",
+     lambda m: ("comfort", {"feeling": "pelan", "target": "kipas"})),
+    (rf"berisik{_VERY}|(?:(?:suara|musik|volume|lagu)(?:nya)? )?(?:terlalu|kelewat|agak) (?:keras|kencang|kenceng|besar|gede|nyaring|bising){_VERY}|"
+     rf"(?:(?:suara|musik|volume|lagu)(?:nya)? )?(?:kekencangan|kekencengan|kekerasan|kegedean|kebesaran){_VERY}",
+     lambda m: ("comfort", {"feeling": "keras"})),
+    (rf"(?:(?:suara|musik|volume|lagu)(?:nya)? )?(?:terlalu|kelewat|agak) (?:pelan|kecil|lirih){_VERY}|"
+     rf"(?:(?:suara|musik|volume|lagu)(?:nya)? )?(?:kekecilan|kepelanan|kurang keras|kurang kenceng|kurang kencang|kurang gede){_VERY}|"
+     rf"(?:suara|musik|volume|lagu)(?:nya)? (?:kurang|nggak|tidak|ga|gak) (?:kedengeran|kedengaran|terdengar){_VERY}",
+     lambda m: ("comfort", {"feeling": "pelan"})),
+    (r"(?:bukan(?: (?:itu|lampu|layar|suara)(?:nya)?)?,? ?)?(?:(?:tapi|melainkan) )?(?:maksud(?:nya|ku| saya) )?(?:yang )?(layar|lampu|kipas)(?:nya)?(?: maksud(?:nya|ku| saya))?(?: saja| aja| dong)?",
+     lambda m: ("comfort_other", {"target": m[1]}) if assist.wants_other_one() else None),
+    # going out and coming back
+    (rf"{_ME} {_WANT}?{_GO}{_OUT}{_TO}{_A_BIT}|"                        # "saya ingin pergi keluar", "aku berangkat kuliah", "aku pergi ke warung dulu"
+     rf"{_ME} {_WANT}?ke {_NOT_A_PLACE}[a-z]+(?: [a-z]+){{0,2}}|"        # "aku mau ke kampus", "saya ke warung dulu" (not "ke workspace 2")
+     # (not "aku kuliah dulu" / "aku mau kerja" without a going word: that may be a class or work at this laptop, and the screen would go dark)
+     rf"{_ME} tinggal(?: dulu| sebentar| bentar| ya)+|(?:tinggal|pamit) dulu(?: ya)?|"
+     rf"{_WANT}?{_GO}{_OUT}{_TO}{_SOON}|{_WANT}{_GO}{_OUT}{_TO}",            # "pergi dulu", "keluar sebentar ya", "mau keluar", "pengen keluar rumah"
+     lambda m: ("leaving", {"where": _going_where(m[0])} if _going_where(m[0]) else {})),
+    (rf"{_ME} (?:sudah |udah |baru )?(?:pulang|balik|kembali|datang|sampai|di rumah)(?: lagi| nih| ya)*",
+     lambda m: ("arriving", {})),
+    (r"(?:sudah |udah )?(?:kembali|pulang|balik|datang|sampai)(?: lagi| nih| ya| dong)*",     # only right after "aku pergi" (17.04 on 18 Nov:
+     lambda m: ("arriving", {}) if assist.just_back() else None),                              # "kembali" went back a page in the browser)
+    # the usual
+    (r"lampu(?:nya)? (?:seperti|kayak|yang) biasa(?:nya)?|(?:nyalakan |hidupkan |atur )?lampu(?:nya)? (?:seperti|kayak) biasa(?:nya)?",
+     lambda m: ("as_usual", {"what": "lampu"})),
+    (r"(?:musik|lagu)(?:nya)? (?:seperti|kayak) biasa(?:nya)?", lambda m: ("as_usual", {"what": "musik"})),
+    (r"(?:seperti|kayak) biasa(?:nya)?(?: saja| aja| dong)?|yang biasa(?:nya)?(?: saja| aja)?", lambda m: ("as_usual", {"what": ""})),
+    # what was learned, and stopping it
+    (r"(?:jangan|berhenti|stop|nggak usah|tidak usah|gak usah|ga usah) (?:lakukan |melakukan |dilakukan )?(?:itu )?(?:secara )?(?:otomatis|sendiri)(?: lagi)?(?: (semua|semuanya))?|"
+     r"jangan (?:tawarkan|tawari|tawarin|tanya|tanyakan) (?:itu )?lagi|matikan (semua )?otomatis(?:nya)?",
+     lambda m: ("stop_automatic", {"what": "semua" if (m[1] or m[2]) else ""})),
+    (r"(?:apa (?:saja |aja )?)?kebiasaan(?:ku| saya| aku)(?: apa(?: saja| aja)?)?|"
+     r"apa (?:saja |aja )?yang (?:sudah )?(?:kamu|digidaw) (?:pelajari|perhatikan|tahu|ketahui) (?:tentang|soal|dari) (?:aku|saya|kebiasaan(?:ku| saya| aku)?)",
+     lambda m: ("learned_habits", {})),
+    (r"apa (?:saja |aja )?yang (?:kamu |digidaw )?(?:lakukan|kerjakan) (?:secara )?(?:otomatis|sendiri)|"
+     r"(?:apa |sebutkan )?kebiasaan (?:harian|sehari hari)(?:ku| saya| aku)?(?: apa(?: saja)?)?", lambda m: ("learned_routines", {})),
+    (r"(?:ada |minta |kasih |berikan )?(?:saran|usulan|rekomendasi|ide) rutinitas(?: baru| saya|ku)?|"
+     r"rutinitas apa (?:yang )?(?:cocok|bisa)(?: dibuat)?(?: dari kebiasaan(?:ku| saya)?)?|"
+     r"(?:buat(?:kan)?|susun(?:kan)?) rutinitas dari kebiasaan(?:ku| saya| aku)",
+     lambda m: ("suggest_routine", {})),
+]
+
+_WS_NOUN = r"(?:ruang kerja|sesi ruang kerja|sesi kerja|sesi workspace|sesi|layout workspace|snapshot workspace|snapshot ruang kerja|profil workspace|setup workspace)"
+_WS_OPEN_VERB = r"(?:buka|pulihkan|muat|aktifkan|aktifin|jalankan|jalanin|eksekusi|run|mulai|pindah ke|pakai)"
+
+WORKSPACE_SESSIONS = [
+    (rf"(?:kembalikan|balikin|pulihkan|balik ke|kembali ke) (?:{_WS_NOUN}|ruang(?:an)?)(?: yang)? (?:sebelumnya|tadi)",
+     lambda m: ("restore_workspace_session", {"name": "sebelumnya"})),
+    (rf"(?:daftar|list|lihat|tampilkan|apa saja|apa aja|cek) {_WS_NOUN}(?: yang)?(?: tersimpan| ada| saya|ku)?|"
+     rf"{_WS_NOUN} apa(?: saja| aja)?(?: yang)?(?: tersimpan| ada)?|"
+     r"ruang kerja(?: saya|ku)?",
+     lambda m: ("list_workspace_sessions", {})),
+    # Half-commands (no name spoken yet) must come BEFORE the with-name patterns so "jalankan sesi kerja" doesn't capture "kerja" as name
+    (rf"{_WS_OPEN_VERB} {_WS_NOUN}(?: ini| sekarang| yang tersimpan| saya|ku)?",
+     lambda m: ("restore_workspace_session", {"name": "", "replace": False})),
+    (rf"(?:simpan|simpen|save|rekam|buat snapshot) (?:{_WS_NOUN}|ruang(?:an)?|workspace)(?: ini| sekarang)?(?: (?:sebagai|dengan nama|jadi|namanya|untuk|buat))?",
+     lambda m: ("save_workspace_session", {"name": ""})),
+    (rf"(?:apa )?isi {_WS_NOUN} (.{{1,40}}?)(?: apa(?: saja| aja)?)?|"
+     rf"(?:detail|rincian|cek) {_WS_NOUN} (.{{1,40}})",
+     lambda m: ("describe_workspace_session", {"name": (m[1] or m[2]).strip()})),
+    (rf"(?:hapus|buang|delete) {_WS_NOUN} (.{{1,40}})",
+     lambda m: ("delete_workspace_session", {"name": m[1].strip()})),
+    (rf"(?:simpan|simpen|save|rekam|buat snapshot) (?:{_WS_NOUN}|ruang(?:an)?|workspace)(?: ini| sekarang)?(?: (?:sebagai|dengan nama|jadi|namanya|untuk|buat))? (.{{1,40}})",
+     lambda m: ("save_workspace_session", {"name": m[1].strip()})),
+    (rf"(?:ganti|tukar|bersihkan (?:dan|lalu) buka) {_WS_NOUN}(?: ke| jadi)? (.{{1,40}})",
+     lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": True})),
+    (rf"{_WS_OPEN_VERB} {_WS_NOUN}(?: bernama| namanya)? (.{{1,40}})",
+     lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})),
+    (r"(?:jalankan|jalanin|pulihkan|aktifkan|aktifin) (.{1,40})",
+     lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})
+     if workspace_sessions.is_saved_session(m[1]) and not pc_control.is_my_script(m[1]) else None),
+]
+
+DOMAIN_GROUPS = [
+    ("site_search", SITE_SEARCH),
+    ("assistant", ASSISTANT),
+    ("workspace_sessions", WORKSPACE_SESSIONS),
+    ("understand", UNDERSTAND),
+    ("projects", PROJECTS),
+    ("security", SECURITY),
+    ("screen", SCREEN),
+    ("day", DAY),
+    ("lamps", LAMPS),
+    ("everyday", EVERYDAY),
+    ("messages", MESSAGES),
+    ("weather", WEATHER),
+    ("sound", SOUND),
+    ("control", CONTROL),
+    ("memory", MEMORY),
+    ("system", SYSTEM),
+    ("windows", WINDOWS),
+]
+ORDER = [group for _name, group in DOMAIN_GROUPS]
 FAST_ROUTES = [(re.compile(p), h) for group in ORDER for p, h in group]
+
+import intent_router as _intent_router  # noqa: E402
+
+
+def match_route(cmd: str):
+    """Match ``cmd`` against ``FAST_ROUTES`` via the keyword-indexed router."""
+    return _intent_router.match_fast_route(cmd, FAST_ROUTES, DOMAIN_GROUPS)
+
+
+def route_index() -> _intent_router.RouteIndex:
+    return _intent_router.get_index(FAST_ROUTES, DOMAIN_GROUPS)

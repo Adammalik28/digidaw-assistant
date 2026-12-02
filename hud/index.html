@@ -105,21 +105,23 @@
   .agenda-row.today .agenda-date b, .agenda-row.today .when { color: var(--warm); }
 
   /* system */
-  .gauges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .gauges { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .gauges.no-gpu { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .gauge { position: relative; text-align: center; min-width: 0; }
   .gauge svg { width: 100%; max-width: 68px; display: block; margin: 0 auto; transform: rotate(-90deg); }
   .gauge .track { fill: none; stroke: var(--surface-3); stroke-width: 8; }
   .gauge .bar { fill: none; stroke: var(--accent); stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset 0.8s ease, stroke 0.3s; }
   .gauge.warn .bar { stroke: var(--warm); } .gauge.crit .bar { stroke: var(--bad); }
   .gauge-val { position: absolute; left: 0; right: 0; top: 0; aspect-ratio: 1; max-width: 68px; margin: 0 auto; display: grid; place-content: center; grid-auto-flow: column; align-items: baseline; font: 600 15px var(--tech); }
-  .gauge-val small { font-size: 9.5px; color: var(--text-3); }
+  .gauge-val small { font-size: 10px; color: var(--text-3); }
   .gauge-label { font-size: 11px; font-weight: 600; color: var(--text-2); margin-top: 3px; }
-  .gauge-sub { font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gauge-sub { font-size: 10.5px; line-height: 1.25; color: var(--text-3); overflow-wrap: anywhere; }
   .net { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-items: center; margin-top: 9px; font-size: 12px; color: var(--text-3); }
   .net b { color: var(--text); font: 500 12.5px var(--tech); font-variant-numeric: tabular-nums; }
   #netChart { grid-column: 2; grid-row: 1 / span 2; width: 100%; height: 34px; display: block; }
   .perf { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); font: 500 11px var(--tech); letter-spacing: 0.03em; color: var(--text-3); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .perf b { color: var(--text); font-weight: 600; }
+  .perf b.perf-worse { color: var(--amber); }
   .sec-top { display: flex; align-items: center; gap: 13px; }
   .sec-ring { width: 58px; height: 58px; flex: none; position: relative; }
   .sec-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
@@ -193,15 +195,77 @@
   .icon-btn.send { background: var(--accent); color: var(--accent-ink); }
   #stopBtn { display: none; color: var(--warm); }
   body.state-speaking #stopBtn { display: grid; }
-  .quick-area { display: grid; gap: 6px; width: 100%; max-width: 980px; margin: 10px auto 0; }
-  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-  .chips-mine { display: contents; }
-  .chips-mine:empty { display: none; }
-  .chip { height: 29px; padding: 0 11px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); color: var(--text-2); font: 500 11px var(--tech); letter-spacing: 0.06em; white-space: nowrap; cursor: pointer; transition: background 0.12s, color 0.12s; }
-  .chip:hover, .chip:focus-visible { background: var(--surface-3); color: var(--text); }
-  .chip.accent { color: var(--text); border-color: var(--line-2); }
-  .chip.mine { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-  #moreChips { padding-top: 2px; }
+  /* the lower deck: the AI Digidaw is connected to, its own agents, what it has learned */
+  .ai-deck { position: relative; flex: none; width: 100%; max-width: 1060px; margin: 12px auto 0; padding: 10px 12px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+  .deck-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 9px; }
+  .deck-head .tab .n.bad { color: var(--bad); } .deck-head .tab .n.good { color: var(--good); }
+  .deck-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; }
+  .ai-card { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 1px 10px; align-content: start; min-width: 0; padding: 9px 10px 10px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; transition: border-color 0.15s, background 0.15s; }
+  button.ai-card { cursor: pointer; }
+  button.ai-card:hover { border-color: var(--line-2); background: var(--surface-3); }
+  .ai-card[aria-expanded="true"] { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: var(--surface-3); }
+  .ai-card.down { border-color: color-mix(in srgb, var(--bad) 50%, transparent); background: color-mix(in srgb, var(--bad) 7%, var(--surface-2)); }
+  .ai-card.off { opacity: 0.6; }
+  .ai-ico { grid-row: span 2; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--tone, var(--accent)); background: color-mix(in srgb, var(--tone, var(--accent)) 14%, transparent); border: 1px solid color-mix(in srgb, var(--tone, var(--accent)) 30%, transparent); transition: box-shadow 0.3s; }
+  .ai-ico svg { width: 18px; height: 18px; }
+  .ai-card.busy .ai-ico, .ai-card.active .ai-ico { box-shadow: 0 0 14px color-mix(in srgb, var(--tone, var(--accent)) 45%, transparent); }
+  .ai-name { align-self: end; min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ai-state { align-self: start; display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; }
+  .ai-state .dot { flex: none; width: 6px; height: 6px; margin: 0; }
+  .ai-state span { overflow: hidden; text-overflow: ellipsis; }
+  .ai-card.ok .ai-state, .ai-card.active .ai-state { color: var(--good); } .ai-card.warn .ai-state { color: var(--warm); }
+  .ai-card.down .ai-state { color: var(--bad); } .ai-card.off .ai-state, .ai-card.idle .ai-state { color: var(--text-3); }
+  .ai-card.idle .ai-state .dot, .ai-card.off .ai-state .dot { background: var(--text-3); }
+  .ai-sub { grid-column: 1 / -1; margin-top: 6px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ai-meter { grid-column: 1 / -1; height: 4px; margin-top: 6px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+  .ai-meter i { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--good); transition: width 0.6s ease, background 0.3s; }
+  .ai-meter.mid i { background: var(--warm); } .ai-meter.high i { background: var(--bad); }
+  .deck-empty { grid-column: 1 / -1; padding: 14px 4px; color: var(--text-3); font-size: 13px; text-align: center; }
+  /* what it has learned */
+  .mem-tile { min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+  .mem-tile b { display: block; font: 600 24px/1.1 var(--tech); font-variant-numeric: tabular-nums; }
+  .mem-tile span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mem-tile small { color: var(--text-2); font-size: 11px; }
+  .mem-wide { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+  .mem-wide > span { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
+  .route-bar { display: flex; height: 8px; border-radius: 6px; overflow: hidden; background: var(--surface-3); }
+  .route-bar i { height: 100%; transition: width 0.6s ease; }
+  .route-legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+  .route-legend em { font-style: normal; display: inline-flex; align-items: center; gap: 5px; }
+  .route-legend em::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+  /* one service in detail */
+  .ai-detail { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 6; max-height: min(52vh, 460px); overflow-y: auto; padding: 14px 16px 15px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); animation: fadein 0.18s ease; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  .det-head { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; margin-bottom: 12px; }
+  .det-head .ai-ico { grid-row: auto; }
+  .det-title { font-size: 15px; font-weight: 700; }
+  .det-sub { font-size: 12px; color: var(--text-2); }
+  .det-sub .st-ok { color: var(--good); } .det-sub .st-warn { color: var(--warm); } .det-sub .st-down { color: var(--bad); } .det-sub .st-off { color: var(--text-3); }
+  .det-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 22px; }
+  .det-stats div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; min-width: 0; }
+  .det-stats span { color: var(--text-3); white-space: nowrap; }
+  .det-stats b { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+  .det-models { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 12px; }
+  .det-models th { text-align: left; font: 600 10.5px var(--tech); letter-spacing: 0.06em; color: var(--text-3); padding: 4px 8px 6px 0; }
+  .det-models td { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .det-models tr.on td:first-child { color: var(--accent); font-weight: 600; }
+  .det-models td.bad { color: var(--bad); } .det-models td.warn { color: var(--warm); }
+  .det-note { margin-top: 10px; font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+  /* a small window or screen: the cards in one line each, so the reactor keeps its room (set by deckFit) */
+  .ai-deck.compact { padding: 8px 10px 10px; }
+  .ai-deck.compact .deck-head { margin-bottom: 7px; }
+  .ai-deck.compact .deck-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
+  .ai-deck.compact .ai-card { grid-template-columns: 26px minmax(0, 1fr); gap: 0 8px; padding: 6px 8px; border-radius: 10px; }
+  .ai-deck.compact .ai-ico { width: 26px; height: 26px; border-radius: 8px; }
+  .ai-deck.compact .ai-ico svg { width: 15px; height: 15px; }
+  .ai-deck.compact .ai-name { font-size: 12px; }
+  .ai-name .short, .ai-deck.compact .ai-name .full { display: none; } .ai-deck.compact .ai-name .short { display: inline; }
+  .ai-deck.compact .ai-state { font-size: 11px; }
+  .ai-deck.compact .ai-sub { display: none; }
+  .ai-deck.compact .ai-meter { height: 3px; margin-top: 4px; }
+  .ai-deck.compact .mem-tile { padding: 7px 10px; }
+  .ai-deck.compact .mem-tile b { font-size: 18px; }
+  .ai-deck.compact .mem-wide { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 
   /* conversation */
   .log-panel { flex: 1 1 auto; min-height: 260px; display: flex; flex-direction: column; }
@@ -257,8 +321,8 @@
   .proj-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .proj-sub { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
   .proj-row .build-actions { margin: 0; gap: 6px; }
-  .proj-row .btn { padding: 3px 8px; font-size: 9.5px; }
-  .sub-title { font-family: var(--font-display); font-size: 9.5px; letter-spacing: 0.24em; color: var(--muted); margin: 10px 0 4px; }
+  .proj-row .btn { padding: 3px 8px; font-size: 10px; }
+  .sub-title { font-family: var(--font-display); font-size: 10px; letter-spacing: 0.24em; color: var(--muted); margin: 10px 0 4px; }
   .gen-job { padding: 6px 0 8px; border-bottom: 1px dashed var(--line); margin-bottom: 8px; }
   .gen-job .proj-name { font-size: 13px; }
   .gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
@@ -266,7 +330,7 @@
   .gal-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .gal-item:hover, .gal-item:focus-visible { border-color: var(--cyan); box-shadow: 0 0 10px rgba(63, 216, 255, 0.35); outline: none; }
   .gal-file { display: grid; place-items: center; height: 100%; font-family: var(--font-display); font-size: 11px; letter-spacing: 0.1em; }
-  .gal-file small { display: block; font-family: var(--font-mono); font-size: 9px; color: var(--muted); letter-spacing: 0; margin-top: 3px; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gal-file small { display: block; font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 0; margin-top: 3px; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .alarm-banner[hidden] { display: none; }
   .alarm-banner { --ring: var(--amber); position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; overflow: hidden; background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--ring) 22%, #02070d), #02070d 62%); }
   .alarm-banner.timer { --ring: var(--cyan); }
@@ -502,6 +566,7 @@
         <div id="sysMain">
           <div class="gauges">
             <div class="gauge" id="g-cpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="40"/><circle class="bar" cx="50" cy="50" r="40"/></svg><div class="gauge-val"><span class="num">0</span><small>%</small></div><div class="gauge-label">CPU</div><div class="gauge-sub" id="cpuSub">—</div></div>
+            <div class="gauge" id="g-gpu"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="40"/><circle class="bar" cx="50" cy="50" r="40"/></svg><div class="gauge-val"><span class="num">0</span><small>%</small></div><div class="gauge-label" id="gpuName">GPU</div><div class="gauge-sub" id="gpuSub">—</div></div>
             <div class="gauge" id="g-ram"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="40"/><circle class="bar" cx="50" cy="50" r="40"/></svg><div class="gauge-val"><span class="num">0</span><small>%</small></div><div class="gauge-label">Memori</div><div class="gauge-sub" id="ramSub">—</div></div>
             <div class="gauge" id="g-bat"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="40"/><circle class="bar" cx="50" cy="50" r="40"/></svg><div class="gauge-val"><span class="num">—</span><small>%</small></div><div class="gauge-label">Daya</div><div class="gauge-sub" id="batSub">—</div></div>
             <div class="gauge" id="g-disk"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="40"/><circle class="bar" cx="50" cy="50" r="40"/></svg><div class="gauge-val"><span class="num">0</span><small>%</small></div><div class="gauge-label">Disk</div><div class="gauge-sub" id="diskSub">—</div></div>
@@ -570,23 +635,27 @@
         <button type="button" class="icon-btn" id="micBtn" title="Bicara sekarang">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
         </button>
-        <input id="cmdInput" placeholder="Ketik perintah untuk Digidaw…  (tekan / untuk fokus)" maxlength="2000" aria-label="Perintah">
+        <input id="cmdInput" maxlength="2000" aria-label="Perintah untuk Digidaw (tekan / untuk fokus)">
         <button type="button" class="icon-btn" id="stopBtn" title="Hentikan suara (Esc)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
         <button type="submit" class="icon-btn send" title="Kirim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
       </form>
-      <div class="quick-area">
-        <div class="chips" aria-label="Alat">
-          <button class="chip accent" data-cmd="buka agenda">AGENDA</button><button class="chip accent" data-cmd="buka skrip">SKRIP</button><button class="chip accent" data-settings="Alarm">ALARM</button><button class="chip accent" data-fill="buatkan gambar ">+ GAMBAR</button><button class="chip accent" data-fill="buatkan file ">+ FILE</button><button class="chip accent" data-cmd="buat project">+ PROJECT</button>
-          <button class="chip" id="moreBtn" aria-expanded="false" aria-controls="moreChips">LAINNYA</button>
+      <section class="ai-deck" id="aiDeck" aria-label="Koneksi AI, agen, dan ingatan Digidaw">
+        <div class="deck-head">
+          <div class="tabs" role="tablist" aria-label="Bagian">
+            <button class="tab on" type="button" role="tab" aria-selected="true" aria-controls="aiGrid" data-deck="aiGrid">Koneksi AI<span class="n" id="aiCount"></span></button>
+            <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="agentGrid" data-deck="agentGrid">Agen<span class="n" id="agentCount"></span></button>
+            <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="memGrid" data-deck="memGrid">Ingatan</button>
+          </div>
+          <div class="deck-meta">
+            <span class="tag" id="aiUpdated" title="Diperbarui setiap 10 detik selama HUD terbuka">—</span>
+            <button class="link" type="button" id="aiManage" title="Kunci API dan pilihan otak di Control Panel">Atur</button>
+          </div>
         </div>
-        <div class="chips">
-          <div class="chips-mine" id="quickUsed" aria-label="Yang paling sering dipakai"></div>
-          <div class="chips-mine" id="quickRoutines" aria-label="Rutinitas"><button class="chip" id="routineAdd" data-settings="Rutinitas">+ RUTINITAS</button></div>
-        </div>
-        <div class="chips" id="moreChips" hidden aria-label="Lainnya">
-          <button class="chip" data-cmd="berikan briefing harian">RINGKASAN</button><button class="chip" data-cmd="jalankan protokol pesta">HOUSE PARTY</button><button class="chip" data-cmd="jalankan protokol bersih">CLEAN SLATE</button><button class="chip" data-cmd="lihat layar saya dan jelaskan apa yang ada">ANALISIS LAYAR</button><button class="chip" data-cmd="analisis sistem">ANALISIS SISTEM</button><button class="chip" data-cmd="update sistem">UPDATE SISTEM</button><button class="chip" data-cmd="analisis keamanan sistem">SCAN KEAMANAN</button><button class="chip" data-cmd="latih panggilan" title="Digidaw belajar suara Tuan saat memanggil namanya, sekitar satu menit">LATIH PANGGILAN</button>
-        </div>
-      </div>
+        <div class="deck-grid" id="aiGrid" role="tabpanel"><div class="deck-empty">Memeriksa koneksi AI…</div></div>
+        <div class="deck-grid" id="agentGrid" role="tabpanel" hidden></div>
+        <div class="deck-grid" id="memGrid" role="tabpanel" hidden></div>
+        <div class="ai-detail" id="aiDetail" role="region" aria-label="Rincian" hidden></div>
+      </section>
     </section>
 
     <!-- RIGHT: the conversation, music, work -->
@@ -798,7 +867,10 @@
     const el = $("perf");
     const sec = (v) => (v == null ? "—" : `${String(v.toFixed(1)).replace(".", ",")} dtk`);
     const rate = m.call_rate == null ? "—" : `${m.call_rate}%`;
-    el.innerHTML = `PANGGILAN <b>${rate}</b> · SUARA MULAI <b>${sec(m.voice)}</b> · PERINTAH <b>${m.commands || 0}</b>`;
+    const worse = Array.isArray(m.worse) ? m.worse : [];
+    el.innerHTML = `PANGGILAN <b>${rate}</b> · SUARA MULAI <b>${sec(m.voice)}</b> · PERINTAH <b>${m.commands || 0}</b>`
+      + (worse.length ? ` · <b class="perf-worse">▲ ${worse.length} MEMBURUK</b>` : "");
+    if (worse.length) el.title = `Minggu ini memburuk: ${worse.join("; ")}. Tanyakan "Digidaw, laporan mutu" untuk lengkapnya.`;
   }
 
   // ── comms log ──
@@ -932,6 +1004,17 @@
     ind.title = ok ? `Otak lokal ${l.model} siap: menjawab obrolan, pertanyaan ringan & perintah dasar. Gemini dipakai untuk info terbaru & tugas kompleks.`
                    : `Otak lokal tidak aktif (${l.reason || "Ollama mati"}). Semua permintaan lewat Gemini.`;
   }
+  function updateGpu(g) {
+    const none = !g || (!g.asleep && g.load == null);
+    $("g-gpu").hidden = none;
+    document.querySelector(".gauges").classList.toggle("no-gpu", none);
+    if (none) return;
+    if (g.asleep) { setGauge("g-gpu", null); $("gpuName").textContent = "GPU"; $("gpuSub").textContent = "tidur"; $("g-gpu").title = "GPU sedang tidur untuk menghemat daya"; return; }
+    setGauge("g-gpu", g.load);
+    $("gpuName").textContent = g.name || "GPU";
+    $("gpuSub").textContent = `${g.temp}°C ${g.vram_used}/${g.vram_total} GB`;
+    $("g-gpu").title = `${g.name}: dipakai ${g.load}%, VRAM ${g.vram_used} dari ${g.vram_total} GB, suhu ${g.temp}°C`;
+  }
   let statsDrawnAt = 0;
   function updateStats(s) {
     if (!s || s.cpu == null) return;
@@ -942,7 +1025,8 @@
     statsDrawnAt = performance.now();
     updateLocalAi(s.local_ai);
     setGauge("g-cpu", s.cpu);
-    $("cpuSub").textContent = `${Math.round(s.cpu)}% beban`;
+    $("cpuSub").textContent = s.cpu_temp ? `${Math.round(s.cpu_temp)}°C` : "beban";
+    updateGpu(s.gpu);
     setGauge("g-ram", s.ram, { warn: 80, crit: 92 });
     $("ramSub").textContent = `${s.ram_used}/${s.ram_total} GB`;
     setGauge("g-disk", s.disk, { warn: 85, crit: 95 });
@@ -1079,31 +1163,238 @@
       row.querySelector("b").textContent = left < 86400 ? `${h ? h + ":" : ""}${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${Math.round(left / 86400)} hr`;
     });
   }
-  /* the buttons that follow the user: what they open most, and their routines (their own first) */
-  const quickChip = (label, title, fn, cls = "") => {
-    const b = document.createElement("button");
-    b.className = `chip ${cls}`.trim(); b.textContent = label.toUpperCase(); b.title = title;
-    b.addEventListener("click", fn);
-    return b;
+  // ── the lower deck: the AI Digidaw is connected to, its own agents, what it has learned ──
+  const DECK_ICONS = {
+    spark: '<path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7z"/>',
+    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>',
+    rocket: '<path d="M9.5 14.5 7 12c1.6-4.4 5.2-8 12-9 0 6.8-4.6 10.4-9 12z"/><circle cx="14.6" cy="9.4" r="1.6"/><path d="M7 12H4l2.5-3.5H10M12 17v3l3.5-2.5V14M6 16c-1.4 1-2 3.4-2 4 .6 0 3-.6 4-2"/>',
+    code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    wave: '<path d="M3 12h1.5M7 8.5v7M11 5v14M15 8v8M19 10.5v3M21.5 12H21"/>',
+    speaker: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+    speaker2: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9.5a3.5 3.5 0 0 1 0 5"/>',
+    finger: '<path d="M6.5 18.5A10 10 0 0 0 8 13v-2a4 4 0 0 1 8 0v1.5"/><path d="M12 11v2.5a12 12 0 0 1-2 6.5M16 15.5a15 15 0 0 1-1 4.5M4.5 15a13 13 0 0 0 .5-4 7 7 0 0 1 12.2-4.7M19.5 9.5a8 8 0 0 1 .5 3"/>',
+    image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    cursor: '<path d="m5 3 14 7-6.2 2-2 6.2z"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+    home: '<path d="m3.5 11 8.5-7 8.5 7"/><path d="M5.5 9.5V20h13V9.5M10 20v-5.5h4V20"/>',
   };
-  function renderUsed(items) {
-    const box = $("quickUsed"); box.textContent = "";
-    (items || []).forEach((i) => box.appendChild(quickChip(i.label, `Sering dipakai: ${i.command}`, () => sendCommand(i.command))));
+  const deckIcon = (name, tone) => {
+    const box = document.createElement("span");
+    box.className = "ai-ico"; box.setAttribute("aria-hidden", "true");
+    if (tone) box.style.setProperty("--tone", tone);
+    box.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${DECK_ICONS[name] || DECK_ICONS.spark}</svg>`;
+    return box;
+  };
+  const STATE_WORD = { ok: "tersambung", warn: "terbatas", down: "terputus", off: "tidak dipakai" };
+  const deck = { status: null, tab: "aiGrid", open: "", seen: {} };
+  try { const t = localStorage.getItem("digidaw.deckTab"); if (["aiGrid", "agentGrid", "memGrid"].includes(t)) deck.tab = t; } catch (e) { /* no storage: the first tab */ }
+  function showDeckTab(id) {
+    deck.tab = id;
+    document.querySelectorAll("[data-deck]").forEach((b) => {
+      const on = b.dataset.deck === id;
+      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on));
+    });
+    ["aiGrid", "agentGrid", "memGrid"].forEach((g) => { $(g).hidden = g !== id; });
+    if (id !== "aiGrid") closeAiDetail();
+    try { localStorage.setItem("digidaw.deckTab", id); } catch (e) { /* not kept: fine */ }
   }
-  function renderRoutineChips(items) {
-    const box = $("quickRoutines");
-    box.querySelectorAll(".routine").forEach((b) => b.remove());
-    const room = 4;
-    /* one click runs it: the built-in ones that darken the room or clean files stay a step away */
-    (items || []).filter((r) => r.custom || ["kerja", "santai", "fokus"].includes(r.key)).slice(0, room).forEach((r) => {
-      const b = quickChip(r.key, r.steps.join(", "), () => sendCommand(`jalankan rutinitas ${r.key}`), `routine${r.custom ? " mine" : ""}`);
-      box.insertBefore(b, $("routineAdd"));
+  document.querySelectorAll("[data-deck]").forEach((b) => b.addEventListener("click", () => showDeckTab(b.dataset.deck)));
+  $("aiManage").addEventListener("click", () => openSettings("AI"));
+  function renderDeck(s) {
+    if (!s || !Array.isArray(s.providers)) return;
+    const first = !deck.status;
+    deck.status = s;
+    s.providers.forEach((p) => {                 /* a service that breaks (or comes back) is said once, not only shown */
+      const was = deck.seen[p.id];
+      if (!first && was && was !== p.state && p.id !== "gemini") {
+        if (p.state === "down") toast(`${p.name} ${STATE_WORD.down}: ${p.status}`, "warning");
+        else if (was === "down" && p.state === "ok") toast(`${p.name} tersambung lagi.`, "info");
+      }
+      deck.seen[p.id] = p.state;
+    });
+    drawProviders(); drawAgents(); drawMemory(); drawAiDetail();
+    const time = new Date((s.at || Date.now() / 1000) * 1000);
+    $("aiUpdated").textContent = `DIPERBARUI ${String(time.getHours()).padStart(2, "0")}.${String(time.getMinutes()).padStart(2, "0")}`;
+  }
+  function drawProviders() {
+    const s = deck.status, grid = $("aiGrid");
+    grid.textContent = "";
+    const count = $("aiCount");
+    count.textContent = s.down ? `${s.down} TERPUTUS` : `${s.connected}/${s.total}`;
+    count.className = `n ${s.down ? "bad" : s.connected === s.total ? "good" : ""}`;
+    s.providers.forEach((p) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `ai-card ${p.state}${p.busy ? " busy" : ""}`;
+      card.dataset.id = p.id;
+      card.setAttribute("aria-expanded", String(deck.open === p.id));
+      card.setAttribute("aria-label", `${p.name}, ${p.role}: ${p.status}. ${p.detail || ""}`);
+      card.title = `${p.name} · ${p.role}\n${p.status}${p.detail ? " · " + p.detail : ""}\nKlik untuk rinciannya.`;
+      card.appendChild(deckIcon(p.icon, p.tone));
+      const name = document.createElement("span"); name.className = "ai-name";
+      name.innerHTML = '<span class="full"></span><span class="short"></span>';
+      name.querySelector(".full").textContent = p.name;
+      name.querySelector(".short").textContent = p.short || p.name;
+      const state = document.createElement("span"); state.className = "ai-state";
+      state.innerHTML = '<i class="dot"></i><span></span>';
+      state.querySelector(".dot").className = `dot ${p.state === "ok" ? "on" : p.state === "warn" ? "warn" : p.state === "down" ? "" : "off"}`;
+      state.querySelector("span").textContent = p.status;
+      const sub = document.createElement("span"); sub.className = "ai-sub";
+      sub.textContent = p.detail || p.role;
+      card.append(name, state, sub);
+      if (p.meter && p.meter.limit) {
+        const share = Math.min(1, (p.meter.used || 0) / p.meter.limit);
+        const meter = document.createElement("span");
+        meter.className = `ai-meter${share >= 0.9 ? " high" : share >= 0.6 ? " mid" : ""}`;
+        meter.title = `${p.meter.label}: ${p.meter.text}`;
+        meter.innerHTML = "<i></i>";
+        meter.querySelector("i").style.width = `${Math.max(share * 100, share > 0 ? 3 : 0)}%`;
+        card.appendChild(meter);
+      }
+      card.addEventListener("click", (e) => {
+        e.stopPropagation();                      /* (the grid is drawn anew: this card is gone before the click reaches the page) */
+        deck.open = deck.open === p.id ? "" : p.id; drawProviders(); drawAiDetail();
+      });
+      grid.appendChild(card);
     });
   }
-  $("moreBtn").addEventListener("click", () => {
-    const more = $("moreChips"); more.hidden = !more.hidden;
-    $("moreBtn").setAttribute("aria-expanded", String(!more.hidden));
-  });
+  function drawAgents() {
+    const grid = $("agentGrid"), agents = deck.status.agents || [];
+    grid.textContent = "";
+    const busy = agents.filter((a) => a.active).length;
+    $("agentCount").textContent = busy ? `${busy} AKTIF` : "";
+    agents.forEach((a) => {
+      const card = document.createElement("div");
+      card.className = `ai-card ${a.active ? "active" : "idle"}`;
+      card.title = `${a.name}: ${a.status}${a.detail ? " · " + a.detail : ""}`;
+      card.appendChild(deckIcon(a.icon, a.active ? "var(--accent)" : "var(--text-3)"));
+      const name = document.createElement("span"); name.className = "ai-name"; name.textContent = a.name;
+      const state = document.createElement("span"); state.className = "ai-state";
+      state.innerHTML = '<i class="dot"></i><span></span>';
+      state.querySelector(".dot").className = `dot ${a.active ? "on" : ""}`;
+      state.querySelector("span").textContent = a.status;
+      const sub = document.createElement("span"); sub.className = "ai-sub"; sub.textContent = a.detail || "";
+      card.append(name, state, sub);
+      if (a.focus) {
+        card.style.cursor = "pointer";
+        card.title += " · Klik untuk lompat ke terminal agen";
+        card.addEventListener("click", (e) => {
+          e.stopPropagation();
+          post("/api/action", { action: `focus_agent:${a.focus}` });
+        });
+      }
+      grid.appendChild(card);
+    });
+  }
+  function drawMemory() {
+    const grid = $("memGrid"), m = deck.status.memory || {};
+    grid.textContent = "";
+    const tile = (value, label, extra, title) => {
+      const t = document.createElement("div"); t.className = "mem-tile"; if (title) t.title = title;
+      t.innerHTML = "<b></b><span></span>";
+      t.querySelector("b").textContent = value;
+      t.querySelector("span").textContent = label;
+      if (extra) { const small = document.createElement("small"); small.textContent = ` · ${extra}`; t.querySelector("span").appendChild(small); }
+      return t;
+    };
+    grid.append(tile(m.commands ?? 0, "Perintah suara hari ini"),
+                tile(m.facts ?? 0, "Fakta diingat", "", "Yang Tuan minta diingat (\"ingat bahwa …\")"),
+                tile(m.habits ?? 0, "Kebiasaan dikenal", m.automatic ? `${m.automatic} otomatis` : "", "Kebiasaan harian yang Digidaw perhatikan"),
+                tile(m.corrections ?? 0, "Koreksi dipelajari", "", "Kalimat yang Tuan ulang dengan kata lain, dipakai untuk memahami lain kali"),
+                tile(m.voice ?? 0, "Contoh suara Tuan", "", "Dipakai sidik suara untuk mengenali suara Tuan"));
+    const wide = document.createElement("div"); wide.className = "mem-tile mem-wide";
+    wide.innerHTML = '<span>Cara menjawab hari ini</span><div class="route-bar"></div><div class="route-legend"></div>';
+    const colors = { Langsung: "var(--accent)", Qwen: "#7ee0b8", Gemini: "#8ab4ff" };
+    (m.routes || []).forEach((r) => {
+      const seg = document.createElement("i");
+      seg.style.width = `${(r.share || 0) * 100}%`; seg.style.background = colors[r.name] || "var(--text-3)";
+      seg.title = `${r.name}: ${r.n}`;
+      wide.querySelector(".route-bar").appendChild(seg);
+      const em = document.createElement("em");
+      em.style.setProperty("--c", colors[r.name] || "var(--text-3)");
+      em.textContent = `${r.name} ${Math.round((r.share || 0) * 100)}%`;
+      em.title = r.name === "Langsung" ? "Dikenali langsung tanpa AI (paling cepat)" : r.name === "Qwen" ? "Otak lokal di laptop" : "Gemini, lewat internet";
+      wide.querySelector(".route-legend").appendChild(em);
+    });
+    grid.appendChild(wide);
+  }
+  function closeAiDetail() {
+    if (!deck.open) return;
+    deck.open = ""; $("aiDetail").hidden = true;
+    if (deck.status) drawProviders();
+  }
+  function drawAiDetail() {
+    const box = $("aiDetail");
+    const p = deck.open && deck.status && deck.status.providers.find((x) => x.id === deck.open);
+    if (!p) { box.hidden = true; return; }
+    box.hidden = false; box.textContent = "";
+    const head = document.createElement("div"); head.className = "det-head";
+    const words = document.createElement("div");
+    words.innerHTML = '<div class="det-title"></div><div class="det-sub"><span class="det-role"></span> · <span class="det-state"></span></div>';
+    words.querySelector(".det-title").textContent = p.name;
+    words.querySelector(".det-role").textContent = p.role;
+    words.querySelector(".det-state").textContent = p.status;
+    words.querySelector(".det-state").className = `st-${p.state}`;
+    const close = document.createElement("button"); close.className = "x"; close.type = "button"; close.textContent = "✕";
+    close.title = "Tutup"; close.setAttribute("aria-label", "Tutup rincian");
+    close.addEventListener("click", closeAiDetail);
+    head.append(deckIcon(p.icon, p.tone), words, close);
+    box.appendChild(head);
+    if ((p.stats || []).length) {
+      const stats = document.createElement("div"); stats.className = "det-stats";
+      p.stats.forEach(([label, value]) => {
+        const row = document.createElement("div");
+        row.innerHTML = "<span></span><b></b>";
+        row.querySelector("span").textContent = label; row.querySelector("b").textContent = value;
+        stats.appendChild(row);
+      });
+      box.appendChild(stats);
+    }
+    if ((p.models || []).length) {
+      const table = document.createElement("table"); table.className = "det-models";
+      table.innerHTML = "<thead><tr><th>MODEL</th><th>MENIT INI</th><th>HARI INI</th><th>TOKEN</th><th>STATUS</th></tr></thead><tbody></tbody>";
+      p.models.forEach((m) => {
+        const tr = document.createElement("tr"); tr.className = m.active ? "on" : "";
+        [m.model.replace("gemini-", ""), m.minute, m.today, m.tokens, m.note].forEach((v, i) => {
+          const td = document.createElement("td"); td.textContent = v;
+          if (i === 4) td.className = m.note === "siap" ? "" : /habis|tidak/.test(m.note) ? "bad" : "warn";
+          tr.appendChild(td);
+        });
+        table.querySelector("tbody").appendChild(tr);
+      });
+      box.appendChild(table);
+    }
+    const note = document.createElement("div"); note.className = "det-note";
+    note.textContent = p.id === "gemini"
+      ? "Google tidak memberi tahu sisa kuota gratis. Angka hari ini dihitung Digidaw sendiri sejak kuota harian terakhir pulih; batas harian sebuah model diketahui dari pengaturan atau dari jawaban Google saat kuotanya habis."
+      : p.state === "off" ? "Tidak dipakai di laptop ini, jadi tidak dihitung sebagai koneksi." : "";
+    if (note.textContent) box.appendChild(note);
+    if (p.id === "gemini") {
+      const actions = document.createElement("div"); actions.className = "mini-actions";
+      const check = document.createElement("button"); check.className = "btn"; check.type = "button"; check.textContent = "PERIKSA ULANG";
+      check.addEventListener("click", () => { renderAi({ state: "checking", detail: "" }); sendAction("ai_check"); setTimeout(refreshDeck, 2500); });
+      actions.appendChild(check); box.appendChild(actions);
+    }
+  }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && deck.open) closeAiDetail(); });
+  document.addEventListener("click", (e) => { if (deck.open && e.target.isConnected && !e.target.closest("#aiDeck")) closeAiDetail(); });
+  let deckRefresh = 0;
+  async function refreshDeck() {
+    try {
+      const r = await fetch(`/api/ai?token=${encodeURIComponent(TOKEN)}`);
+      if (r.ok) renderDeck(await r.json());
+    } catch (e) { /* offline: the next event brings it */ }
+  }
+  const refreshDeckSoon = () => { clearTimeout(deckRefresh); deckRefresh = setTimeout(refreshDeck, 1200); };
+  showDeckTab(deck.tab);
+  const deckFit = () => $("aiDeck").classList.toggle("compact", $("aiDeck").clientWidth < 760 || window.innerHeight < 860);
+  window.addEventListener("resize", deckFit);
+  if (window.ResizeObserver) new ResizeObserver(deckFit).observe($("aiDeck"));
+  deckFit();
+
   const HARI_PANJANG = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
   const BULAN_PANJANG = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
   const alarmNow = { timer: 0, until: 0, total: 0 };
@@ -1153,8 +1444,8 @@
     switch (ev.type) {
       case "hello":
         if (ev.open_settings) openSettings(ev.open_settings);
-        renderUsed(ev.shortcuts);
-        renderRoutineChips(ev.routines);
+        renderDeck(ev.ai_status);
+        if (!ev.ai_status || !ev.ai_status.providers) refreshDeckSoon();
         voiceEnabled = !!ev.state.voice_enabled;
         userTitle = ev.user_title || "Sir";
         $("modeText").textContent = voiceEnabled ? "SUARA + TEKS" : "TEKS";
@@ -1199,7 +1490,9 @@
       case "agenda": agendaItems = ev.items || []; renderAgenda(); break;
       case "alarm": renderAlarm(ev); break;
       case "open_settings": openSettings(ev.section); break;
-      case "routines": renderRoutineChips(ev.items); if (cp.open && cp.section === "Rutinitas") renderSettings("Rutinitas"); break;
+      case "routines": if (cp.open && cp.section === "Rutinitas") renderSettings("Rutinitas"); break;
+      case "workspace_sessions": if (cp.open && cp.section === "Ruang Kerja") renderSettings("Ruang Kerja"); break;
+      case "ai_status": renderDeck(ev); break;
       case "dictation": $("dictBadge").classList.toggle("show", !!ev.active); break;
       case "listening": startCountdown(ev.seconds, ev.kind || "wake"); break;
       case "heard": addLog({ type: "heard", text: ev.text, ts: ev.ts }); break;
@@ -1219,7 +1512,7 @@
         else if (ev.status === "done") toast(`Analisis keamanan selesai — skor ${ev.score}/100 (${ev.high} tinggi, ${ev.medium} sedang)`,
                                              ev.high ? "danger" : ev.medium ? "warning" : "info");
         break;
-      case "ai": renderAi(ev); break;
+      case "ai": renderAi(ev); refreshDeckSoon(); break;
       case "settings": refreshWorkspaceSoon(); if (!cp.open) toast("Pengaturan Digidaw diperbarui.", "info"); break;
       case "shutdown":
         $("curtainTitle").textContent = ev.restart ? "MEMULAI ULANG…" : "DIGIDAW DIMATIKAN";
@@ -1490,6 +1783,7 @@
       b.classList.toggle("on", t === name); b.setAttribute("aria-selected", t === name);
     });
     updateTabCounts();
+    renderGallery();
   }
   function autoTab(name) { if (Date.now() - wsTabPinned > 60000) setTab(name); }
   function updateTabCounts() {
@@ -1570,6 +1864,49 @@
     updateTabCounts();
   }
   let genJobs = {};
+  let genResults = [], renderedGalleryKey = "";
+  function makeGalFileTile(name) {
+    const wrap = document.createElement("div");
+    wrap.className = "gal-file";
+    const ext = (String(name || "").split(".").pop() || "FILE").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5) || "FILE";
+    const inner = document.createElement("div");
+    inner.textContent = ext;
+    const sm = document.createElement("small");
+    sm.textContent = name || "";
+    inner.appendChild(sm);
+    wrap.appendChild(inner);
+    return wrap;
+  }
+  function renderGallery() {
+    if (wsTab !== "generate") {
+      if (renderedGalleryKey) {
+        $("gallery").replaceChildren();
+        renderedGalleryKey = "";
+      }
+      return;
+    }
+    const items = genResults.slice(0, 8);
+    const key = items.map((r) => `${r.id}:${r.is_image ? 1 : 0}:${r.name || ""}`).join("|");
+    if (key === renderedGalleryKey) return;
+    renderedGalleryKey = key;
+    $("gallery").replaceChildren(...items.map((r) => {
+      const b = document.createElement("button");
+      b.className = "gal-item"; b.type = "button";
+      b.title = `${r.name}\n${r.request || ""}\nKlik: buka · Klik kanan: tampilkan di folder`;
+      if (r.is_image) {
+        const img = document.createElement("img");
+        img.alt = r.name;
+        img.addEventListener("error", () => b.replaceChildren(makeGalFileTile(r.name)));
+        img.src = `/api/generated-file?id=${encodeURIComponent(r.id)}&token=${encodeURIComponent(TOKEN)}`;
+        b.appendChild(img);
+      } else {
+        b.appendChild(makeGalFileTile(r.name));
+      }
+      b.addEventListener("click", () => sendAction(`open_result:${r.id}`));
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); sendAction(`reveal_result:${r.id}`); });
+      return b;
+    }));
+  }
   function renderGenerate(g) {
     if (!g) return;
     (g.jobs || []).forEach((j) => { genJobs[j.id] = j; });
@@ -1584,28 +1921,11 @@
       el.querySelector(".build-step").textContent = j.step || "";
       return el;
     }));
-    const results = g.results || [];
-    $("genEmpty").hidden = !!results.length || !!active.length;
-    $("genTag").textContent = active.length ? `${active.length} BERJALAN` : `${results.length ? results.length + " TERBARU" : "—"}`;
+    genResults = g.results || [];
+    $("genEmpty").hidden = !!genResults.length || !!active.length;
+    $("genTag").textContent = active.length ? `${active.length} BERJALAN` : `${genResults.length ? genResults.length + " TERBARU" : "—"}`;
     updateTabCounts();
-    $("gallery").replaceChildren(...results.slice(0, 8).map((r) => {
-      const b = document.createElement("button");
-      b.className = "gal-item"; b.type = "button";
-      b.title = `${r.name}\n${r.request || ""}\nKlik: buka · Klik kanan: tampilkan di folder`;
-      if (r.is_image) {
-        const img = document.createElement("img");
-        img.alt = r.name; img.loading = "lazy";
-        img.src = `/api/generated-file?id=${encodeURIComponent(r.id)}&token=${encodeURIComponent(TOKEN)}`;
-        b.appendChild(img);
-      } else {
-        const ext = (r.name.split(".").pop() || "FILE").toUpperCase();
-        b.innerHTML = `<div class="gal-file"><div>${ext.replace(/[^A-Z0-9]/g, "").slice(0, 5)}<small></small></div></div>`;
-        b.querySelector("small").textContent = r.name;
-      }
-      b.addEventListener("click", () => sendAction(`open_result:${r.id}`));
-      b.addEventListener("contextmenu", (e) => { e.preventDefault(); sendAction(`reveal_result:${r.id}`); });
-      return b;
-    }));
+    renderGallery();
   }
   async function loadWorkspace() {
     try {
@@ -1618,9 +1938,6 @@
   setInterval(loadWorkspace, 30000);
   setInterval(() => { if (Object.values(genJobs).some((j) => j.status === "working")) renderGenerate({ jobs: [], results: (workspace.generate || {}).results || [] }); }, 1000);
   document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => sendAction(`open_location:${b.dataset.open}`)));
-  document.querySelectorAll("[data-fill]").forEach((b) => b.addEventListener("click", () => {
-    const input = $("cmdInput"); input.value = b.dataset.fill; input.focus(); input.setSelectionRange(input.value.length, input.value.length);
-  }));
 
   // ── AI status (honest cause, not always "quota") ──
   let ai = { state: "unknown" };
@@ -1695,7 +2012,7 @@
   function renderSettings(section) {
     cp.section = section;
     const sections = [...new Set(cp.fields.map((f) => f.section)), "Tentang & Daya"];
-    sections.splice(sections.indexOf("Alarm") + 1, 0, "Rutinitas");
+    sections.splice(sections.indexOf("Alarm") + 1, 0, "Rutinitas", "Ruang Kerja");
     const nav = $("cpNav"); nav.textContent = "";
     sections.forEach((name) => {
       const b = document.createElement("button");
@@ -1710,6 +2027,7 @@
     body.appendChild(title);
     if (section === "Tentang & Daya") return renderPower(body);
     if (section === "Rutinitas") return renderRoutines(body);
+    if (section === "Ruang Kerja") return renderWorkspaceSessions(body);
     cp.fields.filter((f) => f.section === section).forEach((f) => body.appendChild(renderField(f)));
   }
 
@@ -1917,9 +2235,64 @@
     });
   }
 
+  const wsSessionApi = (body) => fetch("/api/workspace-sessions", { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify(body) }).then((r) => r.json());
+  async function renderWorkspaceSessions(body) {
+    const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const hint = make("div", "rt-hint");
+    hint.append("Simpan susunan seluruh jendela & workspace Hyprland saat ini (termasuk folder terminal, kecerahan, mode daya, & lampu keyboard). Suara: ",
+      make("b", "", "\"simpan ruang kerja ini sebagai Skripsi\""), " lalu ", make("b", "", "\"buka ruang kerja Skripsi\""), ".");
+    body.append(hint);
+
+    const form = make("form", "rt-form");
+    const row = make("div", "rt-two");
+    const name = make("input"); name.placeholder = "Nama ruang kerja, misalnya Skripsi / Ngoding"; name.maxLength = 40; name.setAttribute("aria-label", "Nama ruang kerja");
+    const save = make("button", "btn primary", "SIMPAN SNAPSHOT"); save.type = "submit";
+    row.append(name, make("span"), save);
+    form.append(row);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!name.value.trim()) return cpStatus("Isi nama ruang kerja dulu.", "err");
+      const r = await wsSessionApi({ action: "save", name: name.value.trim() });
+      cpStatus(r.result || "Tersimpan.", /sudah (?:disimpan|diperbarui)/i.test(r.result || "") ? "ok" : "err");
+      name.value = "";
+      renderSettings("Ruang Kerja");
+    });
+
+    const list = make("div", "rt-list");
+    body.append(make("div", "rt-sub", "Simpan ruang kerja sekarang"), form, make("div", "rt-sub", "Ruang kerja tersimpan"), list);
+
+    const data = await fetch(`/api/workspace-sessions?token=${encodeURIComponent(TOKEN)}`).then((r) => r.json());
+    const items = data.items || [];
+    if (!items.length) {
+      list.append(make("div", "rt-hint", "Belum ada snapshot ruang kerja. Buka aplikasi Anda, lalu klik SIMPAN SNAPSHOT."));
+      return;
+    }
+    items.forEach((s) => {
+      const item = make("div", `rt-row${s.auto ? "" : " mine"}`);
+      const info = make("div");
+      const wsTag = (s.workspaces || []).length ? `WS ${s.workspaces.join(", ")}` : "WS -";
+      const meta = `${wsTag} · ${s.window_count} jendela${(s.apps || []).length ? ` · ${s.apps.join(", ")}` : ""}${s.saved_at ? ` · ${s.saved_at}` : ""}`;
+      info.append(make("div", "rt-name", s.auto ? `${s.name} (otomatis / undo)` : s.name), make("div", "rt-steps", meta));
+      const run = make("button", "btn", "PULIHKAN"); run.type = "button";
+      run.addEventListener("click", async () => {
+        const res = await wsSessionApi({ action: "restore", slug: s.slug, replace: false });
+        cpStatus(res.result || "Dipulihkan.", "ok");
+      });
+      const del = make("button", "btn", "✕"); del.type = "button"; del.title = "Hapus"; del.setAttribute("aria-label", `Hapus ${s.name}`);
+      del.addEventListener("click", async () => {
+        if (!confirm(`Hapus ruang kerja "${s.name}"?`)) return;
+        const res = await wsSessionApi({ action: "delete", slug: s.slug });
+        cpStatus(res.result || "Dihapus.", "ok");
+        renderSettings("Ruang Kerja");
+      });
+      item.append(info, run, del);
+      list.appendChild(item);
+    });
+  }
+
   function renderPower(body) {
     const text = document.createElement("div"); text.className = "field-help";
-    text.textContent = "Digidaw berjalan di latar belakang tanpa jendela CMD. Menutup HUD tidak mematikan Digidaw — panggil namanya atau tekan hotkey HUD untuk membukanya lagi.";
+    text.textContent = "Digidaw berjalan di latar belakang via systemd. Menutup HUD tidak mematikan Digidaw — panggil namanya atau tekan hotkey HUD untuk membukanya lagi.";
     const actions = document.createElement("div"); actions.className = "cp-actions";
     [["TES SUARA", "", () => sendAction("test_voice")],
      ["BUKA FOLDER LOG", "", () => sendAction("open_logs")],

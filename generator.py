@@ -259,7 +259,7 @@ def _run_agent(job: dict, work: Path) -> bool:
         with open(work.parent / f"{job['id']}.log", "w", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                                    creationflags=oscompat.NO_WINDOW, env=oscompat.user_env())
+                                    env=oscompat.user_env())
             job["proc"] = proc
             last = 0.0
             for line in proc.stdout:

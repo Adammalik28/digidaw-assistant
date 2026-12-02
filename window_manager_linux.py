@@ -1,6 +1,6 @@
-"""Window management skills on Linux (Hyprland): switch to, minimize, maximize, snap and close windows.
+"""Window management skills on Arch Linux (Hyprland): switch to, minimize, maximize, snap and close windows.
 
-Same functions and window dicts as window_manager_win.py; "hwnd" holds the Hyprland window address.
+"hwnd" holds the Hyprland window address.
 """
 import os
 import re
@@ -44,8 +44,11 @@ def _find(name: str) -> dict | None:
     window = find_app(name)              # the program before any title: a browser tab called "Discord" isn't Discord
     if window:
         return window
+    # by its title: a word in it that starts with what was said, three letters or more. ("tutup Ti", a name cut off, closed whichever
+    # window had "ti" anywhere in its title on 12 Nov, and Digidaw said "Ti sudah tertutup")
+    by_title = re.compile(rf"(?<!\w){re.escape(needle)}") if len(needle) >= 3 else None
     for w in wins:
-        if needle in w["title"].lower():
+        if by_title and by_title.search(w["title"].lower()):
             return w
     for w in wins:
         if len(target) >= 3 and any(target in n for n in _names(w)):
@@ -79,7 +82,7 @@ def find_app(name: str) -> dict | None:
 
 def _target(name: str) -> dict | None:
     if name and name.strip():
-        return _find(name)
+        return _window_by_word(name) or _find(name)
     return next((w for w in _windows() if not _is_digidaw(w)), None)
 
 
@@ -95,8 +98,8 @@ def _target_by_sound(name: str) -> dict | None:
         return None
 
 
-HUD_WORDS = re.compile(r"(?:jendela |tampilan |layar )?(?:sistem(?:nya)?|hud(?:nya)?|panel digidaw|sistem digidaw)")
-MUSIC_WORDS = re.compile(r"(?:jendela |pemutar )?(?:musik(?:nya)?|lagu(?:nya)?|pemutar(?: musik| lagu)?|player|youtube musik)")
+HUD_WORDS = re.compile(r"(?:jendela |tampilan |layar )?(?:sistem(?:nya)?|hud(?:nya)?|h u d|uud(?:nya)?|u u d|hut|had|hood|panel digidaw|sistem digidaw|jendela digidaw)")
+MUSIC_WORDS = re.compile(r"(?:jendela |pemutar )?(?:musik(?:nya)?|musick(?:nya)?|music(?:nya)?|lagu(?:nya)?|pemutar(?: musik| lagu)?|player|youtube musik|youtube music)")
 
 
 def _window_by_word(name: str) -> dict | None:
@@ -150,10 +153,296 @@ def close_windows_of(pids: set[int]) -> list[str]:
     return closed
 
 
-def focus_window(name: str) -> str:
+# ───────────────────────────── multi-window disambiguation ─────────────────────────────
+
+_pending_window: dict = {}      # {"action": "close"|"focus"|"move", "label": str, "name": str, "windows": list, "workspace": str, "follow": bool, "at": float}
+WINDOW_CHOICE_SECONDS = 35
+_ORDINAL_WORDS = {
+    "1": 0, "satu": 0, "pertama": 0, "kesatu": 0, "ke-1": 0, "ke 1": 0, "awal": 0, "paling atas": 0,
+    "2": 1, "dua": 1, "kedua": 1, "ke-2": 1, "ke 2": 1,
+    "3": 2, "tiga": 2, "ketiga": 2, "ke-3": 2, "ke 3": 2,
+    "4": 3, "empat": 3, "keempat": 3, "ke-4": 3, "ke 4": 3,
+    "5": 4, "lima": 4, "kelima": 4, "ke-5": 4, "ke 5": 4,
+    "terakhir": -1, "paling bawah": -1, "ujung": -1,
+}
+_WS_NUM_WORDS = {"satu": "1", "dua": "2", "tiga": "3", "empat": "4", "lima": "5",
+                 "enam": "6", "tujuh": "7", "delapan": "8", "sembilan": "9", "sepuluh": "10"}
+
+
+def parse_choice_index(text: str, count: int) -> int | None:
+    """Return 0-based index (or negative index resolved against count) if `text` names an ordinal/number choice."""
+    low = re.sub(r"[.,!?]", "", (text or "").lower()).strip()
+    m = re.fullmatch(
+        r"(?:tutup |pindah(?:kan)?(?: ke)? |hapus |batalkan |pilih )?"
+        r"(?:yang |pilihan |opsi |terminal |jendela |aplikasi |alarm |timer |pengingat |acara |agenda )*"
+        r"(?:nomor |no |urutan )?"
+        r"(1|2|3|4|5|satu|dua|tiga|empat|lima|pertama|kesatu|kedua|ketiga|keempat|kelima|ke-?[1-5]|awal|paling atas|terakhir|paling bawah|ujung)"
+        r"(?: (?:saja|aja|dong|deh|ya|tuh|itu))?",
+        low,
+    )
+    if not m:
+        return None
+    key = m.group(1).replace("ke ", "ke-")
+    idx = _ORDINAL_WORDS.get(key)
+    if idx is None:
+        return None
+    if idx < 0:
+        idx = count + idx
+    return idx if 0 <= idx < count else None
+
+
+def parse_window_qualifier(name: str) -> tuple[str, dict]:
+    """Extract qualifiers like 'semua', 'di workspace 2', 'ini/aktif', 'kedua/nomor 2' from an app/window name."""
+    s = (name or "").strip()
+    low = s.lower()
+    qual: dict = {"all": False, "workspace": "", "active": False, "index": None}
+    if re.match(r"^(?:semua|seluruh)\s+", low):
+        qual["all"] = True
+        s = re.sub(r"^(?:semua|seluruh)\s+", "", s, flags=re.I).strip()
+        low = s.lower()
+    elif re.search(r"\s+(?:semua|semuanya|seluruhnya)$", low):
+        qual["all"] = True
+        s = re.sub(r"\s+(?:semua|semuanya|seluruhnya)$", "", s, flags=re.I).strip()
+        low = s.lower()
+
+    m_ws = re.search(r"\s+(?:yang\s+)?(?:di\s+|pada\s+)?(?:workspace|work space|ruang kerja|ws)\s*(\d+|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)$", low)
+    if m_ws:
+        raw_ws = m_ws.group(1)
+        qual["workspace"] = _WS_NUM_WORDS.get(raw_ws, raw_ws)
+        s = s[:m_ws.start()].strip()
+        low = s.lower()
+
+    m_act = re.search(r"\s+(?:yang\s+)?(?:ini|aktif|sekarang|di depan)$", low)
+    if m_act:
+        qual["active"] = True
+        s = s[:m_act.start()].strip()
+        low = s.lower()
+
+    m_ord = re.search(r"\s+(?:yang\s+)?(?:nomor\s+|no\s+)?(pertama|kesatu|kedua|ketiga|keempat|kelima|terakhir|ke-?[1-5]|[1-5])$", low)
+    if m_ord:
+        key = m_ord.group(1).replace("ke ", "ke-")
+        qual["index"] = _ORDINAL_WORDS.get(key)
+        s = s[:m_ord.start()].strip()
+
+    return s, qual
+
+
+def app_windows(name: str, pids: set[int] | None = None) -> list[dict]:
+    """All open closable windows belonging to `name` (or `pids`)."""
+    clean, _ = parse_window_qualifier(name)
+    if not clean:
+        return []
+    wins = closable_windows()
+    if pids:
+        by_pid = [w for w in wins if w.get("pid") in pids]
+        if not by_pid:
+            return []
+        return [w for w in wins if w.get("pid") in pids or is_app_window(w, clean)]
+    return [w for w in wins if is_app_window(w, clean)]
+
+
+def is_terminal_window(w: dict, label: str = "") -> bool:
+    proc = (w.get("process") or "").lower()
+    cls = (w.get("class") or "").lower()
+    lbl = (label or "").lower()
+    terms = ("terminal", "kitty", "konsol", "console", "alacritty", "wezterm", "foot", "konsole", "xterm")
+    return proc in terms or cls in terms or lbl in terms
+
+
+def _clean_terminal_title(title: str) -> str:
+    """Shorten terminal window title for TTS / human readability (e.g. 'adam@adam: ~/Project/digidaw' -> 'digidaw')."""
+    if not title:
+        return ""
+    t = title.strip()
+    t = re.sub(r"^[\w.-]+@[\w.-]+[\s:~]*", "", t).strip()
+    if t in ("", "~", "~/", "/"):
+        return "home"
+    if "/" in t or t.startswith("~"):
+        cleaned = t.rstrip("/")
+        folder = os.path.basename(cleaned)
+        if folder and folder != "~":
+            return folder
+        return "home"
+    parts = t.split()
+    if parts:
+        cmd = os.path.basename(parts[0])
+        if cmd in ("nvim", "vim", "nano", "code", "vi", "emacs", "less", "more", "man") and len(parts) > 1:
+            target = os.path.basename(parts[1])
+            return f"{cmd} {target}" if target else cmd
+        if cmd in ("python", "python3", "node", "bash", "sh") and len(parts) > 1 and not parts[1].startswith("-"):
+            target = os.path.basename(parts[1])
+            return target if target else cmd
+        if len(parts) > 1 and parts[1].startswith("-"):
+            return cmd
+        if cmd.lower() in ("kitty", "bash", "zsh", "fish", "sh", "terminal", "konsole", "alacritty", "wezterm", "foot", "xterm"):
+            return ""
+        if len(parts) == 1:
+            return cmd
+    if t.lower() in ("kitty", "bash", "zsh", "fish", "sh", "terminal", "konsole", "alacritty", "wezterm", "foot", "xterm"):
+        return ""
+    t = re.sub(r"['\"`()]", "", t).strip()
+    return t[:25]
+
+
+def _window_short_desc(w: dict, label: str) -> str:
+    ws = str(w.get("workspace", ""))
+    ws_str = f"workspace {ws}" if ws and not ws.startswith("special:") else ""
+
+    if is_terminal_window(w, label):
+        short = _clean_terminal_title(w.get("title", ""))
+        if short and ws_str:
+            return f"{short} ({ws_str})"
+        if short:
+            return short
+        if ws_str:
+            return f"di {ws_str}"
+        return label
+
+    title = re.sub(r"\s+[—–-]\s+(?:Mozilla Firefox|Google Chrome|Chromium|Brave|Visual Studio Code|Code|Discord|Thunar)$", "", w.get("title", "")).strip()
+    ws_part = f" ({ws_str})" if ws_str else ""
+    if title and title.lower() not in (label.lower(), (w.get("process") or "").lower(), (w.get("class") or "").lower()):
+        clean_title = re.sub(r"['\"`]", "", title).strip()[:35]
+        return f"{clean_title}{ws_part}"
+    return f"{label}{ws_part}"
+
+
+def ask_which_window(action: str, label: str, name: str, windows: list[dict], workspace: str = "", follow: bool = False) -> str:
+    _pending_window.clear()
+    _pending_window.update(action=action, label=label, name=name, windows=list(windows),
+                           workspace=workspace, follow=follow, at=time.time())
+    descs = ", ".join(f"{i}. {_window_short_desc(w, label)}" for i, w in enumerate(windows[:5], 1))
+    if action == "close":
+        return f"Ada {len(windows)} {label} yang terbuka, {T}: {descs}. Mau tutup yang mana, atau semuanya?"
+    if action == "move":
+        return f"Ada {len(windows)} {label} yang terbuka, {T}: {descs}. Mau pindahkan yang mana ke workspace {workspace}, atau semuanya?"
+    return f"Ada {len(windows)} {label} yang terbuka, {T}: {descs}. Mau pindah ke yang mana?"
+
+
+def answer_which_window(cmd: str) -> str | None:
+    """Handle the user's reply to 'Ada N Terminal yang terbuka ... Mau tutup/pindah yang mana?'."""
+    if not _pending_window:
+        return None
+    if time.time() - _pending_window.get("at", 0) > WINDOW_CHOICE_SECONDS:
+        _pending_window.clear()
+        return None
+    low = re.sub(r"[.,!?]", "", (cmd or "").lower()).strip()
+    low = re.sub(r"^(?:jam|nomer|no|yang no|nomor)\s+0*(?=\d)", "nomor ", low)          # "jam 01": how Google wrote "satu" after "Mau tutup yang mana?" (8 Nov: it told the time)
+    if not low:
+        return None
+    if re.fullmatch(r"(?:batal|batalkan|tidak jadi|nggak jadi|gak jadi|jangan|tidak|nggak|enggak|ga)(?: (?:usah|jadi|dulu|deh|dong|tuan))*", low):
+        _pending_window.clear()
+        return f"Baik, {T}, tidak jadi."
+
+    info = dict(_pending_window)
+    windows = info["windows"]
+    label = info["label"]
+    action = info["action"]
+    workspace = info.get("workspace", "")
+    follow = info.get("follow", False)
+
+    # 1. "semua" / "semuanya" / "keduanya"
+    if action in ("close", "move") and re.fullmatch(
+        r"(?:tutup |pindahkan )?(?:semua|semuanya|seluruhnya|keduanya|dua-duanya|ketiganya|semua saja|semua aja)(?: (?:saja|aja|dong|deh|ya|tuan))*",
+        low,
+    ):
+        _pending_window.clear()
+        if action == "close":
+            for w in windows:
+                close_window(w)
+            return f"Semua {len(windows)} jendela {label} sudah ditutup, {T}."
+        for w in windows:
+            ld.move_to_workspace(w["hwnd"], workspace, False)
+        if follow:
+            ld.switch_workspace(workspace)
+        return f"Semua {len(windows)} jendela {label} dipindah ke workspace {workspace}, {T}."
+
+    chosen = None
+    # 2. Active window ("yang ini", "yang aktif", "terminal ini")
+    if re.fullmatch(r"(?:tutup |pindah(?:kan)? )?(?:yang |jendela |terminal |aplikasi )?(?:ini|aktif|sekarang|di depan)(?: (?:saja|aja|dong|deh))?", low):
+        chosen = windows[0]
+
+    # 3. By workspace ("yang di workspace 2", "workspace 2")
+    if chosen is None:
+        m_ws = re.search(r"(?:workspace|work space|ruang kerja|ws)\s*(\d+|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b", low)
+        if m_ws:
+            ws = _WS_NUM_WORDS.get(m_ws.group(1), m_ws.group(1))
+            chosen = next((w for w in windows if str(w.get("workspace")) == ws), None)
+            if chosen is None:
+                _pending_window.clear()
+                return f"Tidak ada {label} di workspace {ws}, {T}."
+
+    # 4. By ordinal / number ("yang pertama", "nomor 2", "kedua", "terakhir")
+    if chosen is None:
+        idx = parse_choice_index(low, len(windows))
+        if idx is not None:
+            chosen = windows[idx]
+
+    # 5. By title keyword ("yang htop", "downloads", "digidaw")
+    if chosen is None:
+        cleaned = re.sub(r"\b(?:tutup|pindah|pindahkan|ke|yang|di|terminal|jendela|aplikasi|saja|aja|dong|deh|ya)\b", " ", low).strip()
+        if len(cleaned) >= 2:
+            alt1 = cleaned.replace(" ", "-")
+            alt2 = cleaned.replace("-", " ")
+            matches = [w for w in windows if (
+                cleaned in w.get("title", "").lower()
+                or cleaned in _window_short_desc(w, label).lower()
+                or alt1 in w.get("title", "").lower()
+                or alt2 in w.get("title", "").lower()
+                or _clean_terminal_title(w.get("title", "")).lower() in (cleaned, alt1, alt2)
+            )]
+            if len(matches) == 1:
+                chosen = matches[0]
+
+    if chosen is None:
+        _pending_window.clear()
+        return None
+
+    _pending_window.clear()
+    desc = _window_short_desc(chosen, label)
+    if action == "close":
+        close_window(chosen)
+        if desc.startswith("di "):
+            return f"{label} {desc} sudah ditutup, {T}."
+        prefix = f"{label} " if not desc.lower().startswith(label.lower()) else ""
+        return f"{prefix}{desc} sudah ditutup, {T}."
+    if action == "move":
+        if workspace.isdigit() and str(chosen.get("workspace")) == workspace:
+            return f"{label} {desc} sudah ada di workspace {workspace}, {T}."
+        if not ld.move_to_workspace(chosen["hwnd"], workspace, follow):
+            return f"Gagal memindahkan {label}, {T}."
+        prefix = f"{label} " if not desc.lower().startswith(label.lower()) else ""
+        return f"{prefix}{desc} dipindah ke workspace {workspace}, {T}."
+    _force_foreground(chosen["hwnd"])
+    if desc.startswith("di "):
+        return f"Beralih ke {label} {desc}, {T}."
+    return f"Beralih ke {desc}, {T}."
+
+
+def focus_window(name: str = "") -> str:
     """Switch to / bring to front an open window, matched by app or title
     (e.g. 'chrome', 'firefox', 'code', 'discord', 'spotify', 'youtube')."""
-    w = _find(name)
+    if not (name or "").strip():         # (the screen agent called it with nothing, 8 Nov: "missing 1 required positional argument")
+        return f"Jendela yang mana, {T}?"
+    clean_name, qual = parse_window_qualifier(name)
+    wins = app_windows(clean_name or name)
+    if len(wins) > 1:
+        label = SPOKEN_APP.get(_app_label(wins[0]).lower(), _app_label(wins[0]))
+        if qual.get("workspace"):
+            w = next((x for x in wins if str(x.get("workspace")) == qual["workspace"]), None)
+            if not w:
+                return f"Tidak ada {label} di workspace {qual['workspace']}, {T}."
+            _force_foreground(w["hwnd"])
+            return f"Beralih ke {_window_short_desc(w, label)}, {T}."
+        if qual.get("index") is not None and -len(wins) <= qual["index"] < len(wins):
+            w = wins[qual["index"]]
+            _force_foreground(w["hwnd"])
+            return f"Beralih ke {_window_short_desc(w, label)}, {T}."
+        if len(wins) == 2 and foreground_id() == wins[0]["hwnd"]:
+            _force_foreground(wins[1]["hwnd"])
+            return f"Beralih ke {_window_short_desc(wins[1], label)}, {T}."
+        return ask_which_window("focus", label, clean_name or name, wins)
+
+    w = _find(clean_name or name)
     if not w:
         import screen_context            # "pindah ke YouTube" is often a browser tab, not a window
         if screen_context._browser_windows():
@@ -162,7 +451,7 @@ def focus_window(name: str) -> str:
                 return result
         return f"Tidak ada jendela '{name}' yang terbuka, {T}."
     _force_foreground(w["hwnd"])
-    return f"Beralih ke {_spoken_name(w, name)}, {T}."
+    return f"Beralih ke {_spoken_name(w, clean_name or name)}, {T}."
 
 
 SPOKEN_APP = {"kitty": "Terminal", "alacritty": "Terminal", "foot": "Terminal", "thunar": "File manager",
@@ -202,6 +491,12 @@ def window_action(action: str, name: str = "") -> str:
     if action == "maximize":
         ld.maximize(hwnd)
         return f"{title} dimaksimalkan, {T}."
+    if action in ("fullscreen", "full_screen", "layar_penuh"):
+        if hasattr(ld, "fullscreen"):
+            ld.fullscreen(hwnd)
+        else:
+            ld.maximize(hwnd)
+        return f"{title} ditampilkan layar penuh, {T}."
     if action == "restore":
         ld.restore(hwnd)
         return f"{title} dikembalikan, {T}."
@@ -262,20 +557,39 @@ def close_all_windows() -> str:
     return f"Semua aplikasi sudah ditutup, {T}."
 
 
+_WS_WORDS = {
+    "satu": "1", "kesatu": "1", "pertama": "1", "ke-1": "1", "ke 1": "1",
+    "dua": "2", "kedua": "2", "ke-2": "2", "ke 2": "2",
+    "tiga": "3", "ketiga": "3", "ke-3": "3", "ke 3": "3",
+    "empat": "4", "keempat": "4", "ke-4": "4", "ke 4": "4",
+    "lima": "5", "kelima": "5", "ke-5": "5", "ke 5": "5",
+    "enam": "6", "keenam": "6", "ke-6": "6", "ke 6": "6",
+    "tujuh": "7", "ketujuh": "7", "ke-7": "7", "ke 7": "7",
+    "delapan": "8", "kedelapan": "8", "ke-8": "8", "ke 8": "8",
+    "sembilan": "9", "kesembilan": "9", "ke-9": "9", "ke 9": "9",
+    "sepuluh": "10", "kesepuluh": "10", "ke-10": "10", "ke 10": "10",
+}
+
+
 def _workspace_arg(workspace) -> str | None:
-    w = str(workspace).strip().lower()
+    w = str(workspace or "").strip().lower()
+    w = re.sub(r"^(?:ke\s+|workspace\s+|ws\s+|nomor\s+|no\s+)+", "", w).strip()
     if w in ("next", "berikutnya", "selanjutnya", "+1"):
         return "+1"
     if w in ("previous", "prev", "sebelumnya", "-1"):
         return "-1"
-    return w if w.isdigit() and int(w) > 0 else None
+    if w in _WS_WORDS:
+        return _WS_WORDS[w]
+    return w if w.isdigit() and 1 <= int(w) <= 20 else None
 
 
 def switch_workspace(workspace: str) -> str:
     """Switch to another workspace (virtual desktop). workspace: its number ('4'), or 'next' / 'previous'."""
+    if not str(workspace or "").strip():
+        return f"Workspace berapa, {T}?"
     target = _workspace_arg(workspace)
     if not target:
-        return f"Workspace '{workspace}' tidak dikenal, {T}."
+        return f"Ke workspace berapa, {T}?"
     if target.isdigit() and ld.active_workspace_id() == int(target):
         return f"Anda sudah di workspace {target}, {T}."
     if not ld.switch_workspace(target):
@@ -283,23 +597,76 @@ def switch_workspace(workspace: str) -> str:
     return f"Pindah ke workspace {ld.active_workspace_id() or target}, {T}."
 
 
+ASK_SECONDS = 30
+_asked: dict = {}
+
+
+def workspace_asked() -> dict | None:
+    """{"name", "follow"} while "Ke workspace berapa?" waits for its number ("tiga" moves that window there)."""
+    return dict(_asked) if _asked and time.time() - _asked["at"] < ASK_SECONDS else None
+
+
 def move_to_workspace(workspace: str, name: str = "", follow: bool = False) -> str:
     """Move an app window to another workspace. workspace: its number ('3'), or 'next' / 'previous'.
     name: app or window title (empty = the active window). follow: also switch to that workspace."""
     target = _workspace_arg(workspace)
     if not target:
-        return f"Workspace '{workspace}' tidak dikenal, {T}."
+        # "pindahkan WhatsApp bisnis ke urbex" (10 Nov): ask, and the number alone finishes it
+        _asked.clear()
+        _asked.update(name=name or "", follow=follow, at=time.time())
+        return f"Ke workspace berapa, {T}?"
+    _asked.clear()
+    names = [n for n in re.split(r"\s*(?:,|\bdan\b)\s*", name or "") if n.strip()]
+    if len(names) > 1:                   # "pindahkan Firefox dan musik ke workspace 3": only Firefox went (6 Nov)
+        results = [_move_one(n, target, follow and n == names[-1]) for n in names]
+        moved = [label for label, ok, _ in results if ok]
+        trouble = " ".join(said for _, ok, said in results if not ok)
+        if not moved:
+            return trouble
+        return f"{' dan '.join(moved)} dipindah ke workspace {target}, {T}." + (f" {trouble}" if trouble else "")
+    return _move_one(name, target, follow)[2]
+
+
+def _move_one(name: str, target: str, follow: bool) -> tuple[str, bool, str]:
+    """(how it's called, moved or already there, what to say)."""
+    if name and name.strip() and not _window_by_word(name):
+        clean_name, qual = parse_window_qualifier(name)
+        wins = app_windows(clean_name or name)
+        if len(wins) > 1:
+            label = SPOKEN_APP.get(_app_label(wins[0]).lower(), _app_label(wins[0]))
+            if qual.get("all"):
+                for w in wins:
+                    ld.move_to_workspace(w["hwnd"], target, False)
+                if follow:
+                    ld.switch_workspace(target)
+                return label, True, f"Semua {len(wins)} jendela {label} dipindah ke workspace {target}, {T}."
+            if qual.get("workspace"):
+                w = next((x for x in wins if str(x.get("workspace")) == qual["workspace"]), None)
+                if not w:
+                    return "", False, f"Tidak ada {label} di workspace {qual['workspace']}, {T}."
+                ld.move_to_workspace(w["hwnd"], target, follow)
+                return label, True, f"{label} {_window_short_desc(w, label)} dipindah ke workspace {target}, {T}."
+            if qual.get("active"):
+                w = wins[0]
+                ld.move_to_workspace(w["hwnd"], target, follow)
+                return label, True, f"{label} {_window_short_desc(w, label)} dipindah ke workspace {target}, {T}."
+            if qual.get("index") is not None and -len(wins) <= qual["index"] < len(wins):
+                w = wins[qual["index"]]
+                ld.move_to_workspace(w["hwnd"], target, follow)
+                return label, True, f"{label} {_window_short_desc(w, label)} dipindah ke workspace {target}, {T}."
+            return label, False, ask_which_window("move", label, clean_name or name, wins, workspace=target, follow=follow)
+
     w = _window_by_word(name) or _target(name) or _target_by_sound(name)
     if not w:
-        return f"Jendela '{name or 'aktif'}' tidak ditemukan, {T}."
+        return "", False, f"Jendela '{name or 'aktif'}' tidak ditemukan, {T}."
     label = SPOKEN_APP.get(_app_label(w).lower(), _app_label(w))     # "WhatsApp", not "Whatsie"
     if MUSIC_WORDS.fullmatch((name or "").lower().strip()):
         label = "Musik"                  # (the player runs in Chrome, which isn't what was asked for)
     if target.isdigit() and w["workspace"] == target:
-        return f"{label} sudah ada di workspace {target}, {T}."
+        return label, True, f"{label} sudah ada di workspace {target}, {T}."
     if not ld.move_to_workspace(w["hwnd"], target, follow):
-        return f"Gagal memindahkan {label}, {T}."
-    return f"{label} dipindah ke workspace {target}, {T}."
+        return label, False, f"Gagal memindahkan {label}, {T}."
+    return label, True, f"{label} dipindah ke workspace {target}, {T}."
 
 
 AI_TOOLS = [focus_window, window_action, list_windows, switch_workspace, move_to_workspace]

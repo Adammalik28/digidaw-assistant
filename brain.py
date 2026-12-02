@@ -37,10 +37,16 @@ import smarthome
 import home_auto
 import watchers
 import daily
+import web_agent
+import morning_report
 import whatsapp
 import antigravity_analysis
 import habits
 import persona
+import mind
+import undo
+import assist
+import keyboard_light
 import local_llm
 import local_router
 import knowledge
@@ -53,6 +59,14 @@ import name_spotter
 import quick_facts
 import sysadmin
 import screen_agent
+from route_constants import FORECAST_WHEN, NUMBER_WORDS, WORKSPACE, WS_NUM
+import routes
+from routes import FAST_ROUTES
+import intent_router
+from text_preprocessor import (
+    OTHER_TITLES, COMPOUND_JOINED, COMPOUND_BARE,
+    normalize_command as _normalize, fix_title
+)
 
 console = Console()
 T = config.USER_TITLE
@@ -67,21 +81,9 @@ KEEP_HISTORY_CONTENTS = 16
 # Tools that return raw data Gemini still has to turn into an answer. Every other tool already
 # returns the finished sentence, so DIGIDAW speaks it without a second Gemini round-trip.
 NEEDS_REPLY_TOOLS = {"web_search", "get_news", "find_files", "list_running_apps", "list_windows",
-                     "get_clipboard", "recall_memories", "list_protocols", "run_command", "daily_briefing",
+                     "get_clipboard", "recall_memories", "list_protocols", "run_command",
                      "get_selected_text"}
-# other ways models address the user; replaced by the configured title
-OTHER_TITLES = r"sir|tuan|king|bos|boss|master|kak|mas|pak|madam|nyonya|tuanku"
-# "buka firefox dan cari instagram": several commands in one sentence
-COMPOUND_JOINED = (r"\s+(?:dan|lalu|terus|kemudian|habis itu|setelah itu|sesudah itu|and then|then)\s+"
-                   r"(?=(?:buka|tutup|putar|putarkan|mainkan|setel|cari|carikan|search|atur|set|naikkan|turunkan|"
-                   r"kecilkan|besarkan|keraskan|pelankan|matikan|nyalakan|hidupkan|aktifkan|nonaktifkan|redupkan|"
-                   r"terangkan|gelapkan|ubah|ganti|jalankan|jalanin|bisukan|rapikan|susun|sambungkan|hubungkan|"
-                   r"putuskan|ambil|tangkap|tulis|catat|kunci|pindah|pindahkan|pindahin|minimize|"
-                   r"maximize|screenshot|jeda|pause|lanjutkan|stop|hentikan|kirim|mute|unmute|simpan|salin|"
-                   r"pasang|ingatkan|ingetin|kabari|kabarin|tempel|paste|(?:mode )?jangan ganggu|"
-                   r"(?:volume|suara|kecerahan|brightness|kipas)(?: layar)? (?:ke |jadi |di )?\d+|"
-                   r"timer \d+|alarm (?:jam|pukul))\b)")
-COMPOUND_SPLIT = re.compile(COMPOUND_JOINED + r"|\s+(?=(?:buka|tutup) \S)")   # "buka firefox tutup notepad": said without a joining word (each part must still be a known command)
+COMPOUND_SPLIT = re.compile(COMPOUND_JOINED + rf"|\s+(?={COMPOUND_BARE})")   # "buka firefox tutup notepad", "tutup agenda lanjutkan musik": said without "dan" (each part must still be a known command)
 BROWSER_OPEN = re.compile(r"(?:buka|jalankan|open) (chrome|google chrome|firefox|mozilla|edge|microsoft edge|brave|opera)")
 WEB_STEP = re.compile(r"(?:cari|carikan|search|buka|open|ke) (?:di (?:google )?)?(.+)")
 NUMBER_WORDS = {"satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5, "enam": 6, "tujuh": 7, "delapan": 8,
@@ -129,6 +131,7 @@ def _logged(fn):
         arg_str = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
         console.print(f"[dim cyan]  ⚙ {fn.__name__}({arg_str})[/dim cyan]")
         events.emit("tool", name=fn.__name__, args={k: str(v)[:80] for k, v in kwargs.items()})
+        way_back = undo.snapshot(fn.__name__, kwargs)       # how things are now, for "kembalikan"
         try:
             result = fn(*args, **kwargs)
         except ModuleNotFoundError as e:
@@ -143,6 +146,9 @@ def _logged(fn):
         try:
             habits.record(fn.__name__, kwargs, str(result))
             daily.note_tool(fn.__name__)
+            mind.record(fn.__name__, kwargs, str(result))
+            if way_back and not mind.FAILED.search(str(result)[:200]):
+                undo.did(fn.__name__, way_back)
         except Exception:
             pass
         return result
@@ -153,16 +159,16 @@ _tools_used: list[str] = []
 _calls_this_turn: list[tuple[str, dict, str]] = []     # (tool, kwargs, result) of the current command
 _job_stopped_now: list[bool] = []                      # this command stopped a job on the screen: the reply says so
 # skills that change what is on the screen or send input: the user is doing something else now
-SCREEN_TOOLS = {"open_application", "open_many", "open_website", "open_folder", "open_file", "open_generated",
+SCREEN_TOOLS = {"open_application", "open_many", "open_website", "open_folder", "open_file", "open_generated", "open_last_screenshot", "close_last_screenshot",
                 "close_application", "close_many", "close_all_apps", "close_tab", "close_current_tab", "switch_tab",
                 "focus_window", "window_action", "switch_workspace", "move_to_workspace", "navigate", "google_search",
                 "search_youtube", "play_youtube", "play_favourite", "play_spotify", "type_text", "press_keys", "show_hud", "hide_hud",
                 "lock_workstation", "click_here", "run_protocol", "open_script_manager", "run_script", "close_script_window", "open_agenda_page", "close_agenda_page", "sound_settings",
                 "side_by_side", "place_window", "swap_windows", "tidy_windows", "focus_previous", "open_on_workspace", "move_all_to_workspace",
-                "close_others", "open_terminal_in"}
+                "close_others", "open_terminal_in", "restore_workspace_session"}
 # tools that start work in the background: no open "follow-up" window afterwards, so a stray word
 # ("Star") isn't taken as a second image / file / scan
-BACKGROUND_TOOLS = {"train_my_call", "song_as_alarm", "do_on_screen", "click_on_screen", "generate_image", "create_file", "security_scan", "defender_scan", "improve_project",
+BACKGROUND_TOOLS = {"research_web", "browse_web", "news_details", "train_my_call", "song_as_alarm", "do_on_screen", "click_on_screen", "generate_image", "create_file", "security_scan", "defender_scan", "improve_project",
                     "restore_project_version", "scan_file", "analisis_sistem"}
 
 
@@ -237,7 +243,14 @@ def say(text: str) -> str:
 def learned_habits() -> str:
     """What Digidaw has learned by itself about the user: favourite apps, sites, music and the misheard
     words it now corrects ('apa yang kamu pelajari tentang saya', 'apa kebiasaan saya')."""
-    return habits.summary()
+    said = habits.summary()
+    try:
+        routines = mind.habits_noticed()
+        if routines:
+            said = f"{said} Dari kebiasaan sehari-hari: {'; '.join(routines[:5])}."
+    except Exception:
+        pass
+    return said
 
 
 def forget_correction(word: str) -> str:
@@ -246,8 +259,14 @@ def forget_correction(word: str) -> str:
             else f"Tidak ada koreksi tersimpan untuk '{word}', {T}.")
 
 
-ALL_SKILLS = (everyday.AI_TOOLS + quick_facts.AI_TOOLS + sysadmin.AI_TOOLS + name_spotter.AI_TOOLS + sc.AI_TOOLS + media.AI_TOOLS + window_manager.AI_TOOLS + ai_skills.AI_TOOLS
-              + protocols.AI_TOOLS + hud_server.AI_TOOLS + project_builder.AI_TOOLS + security_scan.AI_TOOLS + antigravity_analysis.AI_TOOLS + screen_context.AI_TOOLS + generator.AI_TOOLS + alarms.AI_TOOLS + agenda.AI_TOOLS + mobile_server.AI_TOOLS + gcal_sync.AI_TOOLS + notifications.AI_TOOLS + weather.AI_TOOLS + smarthome.AI_TOOLS + home_auto.AI_TOOLS + watchers.AI_TOOLS + daily.AI_TOOLS + whatsapp.AI_TOOLS + metrics.AI_TOOLS + pc_control.AI_TOOLS + file_tools.AI_TOOLS + screen_agent.AI_TOOLS + [ai_status, learned_habits, forget_correction, say])
+import agent_monitor
+import automations
+import workspace_sessions
+
+ALL_SKILLS = (everyday.AI_TOOLS + web_agent.AI_TOOLS + morning_report.AI_TOOLS + quick_facts.AI_TOOLS + sysadmin.AI_TOOLS + name_spotter.AI_TOOLS + sc.AI_TOOLS + media.AI_TOOLS + window_manager.AI_TOOLS + ai_skills.AI_TOOLS
+              + protocols.AI_TOOLS + hud_server.AI_TOOLS + project_builder.AI_TOOLS + security_scan.AI_TOOLS + antigravity_analysis.AI_TOOLS + screen_context.AI_TOOLS + generator.AI_TOOLS + alarms.AI_TOOLS + agenda.AI_TOOLS + mobile_server.AI_TOOLS + gcal_sync.AI_TOOLS + notifications.AI_TOOLS + weather.AI_TOOLS + smarthome.AI_TOOLS + home_auto.AI_TOOLS + watchers.AI_TOOLS + daily.AI_TOOLS + whatsapp.AI_TOOLS + metrics.AI_TOOLS + pc_control.AI_TOOLS + file_tools.AI_TOOLS + screen_agent.AI_TOOLS + mind.AI_TOOLS + undo.AI_TOOLS + assist.AI_TOOLS + keyboard_light.AI_TOOLS
+              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS
+              + [ai_status, learned_habits, forget_correction, say])
 def _usable(fn) -> bool:
     """Gemini must be able to build a schema from the function signature; one bad tool would make every
     AI request fail, so such a tool is left out (and reported) instead."""
@@ -263,6 +282,7 @@ def _usable(fn) -> bool:
 
 TOOLS = [_logged(f) for f in ALL_SKILLS if _usable(f)]
 TOOL_MAP = {f.__name__: f for f in TOOLS}
+mind.RUN = lambda tool, args: TOOL_MAP[tool](**(args or {})) if tool in TOOL_MAP else ""      # what a habit offers is done by the same skills
 
 
 # ─────────────────────────── Gemini agent ───────────────────────────
@@ -273,7 +293,10 @@ def _system_prompt() -> str:
     prompt = config.SYSTEM_PROMPT
     prompt += (f"\nThe user's title is '{T}' (exactly this spelling and capitalisation; never Sir, Tuan, King or another "
                f"title). Use it sparingly, not in every reply.")
-    prompt += ("\nCall yourself 'aku' and the user 'kamu' (close, friendly)." if config.ADDRESS_STYLE == "kamu"
+    prompt += (f"\nCall yourself 'aku'. Never say 'kamu' or 'Anda' to the user: where you would, say '{T}' instead, as a personal "
+               f"assistant does ('{T} mau aku putarkan lagi?'). Apart from that, don't add the title to every sentence."
+               if config.ADDRESS_STYLE == "kamu" and getattr(config, "TITLE_AS_YOU", True) else
+               "\nCall yourself 'aku' and the user 'kamu' (close, friendly)." if config.ADDRESS_STYLE == "kamu"
                else "\nCall yourself 'saya' and the user 'Anda' (never 'aku/kamu'), relaxed and warm.")
     prompt += ("\nEach user message starts with a [Konteks: ...] line: the current date/time, the window the user is "
                "looking at and, for window commands, the open windows. When they say 'ini' (this page/tab/text/link) "
@@ -288,9 +311,6 @@ def _system_prompt() -> str:
         prompt += habits.prompt_hint()
     except Exception:
         pass
-    facts = memory.all_facts()
-    if facts and len(facts) <= memory.ALL_IN_PROMPT:
-        prompt += "\nThings you remember about the user:\n" + "\n".join(f"- {f}" for f in facts)
     return prompt
 
 
@@ -337,14 +357,18 @@ def _dynamic_context(text: str, windows: bool | None = None, active: bool = True
     return "[Konteks: " + " | ".join(context) + "]"
 
 
-def _enrich_with_memory(message: str) -> str:
-    """Prepend semantically relevant memories to the user message for better context."""
+def _enrich_with_memory(message: str, query: str | None = None) -> str:
+    """Prepend only memories relevant to this turn so neither Gemini nor local models drag unrelated facts into every reply,
+    while keeping the system prompt static for prefix caching."""
     try:
-        if not memory.needs_lookup():
-            return message                      # every fact is already in the system prompt
-        relevant = memory.retrieve_relevant(message)
+        target = query if query is not None else message
+        if memory.needs_lookup():
+            relevant = memory.retrieve_relevant(target)
+        else:
+            matched = _facts_about(target, memory.all_facts())
+            relevant = "; ".join(matched)
         if relevant:
-            return f"[Konteks memori: {relevant}]\n{message}"
+            return f"[Konteks memori relevan (gunakan hanya bila nyambung langsung, jangan diungkit paksa): {relevant}]\n{message}"
     except Exception:
         pass
     return message
@@ -400,7 +424,7 @@ def _combine(results: list[str]) -> str:
 
 
 # ── a slow Google answer must not freeze Digidaw for 20-40 s ──
-HEDGE_AFTER = 4.0          # no answer yet after this many seconds: ask the next model too, take whichever is first
+HEDGE_AFTER = 7.5          # no answer yet after this many seconds: ask the next model too if quota has headroom
 FIRST_CALL_BUDGET = 12.0   # the first decision never waits longer than this (each model alone may take 20 s); for
                            # online questions a search answered by the local model takes over (_local_search_answer)
 # A command that ran out of time must not open / close / type anything afterwards. Each command runs on its own
@@ -435,6 +459,15 @@ def _turn_contents(message: str) -> list:
 # sentence is said at once, instead of waiting for the whole answer (a long one takes seconds longer to write).
 _live = None
 _voiced: set[int] = set()            # id() of responses whose text went to the live voice
+
+
+_unsure_call = False                 # set by core while a phrase after a call that wasn't sure is handled
+
+
+def set_unsure_call(unsure: bool):
+    """The call before this phrase wasn't a sure one (core.on_heard): what the local brain doesn't understand isn't sent on to Gemini."""
+    global _unsure_call
+    _unsure_call = bool(unsure)
 
 
 def set_live(live):
@@ -549,8 +582,9 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
             if not done:
                 if not hedged and queue and time.time() - start >= HEDGE_AFTER:
                     hedged = True
-                    console.print(f"[dim]  ↪ {', '.join(pending.values())} lambat, {queue[0]} ikut ditanya[/dim]")
-                    launch()
+                    if llm.can_hedge(queue[0]):
+                        console.print(f"[dim]  ↪ {', '.join(pending.values())} lambat, {queue[0]} ikut ditanya[/dim]")
+                        launch()
                 continue
             for future in done:
                 model = pending.pop(future)
@@ -674,7 +708,7 @@ def ask_agent(text: str) -> str | None:
     if _system_notes:
         message = "[Catatan sistem: " + " | ".join(_system_notes[-6:]) + "]\n" + text
         _system_notes.clear()
-    message = _enrich_with_memory(message)
+    message = _enrich_with_memory(message, text)
     message = _dynamic_context(text) + "\n" + message
     direct_ok = not QUESTION_RE.search(text) and not _only_words
     # a question's answer is spoken while it is written; an action's reply is the tool's own short result
@@ -737,18 +771,19 @@ def ask_agent(text: str) -> str | None:
 # whatever the local model is unsure about.
 
 LOCAL_TOOL_NAMES = [
-    "open_application", "open_many", "open_website", "close_application", "close_many", "focus_window",
+    "open_application", "open_many", "open_website", "close_application", "close_many", "close_all_apps", "focus_window",
     "window_action", "list_windows", "switch_workspace", "move_to_workspace", "close_tab", "switch_tab", "close_current_tab", "navigate",
     "play_youtube", "media_control", "now_playing", "play_spotify", "set_volume", "volume_up", "volume_down",
-    "volume_mute", "set_brightness", "take_screenshot", "type_text", "press_keys", "write_note", "read_last_note",
+    "volume_mute", "set_brightness", "take_screenshot", "open_last_screenshot", "close_last_screenshot", "type_text", "press_keys", "write_note", "read_last_note",
     "set_timer", "set_alarm", "set_reminder_at", "list_timers", "cancel_timers", "get_time", "get_date",
     "add_event", "list_events", "delete_event",
-    "get_weather", "get_forecast", "get_system_status", "get_temperature", "open_folder",
+    "get_weather", "get_forecast", "get_system_status", "get_ram", "get_cpu", "get_gpu", "get_temperature", "open_folder",
     "lamp_power", "lamp_brightness", "lamp_color", "lamp_status", "open_file", "find_files", "remember", "recall_memories",
-    "learned_habits", "lock_workstation", "shutdown_pc", "restart_pc", "sleep_pc", "google_search",
-    "read_notifications", "reply_message", "lamp_scene", "sun_today", "watch_for", "list_watches", "cancel_watch", "daily_recap",
-    "screen_time", "performance_report", "app_volume", "mic_control", "clipboard_history", "paste_previous",
+    "learned_habits", "learned_routines", "suggest_routine", "lock_workstation", "shutdown_pc", "restart_pc", "sleep_pc", "google_search",
+    "read_notifications", "summarize_notifications", "reply_message", "lamp_scene", "sun_today", "watch_for", "list_watches", "cancel_watch", "daily_recap",
+    "screen_time", "performance_report", "quality_report", "app_volume", "mic_control", "clipboard_history", "paste_previous",
     "copy_screen_text", "port_process", "open_ports", "service_control", "explain_last_error",
+    "research_web", "browse_web", "web_details", "open_web_source", "daily_briefing", "news_details", "latest_news", "ihsg", "add_news_topic", "remove_news_topic", "list_news_topics", "leaving", "arriving",
 ]
 # words that mean the answer has to come from the internet, the screen, a document or a big Gemini skill
 ONLINE_TOPIC_RE = re.compile(
@@ -763,7 +798,8 @@ RECENT_RE = re.compile(r"\b(?:terbaru|terkini|hari ini|kemarin|semalam|minggu in
 ASKING_RE = re.compile(r"\b(?:apa|apakah|siapa|berapa|kapan|bagaimana|gimana|mana|kenapa|mengapa)\b|^ada\b|\?")
 GEMINI_SKILL_RE = re.compile(
     r"\b(?:layar|screen|lihat ini|baca ini|apa ini|error (?:apa|ini)|dokumen|file ini|pdf|halaman ini|artikel ini|"
-    r"rangkum|ringkas|terjemahkan|teks yang (?:saya |aku )?(?:blok|pilih|sorot)|project|proyek|gambar|logo|poster|"
+    r"(?:rangkum(?:kan)?|ringkas(?:kan)?)(?! (?:semua |isi )?(?:pesan|chat|obrolan|percakapan|notif|notifikasi)\b)|"
+    r"terjemahkan|teks yang (?:saya |aku )?(?:blok|pilih|sorot)|project|proyek|gambar|logo|poster|"
     r"wallpaper|presentasi|excel|word|protokol|protocol|scan|pindai|keamanan (?:laptop|komputer|pc|sistem)|"
     r"(?:cek|ada|scan|pindai) virus|malware|diagnos|briefing|"
     r"clipboard|perintah terminal|jalankan perintah)\b")
@@ -803,7 +839,7 @@ CHAT_RE = re.compile(r"\b(?:makasih|terima kasih|thanks|mantap|keren|bagus|oke|o
                      r"ceritakan|jelaskan|terangkan|pantun|puisi|cerita|dongeng|lelucon|joke|lawak|definisi|arti(?:nya)?|"
                      r"maksud(?:nya)?|sejarah|fakta|tips|saran)\b")
 ACTION_VERB_RE = re.compile(
-    r"^(?:tolong |coba |bisa |bisakah |mohon |dong )?(?:buka|bukakan|tutup|nyalakan|hidupkan|matikan|aktifkan|nonaktifkan|"
+    r"^(?:tolong |coba |bisa |bisakah |mohon |dong |langsung ){0,2}(?:buka|bukakan|tutup|nyalakan|hidupkan|matikan|aktifkan|nonaktifkan|"
     r"putar|putarkan|setel|mainkan|jeda|pause|lanjutkan|hentikan|stop|kecilkan|besarkan|naikkan|turunkan|keraskan|"
     r"pelankan|atur|ubah|ganti|rubah|jalankan|pindah|pindahkan|kirim|ketik|ketikkan|tekan|klik|pencet|kunci|minimize|"
     r"balas|bales|balasin|balaskan|jawab|jawabin|bilang ke|bilangin|sampaikan|kabari|kabarin|berikan jawaban|"
@@ -825,7 +861,7 @@ NUDGE = ("[Sistem] Kamu belum memanggil tool apa pun, jadi belum ada yang terjad
 PLACEHOLDER_ARG_RE = re.compile(r"(?:current|default|auto|none|null|here|sekarang|saat ini|lokasi (?:saya|sekarang)|"
                                 r"di sini|otomatis|kota saya|aktif)", re.IGNORECASE)
 EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
-DIALOG_TURNS = 6               # recent turns both brains see
+DIALOG_TURNS = 10              # recent turns both brains see (fits comfortably inside LOCAL_CONTEXT = 6144)
 _dialog: list[dict] = []       # {"user", "reply", "brain"}: the conversation, whichever brain answered
 _unsynced: list[dict] = []     # turns answered without Gemini that Gemini hasn't been told about yet
 _brain_used = ""               # "local" / "gemini" / "fast" for the current command (shown on the console)
@@ -881,7 +917,7 @@ def needs_gemini(text: str) -> bool:
 # memory, which makes it 2-3x faster. A command that matches no group gets every tool (nothing is missed).
 LOCAL_TOOL_GROUPS = [
     (r"buka|jalankan|open|tutup|close|keluar dari|aplikasi|app|situs|website|web", [
-        "open_application", "open_many", "open_website", "close_application", "close_many", "focus_window"]),
+        "open_application", "open_many", "open_website", "close_application", "close_many", "close_all_apps", "focus_window"]),
     (r"^ke |kembali ke|balik ke|beralih|fokus|jendela|window|minimi|maksimal|maximi|kecilkan jendela|kiri|kanan|pindah|workspace|ruang kerja|desktop", [
         "window_action", "focus_window", "list_windows", "switch_workspace", "move_to_workspace"]),
     (r"tab|halaman|scroll|gulir|refresh|muat ulang|kembali|mundur", [
@@ -899,8 +935,8 @@ LOCAL_TOOL_GROUPS = [
         "set_timer", "set_alarm", "set_reminder_at", "list_timers", "cancel_timers"]),
     (r"acara|agenda|jadwal|ulang ?tahun|ultah|tanggal|rapat|meeting|kondangan|ujian|wisuda|arisan|janji|deadline", [
         "add_event", "list_events", "delete_event"]),
-    (r"status|baterai|batre|cpu|ram|memori|sistem|laptop|komputer|pc|suhu|panas|kipas|temperatur|gpu", [
-        "get_system_status", "get_temperature"]),
+    (r"status|baterai|batre|cpu|ram|memori|sistem|laptop|komputer|pc|suhu|panas|kipas|temperatur|gpu|vga|rtx|vram|prosesor", [
+        "get_system_status", "get_ram", "get_cpu", "get_gpu", "get_temperature"]),
     (r"cuaca|hujan|panas|suhu|dingin|cerah|weather|besok|lusa|prakiraan|ramalan", ["get_weather", "get_forecast"]),
     (r"lampu|lamp|suasana", ["lamp_power", "lamp_brightness", "lamp_color", "lamp_scene", "lamp_status"]),
     (r"matahari|terbenam|terbit|senja", ["sun_today"]),
@@ -908,12 +944,14 @@ LOCAL_TOOL_GROUPS = [
     (r"rangkuman|rekap|ringkasan hari|hari ini ngapain|screen time|waktu layar|di depan laptop", [
         "daily_recap", "screen_time"]),
     (r"kinerja|performa|seberapa (?:bagus|baik|cepat)", ["performance_report"]),
-    (r"pesan|chat|notif|notifikasi|whatsapp|telegram|email|surel", ["read_notifications"]),
+    (r"\bmutu\b|memburuk|membaik", ["quality_report"]),
+    (r"pesan|chat|notif|notifikasi|whatsapp|telegram|email|surel|obrolan|grup|telepon|telpon|telfon|nelpon|menelepon|menelpon|panggilan|missed call", [
+        "read_notifications", "summarize_notifications"]),
     (r"balas|bales|kirim (?:pesan|wa|whatsapp)", ["reply_message"]),
     (r"file|berkas|folder|direktori|dokumen|unduhan|download", ["open_folder", "open_file", "find_files"]),
     (r"ketik|ketikkan|tekan|shortcut|tombol|enter", ["type_text", "press_keys"]),
-    (r"screenshot|tangkap layar|tangkapan layar", ["take_screenshot"]),
-    (r"ingat|lupa|tentang saya|tentang aku|kebiasaan|favorit|kesukaan|pelajari", ["recall_memories", "learned_habits"]),
+    (r"screenshot|screenshoot|tangkap layar|tangkapan layar", ["take_screenshot", "open_last_screenshot", "close_last_screenshot"]),
+    (r"ingat|lupa|tentang saya|tentang aku|kebiasaan|favorit|kesukaan|pelajari|saran rutinitas", ["recall_memories", "learned_habits", "learned_routines", "suggest_routine"]),
     (r"kunci|matikan|shutdown|restart|mulai ulang|sleep|tidurkan", [
         "lock_workstation", "shutdown_pc", "restart_pc", "sleep_pc"]),
     (r"cari|carikan|google|search", ["google_search"]),
@@ -923,7 +961,7 @@ ALWAYS_LOCAL_TOOLS = ["remember"]
 CORE_LOCAL_TOOLS = ["open_application", "open_website", "close_application", "focus_window", "window_action",
                     "play_youtube", "media_control", "set_volume", "write_note", "set_timer", "get_system_status",
                     "google_search"]
-COMMAND_VERB_RE = re.compile(r"^(?:tolong |coba |bisa |bisakah |mohon )?(?:buka|tutup|nyalakan|matikan|atur|setel|ubah|ganti|"
+COMMAND_VERB_RE = re.compile(r"^(?:tolong |coba |bisa |bisakah |mohon |langsung ){0,2}(?:buka|tutup|nyalakan|matikan|atur|setel|ubah|ganti|"
                              r"jalankan|hidupkan|pindahkan|kirim|hapus|simpan|bikin|buat|tampilkan|sembunyikan|perbesar|perkecil)\b")
 _schema_cache: dict[str, dict] = {}
 
@@ -958,14 +996,17 @@ def _local_tools(text: str = "", offline: bool = False) -> list[dict] | None:
 def _local_system_prompt(offline: bool) -> str:
     """Only things that rarely change: Ollama reuses the processed prompt (tools included) while it stays the same,
     which saves seconds per command. The clock and the active window go into the user message instead."""
-    pronouns = ('sebut dirimu "aku" dan panggil user "kamu", akrab seperti teman dekat.' if config.ADDRESS_STYLE == "kamu"
+    pronouns = (f'sebut dirimu "aku" dan panggil user "{T}" (jangan "kamu"), hangat dan santai seperti asisten pribadi yang sudah akrab.'
+                if config.ADDRESS_STYLE == "kamu" and getattr(config, "TITLE_AS_YOU", True) else
+                'sebut dirimu "aku" dan panggil user "kamu", akrab seperti teman dekat.' if config.ADDRESS_STYLE == "kamu"
                 else 'sebut dirimu "saya" dan panggil user "Anda" (jangan "aku/kamu"), tetap santai.')
     import random
     hour = datetime.datetime.now().hour
     part = "pagi" if 4 <= hour < 11 else "siang" if hour < 15 else "sore" if hour < 18 else "malam"
     # the same examples for the whole part of the day: an unchanged prompt is reused by Ollama (~1 s saved per request)
     rng = random.Random(f"{datetime.date.today()}-{part}")
-    examples = "\n".join(f"User: {q} → {persona._pronouns(rng.choice(answers))}" for q, answers in config.LOCAL_TONE_EXAMPLES.items())
+    chosen_keys = rng.sample(list(config.LOCAL_TONE_EXAMPLES), min(6, len(config.LOCAL_TONE_EXAMPLES)))
+    examples = "\n".join(f"User: {q} → {persona._pronouns(rng.choice(config.LOCAL_TONE_EXAMPLES[q]))}" for q in chosen_keys)
     prompt = config.LOCAL_SYSTEM_PROMPT.format(title=T, pronouns=pronouns, examples=examples)
     if offline:
         prompt += ("\nAI online (Gemini) sedang tidak tersedia. Pengetahuan umum tetap dijawab; berita, harga, dan hal yang berubah "
@@ -974,9 +1015,6 @@ def _local_system_prompt(offline: bool) -> str:
         prompt += habits.prompt_hint()
     except Exception:
         pass
-    facts = memory.all_facts()
-    if facts:
-        prompt += "\nYang kamu ingat tentang user:\n" + "\n".join(f"- {f}" for f in facts[:memory.ALL_IN_PROMPT])
     return prompt
 
 
@@ -1022,10 +1060,12 @@ def ask_local(text: str, offline: bool = False, tools_only: bool = False) -> str
         return _ask_routed(text, offline, tools_only)
     messages = [{"role": "system", "content": _local_system_prompt(offline)}]
     for turn in _dialog[-DIALOG_TURNS:]:
-        messages += [{"role": "user", "content": turn["user"][:300]}, {"role": "assistant", "content": turn["reply"][:300]}]
+        messages += [{"role": "user", "content": turn["user"][:500]}, {"role": "assistant", "content": turn["reply"][:500]}]
     context = _dynamic_context(text, active=False)
     notes = " | ".join(_system_notes[-4:])
-    messages.append({"role": "user", "content": context + (f"\n[Catatan: {notes}]" if notes else "") + "\n" + text})
+    rel_facts = _facts_about(text, memory.all_facts())
+    mem_line = f"\n[Memori relevan: {'; '.join(rel_facts[:memory.ALL_IN_PROMPT])}]" if rel_facts else ""
+    messages.append({"role": "user", "content": context + (f"\n[Catatan: {notes}]" if notes else "") + mem_line + "\n" + text})
     tools = _local_tools(text, offline)
     if tools is None:
         console.print("[dim]  ↪ perintah di luar kemampuan otak lokal, diteruskan ke Gemini[/dim]")
@@ -1101,13 +1141,50 @@ RETRY_RE = re.compile(r"coba(?: (?P<verb>\w+))? lagi|coba ulang(?:i)?|ulangi(?: 
 RETRY_WINDOW = 180
 RESUME_RE = re.compile(r"(?:oke |ok |ya |baik )?(?:sudah|udah|beres|selesai|lanjut|lanjutkan|terus|teruskan|terusin)"
                        r"(?: ya| dong| tugasnya| sekarang)?")
-TALK_TEMPERATURE = 0.5             # (0.7 wandered off: "Aduh, makasih. Kamu sekarang di pagi hari, kan?")
-TALK_RULES = """Di giliran ini kamu hanya berbicara: tidak ada yang kamu lakukan di komputer, jadi jangan pernah mengaku \
-sudah atau sedang melakukan sesuatu. Pengetahuan umum (sejarah, sains, geografi) langsung dijawab dengan singkat. Jangan mengarang angka atau nama."""
+TALK_TEMPERATURE = 0.65            # expressive natural chat while guarded by LEAKED_THINKING_RE + low-temp retry
+TALK_RULES = """Di giliran ini kamu hanya mengobrol: tidak ada aksi komputer yang dijalankan, jadi jangan pernah mengaku \
+sudah atau sedang mengubah sesuatu di laptop. Tanggapi dengan hidup, hangat, cerdas, dan nyambung seperti sahabat sekaligus \
+asisten pribadi yang benar-benar menyimak (termasuk saat user bercanda, curhat, merayakan sesuatu, atau meminta pendapat). \
+Pertanyaan pengetahuan umum langsung dijawab ringkas dan jelas. Jangan mengarang angka atau nama."""
 
 
 MUSIC_TALK_RE = re.compile(r"\b(?:musik|lagu|nyanyi|penyanyi|band|album|putar|dengar)\b", re.IGNORECASE)
-ABOUT_ME_RE = re.compile(r"\b(?:tentang (?:aku|saya)|kenal (?:aku|saya)|ingat apa|siapa (?:aku|saya)|nama(?:ku| saya)|tahu apa tentang)\b", re.IGNORECASE)
+AMBIENT_TALK_RE = re.compile(
+    r"\b(?:suasana|cuaca|hujan|panas|dingin|adem|malam|sore|pagi|begadang|santai|sibuk|ngapain|bosan|gabut|"
+    r"enaknya|saran|ide|mood|capek|lelah|ngoding|kerja|fokus|kopi|makan|lagu|musik)\b",
+    re.IGNORECASE,
+)
+
+
+def _ambient_vibe() -> str:
+    """Zero-I/O snapshot of live ambient context (weather, playing track, active coding agent) for natural chat."""
+    bits: list[str] = []
+    try:
+        w = (hud_server._latest.get("weather") or {})
+        if w.get("condition") and w.get("temp"):
+            bits.append(f"cuaca di luar {w['condition'].lower()} {w['temp']}")
+    except Exception:
+        pass
+    try:
+        sessions = media.cached_sessions() or []
+        playing = next((s for s in sessions if s.get("status") == media.PLAYING and len(str(s.get("title") or "")) >= 4), None)
+        if playing:
+            bits.append(f"lagu sedang berputar: {persona.song_title(playing['title'])}")
+    except Exception:
+        pass
+    try:
+        working = [s for s in agent_monitor.snapshot() if s.get("state") == "working"]
+        if working:
+            proj = working[0].get("project") or "terminal"
+            bits.append(f"agen {working[0].get('brand', 'koding')} sedang bekerja di {proj}")
+    except Exception:
+        pass
+    return "; ".join(bits)
+ABOUT_ME_RE = re.compile(
+    r"\b(?:tentang (?:aku|saya)|kenal (?:aku|saya)|ingat apa|siapa (?:aku|saya)|nama(?:ku| saya)|tahu apa tentang|"
+    r"kesukaan(?:ku| saya)|favorit(?:ku| saya)|alergi(?:ku| saya)|kebiasaan(?:ku| saya)|profil (?:saya|aku)|data (?:saya|aku))\b",
+    re.IGNORECASE,
+)
 TIME_TALK_RE = re.compile(r"\b(?:pagi|siang|sore|malam|jam|hari|tanggal|sekarang|besok|kemarin|tadi|nanti|bulan|tahun|minggu)\b", re.IGNORECASE)
 LEAKED_THINKING_RE = re.compile(r"\b(?:user bertanya|user meminta|pertanyaan ini|konteks waktu|kita lanjutkan|kita harus|kita tahu|kita cukup|jawaban yang akurat|\[konteks)\b", re.IGNORECASE)
 
@@ -1126,32 +1203,201 @@ def _talk_prompt(offline: bool, text: str = "") -> str:
             prompt += habits.prompt_hint()
         except Exception:
             pass
+    if AMBIENT_TALK_RE.search(text):
+        vibe = _ambient_vibe()
+        if vibe:
+            prompt += f"\n\nSuasana sekitar saat ini (sebutkan HANYA jika benar-benar nyambung alami, jangan dipaksakan): {vibe}."
+    example = _tone_example_for(text)
+    if example:                 # (after everything that stays the same: Ollama still reuses the processed start of the prompt)
+        prompt += f"\n\nKalimat user mirip contoh ini, jawab dengan gaya yang sama (kata-katamu sendiri):\nUser: {example[0]} → {example[1]}"
     return prompt
+
+
+def _tone_example_for(text: str) -> tuple[str, str] | None:
+    """The example of config.LOCAL_TONE_EXAMPLES this sentence is close to, with one of its answers. Only six of them are in the prompt
+    at a time, and without its own the small model went its own way (21 Nov: "kamu lagi ngapain" -> "Mengintai apakah Tuan lagi ada di
+    sini.", "makasih ya udah bantu" -> "Teman, selalu senang bisa bantu.")."""
+    import random
+    said = re.sub(r"[^\w\s]", "", text.lower()).strip()
+    said = re.sub(r"\b(?:anda|kau|engkau|lu|lo|elo)\b", "kamu", said)          # ("Siapa anda" is "siapa kamu")
+    if not said or len(said.split()) > 8:
+        return None
+    best, score = None, 0.0
+    for key in config.LOCAL_TONE_EXAMPLES:
+        ratio = 1.0 if sorted(said.split()) == sorted(key.split()) else difflib.SequenceMatcher(None, said, key).ratio()   # ("kamu siapa")
+        if said.startswith(key + " ") and len(key.split()) >= 2:
+            ratio = max(ratio, 0.85)                      # "makasih ya udah bantu" is "makasih ya" said longer
+        if ratio > score:
+            best, score = key, ratio
+    if not best or score < 0.8:
+        return None
+    return best, persona._pronouns(random.choice(config.LOCAL_TONE_EXAMPLES[best]))
 
 
 def _facts_about(text: str, facts: list[str]) -> list[str]:
     """The remembered facts this sentence touches: a shared word of 4 letters or more, or a question about what is known of the user."""
-    words = {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())} - {"yang", "saya", "kamu", "dong", "juga", "sudah", "lagi", "ini", "itu", "apa", "siapa", "punya"}
+    stop = {"yang", "saya", "kamu", "anda", "tuan", "user", "pengg", "dong", "juga", "sudah", "lagi", "ini", "itu", "apa", "siapa", "punya"}
+    words = {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())} - stop
     if ABOUT_ME_RE.search(text):
         return facts
-    return [f for f in facts if words & {w[:5] for w in re.findall(r"[a-z]{4,}", f.lower())}]
+    return [f for f in facts if words & ({w[:5] for w in re.findall(r"[a-z]{4,}", f.lower())} - stop)]
+
+
+TALK_MAX_TOKENS = 120          # (160 let "siapa kamu" run to five sentences: talk_exam, "kepanjangan")
+TALK_MOST_SENTENCES = 3
+# a scene described instead of said: "*tersenyum*", "(mengangguk)", "Menatap layar dengan senyum kecil" (20 Nov, for "cukup itu saja")
+STAGE_DIRECTION_RE = re.compile(r"^\s*(?:\*[^*]{1,80}\*|\([^)]{1,80}\)|(?:menatap|tersenyum|mengangguk|tertawa|terkekeh|menghela|sambil)\b[^.!?\n]*[.!?\n]?)\s*",
+                                re.IGNORECASE)
+
+
+# what the small model now and then calls the user instead of the title ("Teman, selalu senang bisa bantu.", 21 Nov)
+OTHER_ADDRESS = ("teman", "kawan", "sobat", "bro", "sis", "sahabat", "sayang", "bestie", "bos", "kak", "gan")
+
+
+def _other_address_re():
+    words = [w for w in OTHER_ADDRESS if w != T.lower()]
+    return re.compile(rf"^(?:{'|'.join(words)})\b,\s*|,\s*(?:{'|'.join(words)})\b(?=\s*[.!?]|\s*$)", re.IGNORECASE)
+
+
+def _talk_trim(text: str, lead: bool = True) -> str:
+    """A chat reply as it is said: no stage directions, no other way of calling the user, and three sentences at most."""
+    if not text:
+        return text
+    text = re.sub(r"\*[^*]{1,80}\*", "", text)
+    text = _other_address_re().sub("", text).strip()
+    text = text[:1].upper() + text[1:]
+    if lead:
+        while (m := STAGE_DIRECTION_RE.match(text)) and m.end() > 0:
+            text = text[m.end():]
+    sentences = re.findall(r".+?(?:[.!?](?=\s|$)|$)", text.replace("\n", " "))
+    return " ".join(p.strip() for p in sentences[:TALK_MOST_SENTENCES] if p.strip()).strip()
 
 
 def _local_talk(text: str, offline: bool) -> str | None:
-    """Small talk with the local model; None when it claims a deed anyway (the online AI takes over)."""
+    """Small talk with the local model; None when it claims a deed anyway (the online AI takes over).
+    When LiveSpeech is active, finished clean sentences are streamed to TTS while later sentences are still being generated."""
     global _brain_used
-    history = [(t["user"][:300], t["reply"][:300]) for t in _dialog[-DIALOG_TURNS:]]
+    import tts
+    history = [(t["user"][:500], t["reply"][:500]) for t in _dialog[-DIALOG_TURNS:]]
     # the clock only when the sentence is about time: otherwise the small model comments on it ("Sudah pagi, hehe")
     said = f"{_dynamic_context(text, active=False)}\n{text}" if TIME_TALK_RE.search(text) or DEICTIC_RE.search(_normalize(text)) else text
-    reply = local_llm.generate(_talk_prompt(offline, text), said, history=history, max_tokens=160, temperature=TALK_TEMPERATURE)
+    prompt = _talk_prompt(offline, text)
+    live = _live if (_live is not None and config.STREAM_REPLIES) else None
+    if live is not None:
+        state = {"raw": "", "buf": "", "voiced": False, "aborted": False}
+
+        def on_token(delta: str):
+            if state["aborted"]:
+                return
+            state["raw"] += delta
+            if "<think>" in state["raw"] and "</think>" not in state["raw"]:
+                return
+            cleaned = EMOJI_RE.sub("", local_llm.strip_thinking(state["raw"]))
+            if LEAKED_THINKING_RE.search(cleaned) or (not offline and (ACTION_CLAIM_RE.search(cleaned) or DONE_CLAIM_RE.search(cleaned))):
+                state["aborted"] = True
+                if state["voiced"]:
+                    live.abort()
+                    tts.stop()
+                return
+            state["buf"] += delta
+            if "<think>" in state["buf"]:
+                state["buf"] = re.sub(r"<think>.*?</think>", "", state["buf"], flags=re.DOTALL)
+            pieces = tts.LiveSpeech.BREAK_RE.split(state["buf"])
+            if len(pieces) > 1:
+                done_pieces, state["buf"] = pieces[:-1], pieces[-1]
+                chunk = _talk_trim(EMOJI_RE.sub("", local_llm.strip_thinking(" ".join(done_pieces))).strip(), lead=not state["voiced"])
+                if state.get("said", 0) >= TALK_MOST_SENTENCES:
+                    return                       # (enough said: the rest is generated but not spoken)
+                if len(chunk) >= tts.LiveSpeech.MIN_CHARS:
+                    live.feed(chunk + " ")
+                    state["voiced"] = True
+                    state["said"] = state.get("said", 0) + len(re.findall(r"[.!?](?:\s|$)", chunk + " ")) or 1
+                elif chunk:
+                    state["buf"] = f"{chunk} {state['buf']}".lstrip()
+
+        reply = local_llm.generate_stream(prompt, said, history=history, max_tokens=TALK_MAX_TOKENS, temperature=TALK_TEMPERATURE, on_token=on_token)
+    else:
+        state = {"voiced": False, "aborted": False, "buf": ""}
+        reply = local_llm.generate(prompt, said, history=history, max_tokens=TALK_MAX_TOKENS, temperature=TALK_TEMPERATURE)
     if not reply or LEAKED_THINKING_RE.search(reply):    # nothing, or its reasoning came out as the answer: once more, more strictly
-        reply = local_llm.generate(_talk_prompt(offline, text), said, history=history, max_tokens=80, temperature=0.1)
+        if state["voiced"] and live is not None:
+            live.abort()
+            tts.stop()
+            state["voiced"] = False
+        reply = local_llm.generate(prompt, said, history=history, max_tokens=80, temperature=0.1)
         if LEAKED_THINKING_RE.search(reply or ""):
             return None
     if not reply or (not offline and (ACTION_CLAIM_RE.search(reply) or DONE_CLAIM_RE.search(reply))):
+        if state["voiced"] and live is not None:
+            live.abort()
+            tts.stop()
         return None
+    clean_reply = _talk_trim(EMOJI_RE.sub("", reply).strip()) or EMOJI_RE.sub("", reply).strip()
+    if live is not None and state["voiced"] and not state["aborted"]:
+        tail = _talk_trim(EMOJI_RE.sub("", local_llm.strip_thinking(state["buf"])).strip(), lead=False)
+        if tail and state.get("said", 0) < TALK_MOST_SENTENCES:
+            live.feed(tail)
+        live.flush()
+        live.covered = True
     _brain_used = "local"
-    return EMOJI_RE.sub("", reply).strip()
+    return clean_reply
+
+
+def _stream_short_reply(system: str, user: str, max_tokens: int, temperature: float = 0.2, clean_fact: bool = False) -> str:
+    """Stream a short factual or tool-summary answer sentence-by-sentence into LiveSpeech when active."""
+    live = _live if (_live is not None and config.STREAM_REPLIES) else None
+    if live is None:
+        raw = local_llm.generate(system, user, max_tokens=max_tokens, temperature=temperature)
+        return _spoken_answer(raw) if clean_fact else EMOJI_RE.sub("", raw or "").strip()
+    import tts
+
+    state = {"raw": "", "buf": "", "voiced": False, "aborted": False, "sentences": 0}
+
+    def _clean_piece(piece: str) -> str:
+        return _spoken_answer(piece) if clean_fact else EMOJI_RE.sub("", local_llm.strip_thinking(piece)).strip()
+
+    def on_token(delta: str):
+        if state["aborted"] or (clean_fact and state["sentences"] >= MOST_SENTENCES):
+            return
+        state["raw"] += delta
+        if "<think>" in state["raw"] and "</think>" not in state["raw"]:
+            return
+        if LEAKED_THINKING_RE.search(local_llm.strip_thinking(state["raw"])):
+            state["aborted"] = True
+            if state["voiced"]:
+                live.abort()
+                tts.stop()
+            return
+        state["buf"] += delta
+        if "<think>" in state["buf"]:
+            state["buf"] = re.sub(r"<think>.*?</think>", "", state["buf"], flags=re.DOTALL)
+        if clean_fact and state["buf"].count("(") > state["buf"].count(")"):
+            return
+        pieces = tts.LiveSpeech.BREAK_RE.split(state["buf"])
+        if len(pieces) > 1:
+            done_pieces, state["buf"] = pieces[:-1], pieces[-1]
+            for p in done_pieces:
+                if clean_fact and state["sentences"] >= MOST_SENTENCES:
+                    state["buf"] = ""
+                    break
+                chunk = _clean_piece(p)
+                if len(chunk) >= tts.LiveSpeech.MIN_CHARS:
+                    live.feed(chunk + " ")
+                    state["voiced"] = True
+                    state["sentences"] += 1
+                elif chunk:
+                    state["buf"] = f"{chunk} {state['buf']}".lstrip()
+
+    raw = local_llm.generate_stream(system, user, max_tokens=max_tokens, temperature=temperature, on_token=on_token)
+    cleaned = _spoken_answer(raw) if clean_fact else EMOJI_RE.sub("", raw or "").strip()
+    if state["voiced"] and not state["aborted"]:
+        if not clean_fact or state["sentences"] < MOST_SENTENCES:
+            tail = _clean_piece(state["buf"])
+            if tail:
+                live.feed(tail)
+        live.flush()
+        live.covered = True
+    return cleaned
 
 
 def _routed_tool(tool: str, text: str, context: str, offline: bool) -> str | None:
@@ -1165,7 +1411,7 @@ def _routed_tool(tool: str, text: str, context: str, offline: bool) -> str | Non
         _calls_this_turn.append((tool, {}, result))
         _brain_used = "local"
         return result
-    shots = [(i["text"], i["args"]) for i in experience.similar(text, tool=tool, limit=2)]
+    shots = [(i["text"], i["args"]) for i in experience.similar(text, tool=tool, limit=2) if not i.get("pick_only")]
     args = local_router.fill_args(fn, text, context, shots)
     if args is None:
         console.print(f"[dim]  ↪ argumen {tool} belum jelas, diteruskan ke Gemini[/dim]")
@@ -1177,10 +1423,14 @@ def _routed_tool(tool: str, text: str, context: str, offline: bool) -> str | Non
         return safety.question()
     if tool in NEEDS_REPLY_TOOLS or QUESTION_RE.search(text):     # asked something: the answer, not the whole report
         try:
-            answer = local_llm.generate(_talk_prompt(offline, text), f"Pertanyaan user: {text}\nHasil dari sistem: {result[:1500]}\n"
-                                        "Jawab singkat berdasarkan hasil itu saja, jangan menambah apa pun.", max_tokens=120)
+            answer = _stream_short_reply(
+                _talk_prompt(offline, text),
+                f"Pertanyaan user: {text}\nHasil dari sistem: {result[:1500]}\nJawab singkat berdasarkan hasil itu saja, jangan menambah apa pun.",
+                max_tokens=120,
+                temperature=0.2,
+            )
             if answer:
-                return EMOJI_RE.sub("", answer).strip()
+                return answer
         except Exception as e:
             diag.warn_once("local.phrase", "otak lokal gagal merangkai hasil alat", e)
     return _combine([result])
@@ -1215,12 +1465,22 @@ def _agreed_short_answer(text: str) -> str:
     return short
 
 
+OPEN_ADVICE_RE = re.compile(
+    r"\b(?:menurut(?:mu| kamu| anda)|pilih(?:an)?|lebih (?:suka|baik|enak|bagus|cocok)|enak(?:nya)?|"
+    r"mending(?:an)?|sebaiknya|ide|saran|tips|trik|motivasi)\b",
+    re.IGNORECASE,
+)
+
+
 def _know_answer(text: str, offline: bool) -> str | None:
     """A knowledge question, answered here when that can be trusted. None = the online AI should answer it."""
     global _brain_used
 
-    def say(how: str, user: str, max_tokens: int = 110) -> str | None:
-        reply = _spoken_answer(local_llm.generate(KNOW_SYSTEM, user, max_tokens=max_tokens, temperature=0.1))
+    def say(how: str, user: str, max_tokens: int = 110, stream: bool = False) -> str | None:
+        if stream:
+            reply = _stream_short_reply(KNOW_SYSTEM, user, max_tokens=max_tokens, temperature=0.1, clean_fact=True)
+        else:
+            reply = _spoken_answer(local_llm.generate(KNOW_SYSTEM, user, max_tokens=max_tokens, temperature=0.1))
         if not reply:
             return None
         _know_stats["how"] = how
@@ -1229,11 +1489,13 @@ def _know_answer(text: str, offline: bool) -> str | None:
         return reply
     if knowledge.MAKES_SOMETHING_RE.search(text.strip()):      # a poem isn't a fact to check; the online AI writes better ones
         return _local_talk(text, offline) if offline else None
+    if OPEN_ADVICE_RE.search(text):                            # open-ended ideas/tips aren't a 1-word trivia quiz
+        return _local_talk(text, offline)
     facts = knowledge.find(text)
     if facts:
-        reply = say("lembar fakta", "Fakta yang benar:\n" + "\n".join(f"- {f}" for f in facts) + f"\n\nJawab berdasarkan fakta di atas, satu kalimat. Pertanyaan: {text}")
+        reply = say("lembar fakta", "Fakta yang benar:\n" + "\n".join(f"- {f}" for f in facts) + f"\n\nJawab berdasarkan fakta di atas, satu kalimat. Pertanyaan: {text}", stream=True)
     elif knowledge.EXPLAINS_RE.search(text.strip()):
-        reply = say("penjelasan", text, 120)
+        reply = say("penjelasan", text, 120, stream=True)
     else:
         short = _agreed_short_answer(text)
         if short:
@@ -1275,15 +1537,26 @@ def _ask_routed(text: str, offline: bool, tools_only: bool = False) -> str | Non
         recent = _last_fast["tool"] if time.time() - _last_fast["at"] < REPEAT_SECONDS else ""
         if not recent and _last_action.get("calls") and time.time() - _last_action.get("at", 0) < REPEAT_SECONDS:
             recent = _last_action["calls"][-1][0]
-        settled = local_router.settle(choice, text, recent, online=not offline)
-        if settled != choice:
+        asked = bool(turn and turn["reply"].rstrip().endswith("?"))
+        settled = local_router.settle(choice, text, recent, online=not offline, asked=asked)
+        unsettled = settled != choice
+        if unsettled:
             console.print(f"[dim]  ↪ {choice} tidak cocok dengan kalimatnya: {settled}[/dim]")
             choice = settled
+        if _unsure_call and (choice in (local_router.ASK, local_router.CHAT)
+                             or (unsettled and choice in NOT_LOCAL_CHOICES)):
+            # talk between people after a call that wasn't one: "mati lagi dong Dino" went to Gemini, which switched the lamp off;
+            # "gambar gede" had a picture made (13-14 Nov). core says nothing to this answer
+            console.print("[dim]  ↪ panggilannya belum pasti dan kalimatnya tidak dipahami: tidak diteruskan ke Gemini[/dim]")
+            _brain_used = "local"
+            return f"Maaf {T}, kurang jelas. Maksudnya apa?"
         if tools_only and choice in (local_router.CHAT, local_router.ASK):
             console.print("[dim]  ↪ tugas besar, bukan perintah biasa: diteruskan ke Gemini[/dim]")
             return None
         if not tools_only and (choice == local_router.KNOW or (choice == local_router.AI and knowledge.find(text))):
-            return _know_answer(text, offline)
+            reply = _know_answer(text, offline)
+            local_llm.rewarm()
+            return reply
         if choice == local_router.AI and not offline:
             console.print("[dim]  ↪ diteruskan ke Gemini[/dim]")
             return None
@@ -1294,11 +1567,15 @@ def _ask_routed(text: str, offline: bool, tools_only: bool = False) -> str | Non
             _brain_used = "local"
             near = _near_phrase(text)
             if near:
-                safety.guard(near, _run_near, always=True, asking=f"Maksudnya {near}, {T}?", phrase=near)
+                decline = lambda: persona._pick([f"Oke, maaf salah tangkap, {T}.", f"Baik, maksudnya apa tadi, {T}?", f"Maaf, aku keliru menebak, {T}. Maksudnya apa?",
+                                                 f"Oh, bukan itu. Maaf, {T}."])
+                safety.guard(near, _run_near, always=True, asking=f"Maksudnya {near}, {T}?", on_cancel=decline, phrase=near)
                 return safety.question()
             return f"Maaf {T}, kurang jelas. Maksudnya apa?"
         if choice == local_router.CHAT or (offline and choice in NOT_LOCAL_CHOICES):
-            return _local_talk(text, offline)
+            reply = _local_talk(text, offline)
+            local_llm.rewarm()
+            return reply
         if choice in NOT_LOCAL_CHOICES:
             console.print("[dim]  ↪ diteruskan ke Gemini[/dim]")
             return None
@@ -1313,7 +1590,11 @@ def _ask_routed(text: str, offline: bool, tools_only: bool = False) -> str | Non
 
 
 # a scrap of speech with no request in it ("dan tik", "this", "yang itu tadi") — misheard; ask instead of guessing
-FRAGMENT_RE = re.compile(r"(?:dan|sama|terus|lalu|atau|tapi|trus|this|that|the|a|um|eh|hmm|anu)(?: \S{1,12})?")
+# (natural 2-word follow-up questions like "terus gimana", "tapi kenapa", "lalu apa" are real questions, not fragments)
+FRAGMENT_RE = re.compile(
+    r"(?:dan|sama|terus|lalu|atau|tapi|trus|this|that|the|a|um|eh|hmm|anu)"
+    r"(?: (?!(?:gimana|bagaimana|kenapa|mengapa|kapan|siapa|apa|apalagi|dimana|mana|berapa)\b)\S{1,12})?"
+)
 
 
 # short questions about one current fact: a web search answered by the local model takes ~2.5 s (Gemini 5-15 s)
@@ -1342,7 +1623,7 @@ def _local_search_answer(text: str) -> str | None:
         return None
     if results.startswith("Pencarian untuk"):          # nothing found / no internet
         return None
-    prompt = (f"{_dynamic_context(text, active=False)}\n[Hasil pencarian internet]\n{results[:3500]}\n\n"
+    prompt = (f"{_dynamic_context(text, active=False)}\n[Hasil pencarian internet]\n{results[:4500]}\n\n"
               f"Jawab pertanyaan user HANYA dari hasil pencarian di atas, 1-2 kalimat lisan. Sebut angka/fakta terbaru "
               f"beserta sumbernya. Jika hasil di atas tidak memuat jawabannya, katakan belum ketemu; jangan menebak.\n"
               f"Pertanyaan: {text}")
@@ -1367,8 +1648,9 @@ def _told_out_loud(text: str) -> str | None:
     global _only_words, _brain_used
     _only_words = True
     _system_notes.append("Permintaan ini minta karya yang langsung diucapkan. Tulis langsung karyanya dalam jawaban, pendek: paling banyak 6 kalimat atau 1 bait, tanpa judul.")
+    net_offline = not getattr(__import__("stt").stt_engine, "online", True)
     try:
-        reply = ask_agent(text)
+        reply = None if net_offline else ask_agent(text)
     finally:
         _only_words = False
     if reply:
@@ -1382,6 +1664,7 @@ def _think(text: str) -> str | None:
     global _brain_used
     mode = config.BRAIN_MODE
     cmd = _normalize(text)
+    net_offline = not getattr(__import__("stt").stt_engine, "online", True)
     if FRAGMENT_RE.fullmatch(cmd) and not (_dialog and _dialog[-1]["reply"].rstrip().endswith("?")):
         _brain_used = "fast"
         return f"Maaf {T}, sepertinya kepotong. Maksudnya apa?"
@@ -1390,12 +1673,37 @@ def _think(text: str) -> str | None:
         if reply:
             return reply
     reason = gemini_reason(text)
+    if net_offline:
+        if reason in ("butuh internet", "data terbaru"):
+            _brain_used = "fast"
+            return (f"Sedang tidak ada koneksi internet, {T}, jadi info online belum bisa saya cek. "
+                    f"Perintah lokal seperti aplikasi, ruang kerja, Wi-Fi, lampu, alarm, dan obrolan tetap bisa.")
+        if reason == "beberapa perintah sekaligus" and local_llm.available():
+            parts = [p.strip() for p in COMPOUND_SPLIT.split(cmd) if p.strip()]
+            if 2 <= len(parts) <= 3:
+                step_replies = []
+                for p in parts:
+                    r = fast_route(p) or ask_local(p, offline=True, tools_only=True)
+                    if r and "kurang jelas" not in r.lower():
+                        step_replies.append(r)
+                if step_replies:
+                    _brain_used = "local"
+                    return _combine(step_replies)
+        if mode != "gemini" or local_llm.available():
+            reply = ask_local(text, offline=True)
+            if reply:
+                return reply
+        return None
     if mode == "hybrid" and reason in ("butuh internet", "data terbaru") and QUICK_FACT_RE.search(cmd) \
             and len(cmd.split()) <= 12 and not ACTION_VERB_RE.search(cmd):
         reply = _local_search_answer(text)             # "harga emas hari ini": searched + answered here, ~2.5 s
         if reply and not NOT_FOUND_RE.search(reply):
             return reply
-    if mode != "gemini" and reason not in GEMINI_ONLY_REASONS:
+    cold_local = mode == "hybrid" and local_llm.is_cold() and bool(llm.configured_keys())
+    if cold_local:
+        local_llm.warm_in_background_if_ready()
+        console.print("[dim]  ↪ otak lokal masih dingin di VRAM: langsung ke Gemini sambil dipanaskan di latar belakang[/dim]")
+    elif mode != "gemini" and reason not in GEMINI_ONLY_REASONS:
         reply = ask_local(text, tools_only=bool(reason))
         if reply:
             if reason:
@@ -1454,21 +1762,6 @@ def _remember_turn(user: str, reply: str):
 
 VAGUE_WORDS = {"yang", "favorit", "favoritku", "kesukaan", "kesukaanku", "tadi", "itu", "ini", "saya",
                "aku", "kemarin", "sebelumnya", "lagi", "apa", "sesuatu", "random", "acak", "enak", "bagus"}
-
-
-def _normalize(text: str) -> str:
-    t = re.sub(r"[.,!?;:]+", " ", text.lower())
-    t = re.sub(r"\s+", " ", t).strip()
-    t = re.sub(r"^(?:tolong|coba|mohon|bisa|bisakah|please|dong|deh|nih)\s+", "", t)   # ("dong buka terminal": what's left of the name misheard as "ding dong")
-    t = t.replace("lampu kamera", "lampu ke merah")       # (how Google hears "ke merah": "ubah lampu kamera", 9 times in the log, each followed by a red lamp)
-    return re.sub(rf"\s+(?:dong|ya|yah|deh|please|{OTHER_TITLES}|{re.escape(T.lower())})$", "", t)
-
-
-def fix_title(text: str) -> str:
-    """'Baik, Sir.' / 'Maaf, King,' -> the configured title."""
-    pattern = rf"(?<=[,] )(?:{OTHER_TITLES}|{re.escape(T)})(?=[.!?,;:]|\s*$)"
-    text = re.sub(pattern, T, text, flags=re.IGNORECASE)
-    return re.sub(rf"^(?:{OTHER_TITLES})(?=, )", T, text, flags=re.IGNORECASE)
 
 
 def _num(text) -> int:
@@ -1636,6 +1929,19 @@ def _ask_close(target: str):
 
 def _focus_known(target: str, raw_fallback: bool = True):
     target = re.sub(r"^(?:jendela|aplikasi|app) ", "", target.strip())
+    try:
+        import window_manager
+        if hasattr(window_manager, "parse_window_qualifier"):
+            base, q = window_manager.parse_window_qualifier(target)
+            if (q.get("workspace") or q.get("active") or q.get("all") or q.get("index") is not None) and base:
+                found_base = _resolved("focus", base)
+                if found_base and found_base[0] in ("focus_window", "open_application"):
+                    suffix = target[len(base):].strip()
+                    return "focus_window", {"name": f"{found_base[1]['name']} {suffix}".strip()}
+                if window_manager.find_app(base):
+                    return "focus_window", {"name": target}
+    except Exception:
+        pass
     found = _resolved("focus", target)
     if found and found[0] == "focus_window":
         return found
@@ -1725,7 +2031,7 @@ def _answer_pick(cmd: str) -> str | None:
 
 
 # speech recognition often hears "workspace 4" as "word PS4" / "WordPress 4" / "works ps 2"
-WORKSPACE = r"(?:workspace|work space|workspes|wokspace|space|spes|ruang kerja|desktop|words? ?(?:ac|ace|pace|space|spes)|words? ?ps|world ?ps|works? ?ps|quotes ?ps|for ps|wordpress|word press|work|ws|sp|es pe|we es|(?:kurs|kursus|course|kers) ?ps)"
+WORKSPACE = r"(?:workspace|work space|workspes|wokspace|space|spes|ruang kerja|desktop|words? ?(?:ac|ace|pace|space|spes|spa)|words? ?ps|world ?ps|works? ?ps|quotes ?ps|for ps|wordpres+|word press|work|ws|sp|es pe|we es|(?:kurs|kursus|course|kers) ?ps)"
 WS_NUM = r"(?:ke-? ?|nomor |no )?(?:\d{1,2}|" + "|".join(NUMBER_WORDS) + ")"
 WS_GLUED = re.compile(r"\b(words?|world|works?|work|quotes|for|kurs|kursus|course|kers) ?ps(\d{1,2})\b")   # "word ps4" -> "word ps 4"
 
@@ -1748,10 +2054,9 @@ def _forecast_when(said: str) -> str:
 
 def _read_offered():
     """"ya" right after "Mau saya bacakan?": read what was offered. None = nothing was offered (a normal "ya")."""
-    senders = notifications.offered()
-    if senders is None:
+    if notifications.offered() is None:
         return None
-    return "read_notifications", ({"messages_only": True, "sender": senders} if senders else {"messages_only": True})
+    return "read_notifications", notifications.offered_reading()
 
 
 def _read_unread():
@@ -1819,14 +2124,20 @@ def _search_route(query: str):
         return None
     if re.match(r"berita\b", query):
         return None                      # "carikan berita X" is a question about the news (get_news), not a page of results
-    if "youtube" in _active_title() or re.match(r"(?:video|musik|klip|lagu) ", query):
+    asks = re.match(r"(?:harga|kurs|nilai|berapa|siapa|apa|kapan|dimana|di mana|kenapa|mengapa|bagaimana|gimana)\b", query)     # ("cari harga ...": YouTube was in front, and it searched there)
+    if not asks and "youtube" in _active_title() or re.match(r"(?:video|musik|klip|lagu) ", query):
         return "search_youtube", {"query": query}
     return "google_search", {"query": query}
 
 
-_COMMAND_VERB = r"(?:buka|tutup|pindah|pindahkan|putar|ubah|ganti|matikan|nyalakan|hidupkan|ketik|cari|setel|atur)\b"
+_COMMAND_VERB = (
+    r"(?:buka|tutup|pindah|pindahkan|putar|ubah|ganti|matikan|nyalakan|hidupkan|ketik|cari|setel|atur|"
+    r"lagu|musik|music|video|berikutnya|selanjutnya|sebelumnya|kembali|mundur|maju|madu|laju|pause|stop|jeda|lanjut|lanjutkan|"
+    r"volume|kecerahan|layar|catat|catatan|baca|bacakan)\b"
+)
 # a stray word before a command, or a verb taken back; never a word that changes the meaning ("jangan buka ...")
-STRAY_START_RE = re.compile(rf"^(?:(?:ini|itu|lagi|langsung|oke|ok|nah|eh|hmm|terus|trus|lalu|dan|sekarang|yuk|ayo) (?={_COMMAND_VERB})|"
+STRAY_START_RE = re.compile(rf"^(?:(?:ini|itu|lagi|langsung(?! tutup semua)|oke|ok|nah|eh|hmm|terus|trus|lalu|dan|sekarang|yuk|ayo|"
+                            rf"terima kasih|makasih|makasi|thanks|matur nuwun) (?={_COMMAND_VERB})|"
                             rf"(?:gigi|biji|bidang|di bidang|pigi|bigi|digi)(?: (?:daun|dau|daw|da|dong|chord|kord))?(?: digi)? (?={_COMMAND_VERB}|apakah\b|ada\b|cek\b|berapa\b)|"
                             rf"(?:7|tujuh) (?:daun|dau|daw|da)\b ?(?={_COMMAND_VERB}|apakah\b|ada\b|cek\b|berapa\b|gak\b|nggak\b)|"
                             r"(?:buka|tutup) (?=(?:buka|tutup)\b)|(?!(?:jangan|tidak|nggak|gak|enggak|belum|bukan|kalau|kenapa)\b)\w+ (?=pindah ke ))")
@@ -1834,15 +2145,21 @@ STRAY_START_RE = re.compile(rf"^(?:(?:ini|itu|lagi|langsung|oke|ok|nah|eh|hmm|te
 
 # how Google really wrote these (log, Nov 2026), only where they start a sentence
 HEARD_VERBS = [(re.compile(r"^(?:tindakan|tindakkan|indahkan|bindahkan|pindakan|pendakan|mindahkan)(?= )"), "pindahkan"),
+               (re.compile(r"^(?:kantor|kantong|antar|hatur|tato|papan) (?=kipas\b)"), "atur "),                  # ("kantor kipas ke-5", 7 Nov; "tato/papan kipas", 8 Nov)
+               (re.compile(r"^(?:jual|sebuah|buah|tubuh) (?=lampu\b)"), "ubah "),                      # ("jual lampu ke mode warna merah", then a restart from the HUD, 6 Nov)
                (re.compile(r"^(?:atur(?:[ -]atur)?|tour|tur) (?:fan|van|ven|fen|friend|pan)(?= )"), "atur kipas"),
                (re.compile(r"^shaolin(?= (?:url|link|alamat|teks|tulisan|ini|itu)\b)"), "salin"),   # (it opened shaolin.org, 6 Nov)
-               (re.compile(r"^muka(?= \w)"), "buka")]
+               (re.compile(r"^muka(?= \w)"), "buka"),
+               # ("Nyolakan wifi", "Naikkan wifi", "Naikkan wafir" while the internet was down, offline Whisper, 21 Nov: not understood)
+               (re.compile(r"^(?:nyolakan|nyalakkan|nyalain|naikkan|naikan|nyolain) (?=wi ?fi\b|wafir\b)"), "nyalakan "),
+               (re.compile(r"(?<=^nyalakan )wafir\b"), "wifi")]
 
 
 def _route(text: str):
     """(tool name, kwargs) for a simple command, or None if Gemini should handle it."""
     cmd = WS_GLUED.sub(r"\1 ps \2", _normalize(text))
     cmd = re.sub(r"\b(ws|sp)(\d{1,2})\b", r"\1 \2", cmd)                 # "sp1" -> "sp 1" (= workspace 1)
+    cmd = re.sub(r"\bke-(?=\d)", "ke ", cmd)                              # "atur kipas ke-5": the number was lost, it only read the status (7 Nov)
     cmd = re.sub(r"\bke(merah|putih|biru|hijau|kuning|ungu|pink|oranye|jingga|toska)\b", r"ke \1", cmd)   # "keputih"
     cmd = re.sub(r"^(.{3,40}?)(?: \1)+$", r"\1", cmd)     # "putar lagu. putar lagu. putar lagu": said once
     cmd = re.sub(r"^(\w+(?: ke)?) \1 (?=\S)", r"\1 ", cmd)  # "buka" … "buka Firefox" heard as one sentence
@@ -1854,22 +2171,41 @@ def _route(text: str):
     bare = _bare_name(cmd)
     if bare:
         return bare
-    for pattern, handler in FAST_ROUTES:
-        match = pattern.fullmatch(cmd)
-        if match:
-            action = handler(match)
-            if not action:
-                continue                 # this pattern declined ("cari kepiting" isn't a site): a later one may fit
-            if action[0] in VERBATIM_ARGS:
-                action = _with_original_text(text, *action)
-            return action
+    action = intent_router.match_fast_route(cmd, FAST_ROUTES, getattr(routes, "DOMAIN_GROUPS", None))
+    if action:
+        if action[0] == "close_all_apps" and re.search(r"\b(?:langsung|tanpa konfirmasi|tanpa tanya|paksa)\b", text.lower()):
+            action = ("close_all_apps", {**action[1], "immediate": True})
+        if action[0] in VERBATIM_ARGS:
+            action = _with_original_text(text, *action)
+        return action
+    owned = OWNED_QUESTION_RE.fullmatch(cmd)
+    if owned and owned[1] not in NOT_OWNED:
+        return _route(f"{owned[1]} {owned[2]}")       # "suhunya berapa", "baterainya berapa": "suhu berapa" (follow_exam, 20 Nov: "kurang jelas")
+    # out after "aku pergi" (or back a moment ago), a short sentence with a word like "kembali" in it is the user home: "saya kambali", "saya
+    # kombal di", "nggak usah kembali", "tidak ku kembali" were heard for "Digidaw, saya kembali" (20-21 Nov) and got small talk
+    if routes._sounds_back(cmd):
+        return "arriving", {}
+    try:
+        import experience
+        learned = experience.fast_route(cmd)
+        if learned:
+            return learned
+    except Exception:
+        pass
     return None
 
 
+OWNED_QUESTION_RE = re.compile(r"(\w{3,}?)nya (berapa|berapa persen|apa)")
+NOT_OWNED = {"apa", "sia", "ber", "dia"}           # (no word of their own: "apanya", "siapanya")
+
+
 # what the user dictates is typed / said exactly as spoken (capitals, punctuation), not in the lowercased command form
-VERBATIM_ARGS = {"type_text": "text", "say": "text", "write_note": "content"}
-_VERBATIM_RE = re.compile(r"^(?:\W*(?:tolong|coba|mohon)\s+)?(?:catatkan|catat|tulis catatan|buat catatan|bikin catatan|ketikkan|ketik|tuliskan di sini|type|katakan|ucapkan|"
-                          r"coba katakan|coba ucapkan|bilang|sebutkan|sebut)\s+(.+?)(?:\s+(?:dan|lalu|terus|kemudian)\s+"
+VERBATIM_ARGS = {"type_text": "text", "say": "text", "write_note": "content", "send_to_agent": "instruction"}
+_VERBATIM_RE = re.compile(r"^(?:\W*(?:tolong|coba|mohon)\s+)?(?:"
+                          r"(?:ketik|ketikkan|kirim|kirimkan)(?:\s+(?:instruksi|perintah|pesan))?\s+ke\s+(?:terminal\s+|agen\s+)?"
+                          r"(?:antigravity|anti gravity|antifravity|agy|claude(?:\s+code)?|gemini(?:\s+cli)?|codex|aider|opencode|agen)(?:\s*[:,])?|"
+                          r"catatkan|catat|tulis catatan|buat catatan|bikin catatan|ketikkan|ketik|tuliskan di sini|type|katakan|ucapkan|"
+                          r"coba katakan|coba ucapkan|coba bilang|bilang|sebutkan|sebut)\s+(.+?)(?:\s+(?:dan|lalu|terus|kemudian)\s+"
                           r"(?:tekan\s+|klik\s+|pencet\s+)?enter)?[\s.!]*$", re.IGNORECASE | re.DOTALL)
 
 
@@ -1881,7 +2217,12 @@ def _with_original_text(text: str, name: str, kwargs: dict):
 
 
 def _step_route(part: str):
-    """Route one clause of a compound sentence: fast route, watcher, or alarm/timer."""
+    """Route one clause of a compound sentence: fast route, agenda page, watcher, or alarm/timer."""
+    low = part.lower().strip()
+    if agenda.OPEN_PAGE.fullmatch(low):
+        return "open_agenda_page", {}
+    if agenda.CLOSE_PAGE.fullmatch(low):
+        return "close_agenda_page", {}
     watch = watchers.parse(part)
     if watch:
         return "watch_for", {"what": watch[0], "target": watch[1], "value": watch[2]}
@@ -1946,7 +2287,12 @@ def _run_steps(steps: list) -> str:
 
 def _compound(text: str) -> str | None:
     """Several simple commands in one sentence, run in order. None -> let Gemini handle the sentence."""
-    parts = [p.strip() for p in COMPOUND_SPLIT.split(_normalize(text)) if p.strip()]
+    norm = _normalize(text)
+    if re.match(r"^(?:katakan|ucapkan|coba katakan|coba ucapkan|ketik|ketikkan|tuliskan di sini|type)\b", norm):
+        splitter = re.compile(COMPOUND_JOINED)
+    else:
+        splitter = COMPOUND_SPLIT
+    parts = [p.strip() for p in splitter.split(norm) if p.strip()]
     if len(parts) < 2:
         return None
     steps = []
@@ -1961,6 +2307,27 @@ def _compound(text: str) -> str | None:
             steps.insert(0, _step_route(parts[0]))   # nothing opens in the browser, so it has to be opened: "buka firefox dan tutup notepad"
     else:
         steps = [_step_route(p) for p in parts]
+    # "Buka YouTube dan cari GTA 6 full gameplay" -> search directly on YouTube instead of opening YouTube + Google search
+    merged = []
+    i = 0
+    while i < len(steps):
+        cur = steps[i]
+        nxt = steps[i + 1] if i + 1 < len(steps) else None
+        if (cur and cur[0] == "open_website" and cur[1].get("site") == "youtube"
+                and nxt and nxt[0] in ("google_search", "search_youtube") and nxt[1].get("query")):
+            yt_args = {"query": nxt[1]["query"]}
+            if cur[1].get("browser"):
+                yt_args["browser"] = cur[1]["browser"]
+            merged.append(("search_youtube", yt_args))
+            i += 2
+            continue
+        if merged and cur and merged[-1] == cur:
+            # Self-corrected phrase ("putar lanjutkan musik", "tutup matikan musik"): run once, not twice
+            i += 1
+            continue
+        merged.append(cur)
+        i += 1
+    steps = merged
     if not _all_can_run(steps):
         return None
     said = _run_steps(steps)
@@ -1971,12 +2338,13 @@ def _compound(text: str) -> str | None:
 
 ALARM_WORDS = re.compile(r"\b(?:timer|alarm|ingatkan|ingetin|pengingat|reminder|bangunkan|bangunin|weker|hitung mundur)\b")
 ALARM_STOP = re.compile(r"(?:oke |ok |iya |ya )?(?:stop|setop|matikan|hentikan|cukup|sudah|udah|diam|berhenti|oke|ok|sip)"
-                        r"(?: (?:alarm|alarmnya|timer|timernya|bunyinya|dulu|ya|saja|aja|deh|sudah bangun))?(?: sudah bangun)?")
+                        r"(?: (?:alarm|alarmnya|timer|timernya|pengingat|pengingatnya|remindernya|semua|semuanya|bunyinya|dulu|ya|saja|aja|deh|sudah bangun))?(?: sudah bangun)?")
 ALARM_SNOOZE = re.compile(r"(?:tunda|snooze|nanti dulu|nanti lagi|sebentar lagi|lima menit lagi|5 menit lagi)"
                           r"(?: alarm(?:nya)?)?(?: (?:selama |untuk )?(\d+|lima|sepuluh|lima belas) menit)?(?: lagi)?")
 
 
-EXTEND_TIMER = re.compile(rf"(?:tambah|tambahkan|perpanjang|perpanjangkan)(?: waktu)?(?: timer(?:nya)?)?(?: (?:lagi|sebanyak))? (\d+|{'|'.join(NUMBER_WORDS)}) (detik|menit|jam)(?: lagi)?")
+EXTEND_TIMER = re.compile(rf"(?:timer(?:nya)? )?(?:tambah|tambahkan|perpanjang|perpanjangkan)(?: waktu)?(?: timer(?:nya)?)?(?: (?:lagi|sebanyak))? (\d+|{'|'.join(NUMBER_WORDS)}) (detik|menit|jam)(?: lagi)?"
+                          r"(?: (?:ke|di|untuk|buat|pada) timer(?:nya)?)?")      # ("tambah 5 menit ke timer" set a new timer called "tambah ke", 20 Nov)
 
 
 def _alarm_route(cmd: str):
@@ -1995,11 +2363,14 @@ def _alarm_route(cmd: str):
         return None
     if re.search(r"\b(?:sisa|tinggal|masih berapa|berapa menit lagi|jam berapa)\b", cmd) and not re.search(r"\b(?:setel|set|pasang|atur|buat|bikin)\b", cmd):
         return "list_timers", {}
-    m = re.fullmatch(r"(?:batalkan|hapus|matikan|hentikan|cancel|stop) (?:semua )?(timer|alarm|pengingat)(?:nya)?(?: (.+))?", cmd)
+    m = re.fullmatch(r"(?:batalkan|batalin|hapus|matikan|hentikan|cancel|stop) (?:semua )?(timer|alarm|pengingat|reminder)(?:nya)?(?: (.+))?", cmd)
     if m:
-        return "cancel_timers", {"keyword": m[2] or ("semua" if "semua" in cmd else m[1])}
+        kw = (f"{m[1]} {m[2]}" if m[2] and re.match(r"^(?:dan|serta|sama|atau|,)\b", m[2]) else m[2]) or ("semua" if "semua" in cmd else m[1])
+        if "semua" in cmd and "semua" not in kw:
+            kw = f"semua {kw}"
+        return "cancel_timers", {"keyword": kw}
     if re.search(r"\b(?:apa saja|daftar|sisa waktu|berapa lama lagi|ada (?:timer|alarm)|kapan)\b", cmd) or \
-            re.fullmatch(r"(?:timer|alarm|pengingat)(?: saya| ku)?", cmd):
+            re.fullmatch(r"(?:(?:cek|lihat|status|tampilkan) )?(?:timer|alarm|pengingat)(?:nya| saya| ku)?", cmd):
         return "list_timers", {}
     return None
 
@@ -2029,6 +2400,10 @@ ANSWER_RE = re.compile(r"^\s*(?:tolong\s+|coba\s+)?(?:(?:jawab|jawabin|jawablah|
 TELL_RE = re.compile(r"^\s*(?:tolong\s+|coba\s+)?(?:bilang|bilangin|sampaikan|kabari|kabarin|kasih tahu|beri tahu|beritahu)"
                      r"\s+(?:ke|kepada|sama)\s+(?!(?:dia|saya|aku|gue)\b)(?P<to>[^:,]{2,40}?)"
                      r"(?:\s+(?:kalau|bahwa|isinya)\b\s*|\s*[:,]\s*)(?P<text>\S.*?)\s*$", re.I)
+# what "balas pesan" leaves as its text when there is none: the words that name the message itself
+NO_MESSAGE_RE = re.compile(r"(?:(?:pesan|chat|wa|whatsapp|balasan|jawaban)(?:nya)?|dia|nya|ke dia|lagi|sekarang|dong|ya)", re.I)
+# "kirim lagi", "kirim ulang pesannya": the message just sent, once more (asks "yakin?" like any other)
+SEND_AGAIN_RE = re.compile(r"(?:tolong |coba )?(?:kirim|kirimkan|kirimin)(?: (?:ulang|lagi|sekali lagi))(?: (?:pesan|chat)(?:nya)?| yang tadi)?(?: dong| ya)?")
 # "kirim pesan ke bisnis rar": no "isinya" between the name and the message — split at a chat name Digidaw knows
 SEND_LOOSE_RE = re.compile(r"^\s*(?:tolong\s+|coba\s+)?(?:kirim|kirimkan|kirimin)(?:\s+(?:pesan|chat))?(?:\s+(?:wa|whatsapp))?"
                            r"\s+(?:ke|kepada|untuk|buat)\s+(?P<rest>\S.*?)[\s.!?]*$", re.I)
@@ -2048,6 +2423,8 @@ def _reply_route(text: str):
                 return None              # "balas email …": not a WhatsApp reply
             if pattern is ANSWER_RE and not notifications.last_chat(max_age=10 * 60):
                 return None              # no message just came in: "jawab …" is for Digidaw itself
+            if NO_MESSAGE_RE.fullmatch(message):
+                return None              # "balas pesan": nothing to send yet (11 Nov 15:56 it sent the word "pesan"); compose asks for it
             return to, message
     m = SEND_LOOSE_RE.match(text)
     if m:
@@ -2100,6 +2477,11 @@ def _message_route(text: str) -> str | None:
     if reply_to:
         return _combine([str(TOOL_MAP["reply_message"](text=reply_to[1], to=reply_to[0], **({"account": account} if account else {})))])
     cmd = _normalize(text)
+    if SEND_AGAIN_RE.fullmatch(cmd):
+        sent = whatsapp.last_sent()
+        if not sent:
+            return _combine([f"Belum ada pesan yang barusan saya kirim, {T}. Ke siapa, dan isinya apa?"])
+        return _combine([str(TOOL_MAP["reply_message"](text=sent["text"], to=sent["name"], **({"account": sent["account"]} if sent["account"] else {})))])
     if COMPOSE_RE.fullmatch(cmd):
         last = notifications.last_chat(max_age=10 * 60) if cmd.startswith(("balas", "bales", "jawab")) else None
         if cmd.startswith(("balas", "bales", "jawab")) and not last:
@@ -2114,7 +2496,7 @@ def _message_route(text: str) -> str | None:
 # "lagi", "dikit lagi", "sekali lagi": the last adjustment once more (volume, lamp, screen, next song)
 _last_fast: dict = {"tool": "", "kwargs": {}, "at": 0.0}
 REPEAT_SECONDS = 90
-REPEATABLE = {"volume_up", "volume_down", "lamp_brightness", "media_control", "scroll", "zoom"}
+REPEATABLE = {"volume_up", "volume_down", "lamp_brightness", "media_control", "navigate"}
 
 
 def _repeat_last(said: str):
@@ -2127,8 +2509,10 @@ def _repeat_last(said: str):
         return None                      # "lampu 50%" again changes nothing
     if tool == "media_control" and kwargs.get("action") not in ("next", "previous", "skip_ad"):
         return None
+    if tool == "navigate" and kwargs.get("action") not in ("scroll_down", "scroll_up", "next_tab", "previous_tab"):
+        return None
     if re.search(r"\b(?:dikit|sedikit)\b", said):
-        for key in ("amount", "percent"):
+        for key in ("amount", "percent", "times"):
             if isinstance(kwargs.get(key), (int, float)):
                 kwargs[key] = int(kwargs[key] / 2) or (1 if kwargs[key] > 0 else -1)
     return tool, kwargs
@@ -2136,6 +2520,7 @@ def _repeat_last(said: str):
 
 def fast_route(text: str) -> str | None:
     """Run a simple command locally. Returns the reply, or None if Gemini should handle it."""
+    sc._last_command.update(text=text, at=time.time())
     root = sysadmin.SUDO_SAID_RE.fullmatch(text.strip())
     if root:                                     # (before _normalize: a typed command keeps its capitals and dots)
         return _combine([str(TOOL_MAP["run_as_root"](command=root[1]))])
@@ -2166,6 +2551,14 @@ def fast_route(text: str) -> str | None:
         reply = alarms.handle(re.sub(r"\bjam\s+jam\b", "jam", joined))
         if reply:
             return _combine([reply])
+    asked = getattr(window_manager, "workspace_asked", lambda: None)()
+    answer = asked and re.fullmatch(rf"(?:(?:ke|di) )?(?:{WORKSPACE} )?({WS_NUM})", cmd_alarm)
+    if answer:                                   # "Ke workspace berapa?" … "tiga"
+        window_manager._asked.clear()
+        return _combine([str(TOOL_MAP["move_to_workspace"](workspace=_ws(answer[1]), name=asked["name"], follow=asked["follow"]))])
+    device = pc_control.bluetooth_answer(cmd_alarm)
+    if device:                                   # "Disambungkan ke yang mana?" … "realme Boots" (= realme Buds Air8)
+        return _combine([str(TOOL_MAP["bluetooth"](action="connect", device=device))])
     if ALARM_WORDS.search(cmd_alarm) and not _alarm_in_compound(cmd_alarm):
         reply = alarms.handle(text)
         if reply:
@@ -2184,9 +2577,9 @@ def fast_route(text: str) -> str | None:
             return None                          # "buka discord lalu ingatkan aku rapat" opened Discord and dropped the rest: the AI gets all of it
         if name == "_ask":                       # a name heard only half-right: "Maksudnya buka TikTok?"
             return _ask_pick(kwargs)
-        result = str(TOOL_MAP[name](**kwargs))
         if name == "read_notifications":
-            notifications.clear_offer()          # read out: another "ya" is about something else
+            notifications.clear_offer()          # answered: another "ya" is about something else, unless this reply asks again
+        result = str(TOOL_MAP[name](**kwargs))
         if name != "_repeat":
             _last_fast.update(tool=name, kwargs=dict(kwargs), at=time.time())
         _system_notes.append(f"perintah '{text}' langsung dijalankan: {result}")
@@ -2242,12 +2635,22 @@ def local_route(text: str) -> str:
     # Diagnostics / info
     if has("analisis sistem", "analisa sistem", "analisis seluruh sistem"):
         return antigravity_analysis.analisis_sistem()
-    if has("suhu laptop", "suhu cpu", "suhu prosesor", "suhu komputer", "laptop panas", "laptop kepanasan"):
+    if has("suhu gpu", "suhu rtx", "suhu vga"):
+        return sc.get_temperature("gpu")
+    if has("suhu cpu", "suhu prosesor"):
+        return sc.get_temperature("cpu")
+    if has("suhu laptop", "suhu komputer", "laptop panas", "laptop kepanasan"):
         return sc.get_temperature()
+    if has("gpu", "vram", "rtx") and not has("status", "diagnostik", "cek sistem"):
+        return sc.get_gpu()
     if has("baterai", "battery", "batre") and not has("status", "diagnostik", "cek sistem", "cpu", "ram"):
         return sc.get_battery()
-    if has("status", "diagnostik", "diagnostic", "cek sistem", "baterai", "battery", "cpu", "ram"):
+    if has("status", "diagnostik", "diagnostic", "cek sistem", "baterai", "battery"):
         return sc.get_system_status()
+    if has("cpu"):
+        return sc.get_cpu()
+    if has("ram"):
+        return sc.get_ram()
     if has("jam berapa", "pukul berapa", "what time"):
         return sc.get_time()
     if has("tanggal berapa", "hari apa", "what date"):
@@ -2372,12 +2775,19 @@ def process_command(text: str) -> tuple[str, bool]:
     _understood_as = ""
     _tools_used.clear()
     _calls_this_turn.clear()
+    mind.begin_turn()
+    undo.begin_turn()
     _brain_used = ""
     _settle_lesson()
     text = WAKE_PREFIX_RE.sub("", text, count=1).strip() or text     # "Digidaw, buka Firefox." from the phone
     fixed = text if DICTATION_RE.match(text) else habits.apply_aliases(text)
     if fixed != text:
         console.print(f"[dim]  ↪ dikoreksi: {escape(fixed)}[/dim]")
+    said = fixed
+    learned = "" if DICTATION_RE.match(text) or safety.has_pending() or whatsapp.composing() else experience.meant(fixed)
+    if learned:
+        console.print(f"[dim]  ↪ dipelajari dari koreksi: \"{escape(fixed)}\" = {escape(learned)}[/dim]")
+        fixed = learned
     reply = _correction(fixed)
     should_exit = False
     if reply is None:
@@ -2391,6 +2801,7 @@ def process_command(text: str) -> tuple[str, bool]:
                 _recent_app.update({"opened" if tool == "open_application" else "closed": args["name"], "at": time.time()})
         if _brain_used == "gemini" and len(_calls_this_turn) == 1 and not habits.FAILED_RESULT.search(_calls_this_turn[0][2]):
             _lesson.update(text=fixed, tool=_calls_this_turn[0][0], args=_calls_this_turn[0][1], at=time.time())
+    _learn_from_retry(said, reply)
     if _job_stopped_now:
         _job_stopped_now.clear()
         reply = f"Tugas tadi saya hentikan. {reply}"
@@ -2398,7 +2809,37 @@ def process_command(text: str) -> tuple[str, bool]:
         _remember_turn(_understood_as or fixed, reply)
         if _brain_used:
             console.print(f"[dim]   🧠 {'lokal · ' + config.LOCAL_MODEL if _brain_used == 'local' else _brain_used}[/dim]")
-    return persona.speak(fix_title(reply)) if reply else reply, should_exit
+    if not reply:
+        return reply, should_exit
+    ran = [(tool, args) for tool, args, _ in _calls_this_turn]
+    extra = mind.after_command(ran, reply) if ran and not should_exit and not any(tool in NO_OFFER_AFTER for tool, _ in ran) else ""
+    try:        # "seperti biasa": said once a day about what the user does at this hour on most days (not when an offer after it already says so)
+        if not extra and len(_calls_this_turn) == 1 and ran[0][0] in USUAL_TOOLS \
+                and not habits.FAILED_RESULT.search(_calls_this_turn[0][2]) and mind.usual_today(*ran[0]):
+            persona.expect(usual=True)
+    except Exception:
+        pass
+    if any(tool in READ_OUT_TOOLS for tool, _ in ran):
+        # someone else's words (a message, a note) are read as written ("Dari Rina: saya otw, kamu di mana?" became "aku otw, Tuan di mana?");
+        # only Digidaw's own words around them are put in its way of speaking (persona._pronouns leaves what follows "Dari Rina: " alone)
+        spoken = persona._pronouns(fix_title(reply))
+    else:
+        spoken = persona.speak(fix_title(reply))
+    if extra:
+        # Avoid repeating the user's title in both halves ("Oke, kipas 5 persen, Tuan. Lampunya ... biasa, Tuan?")
+        if re.search(rf"\b{re.escape(T)}\b", extra) and re.search(rf"\b{re.escape(T)}\b", spoken):
+            trimmed = persona.strip_title(spoken).strip()
+            if trimmed:
+                spoken = trimmed[:1].upper() + trimmed[1:]
+        spoken = f"{spoken} {extra}"
+    return spoken, should_exit
+
+
+USUAL_TOOLS = ("lamp_color", "lamp_scene", "fan_speed", "open_application")
+READ_OUT_TOOLS = {"read_notifications", "read_last_note", "list_notes", "read_text_file", "get_clipboard", "get_selected_text", "copy_screen_text",
+                  "clipboard_history"}
+NO_OFFER_AFTER = ("undo_last", "never_mind", "stop_automatic", "learned_routines", "learned_habits", "leaving", "arriving", "go_to_sleep", "shutdown_pc",
+                  "restart_pc", "sleep_pc", "lock_workstation", "run_protocol")
 
 
 # What a misheard sentence may have been, instead of "kurang jelas": "pelatih panggilan" and "padi panggilan" were both
@@ -2436,6 +2877,28 @@ def run_phrase(phrase: str) -> str | None:
     return reply
 
 
+_puzzle: dict = {}          # the sentence Digidaw just didn't understand: what the user says next may be what it meant
+PUZZLE_SECONDS = 45
+NOT_UNDERSTOOD_RE = re.compile(r"kurang jelas|kurang paham|tidak paham|maksudnya (?:apa|gimana|bagaimana)|bisa diulang|belum saya tangkap|belum aku tangkap|"
+                               r"belum jelas|kurang tertangkap|belum tertangkap|salah dengar|belum (?:aku |saya )?(?:menangkap|mengerti|paham)", re.IGNORECASE)
+
+
+def _learn_from_retry(said: str, reply: str):
+    """"putuskan blue" got "Maaf, kurang jelas"; nine seconds later "putuskan bluetooth" worked. From then on the first means the second
+    (experience.note_correction): learning from the user's own corrections, at once, with no training run."""
+    puzzle = dict(_puzzle)
+    _puzzle.clear()
+    if not _calls_this_turn:
+        if reply and NOT_UNDERSTOOD_RE.search(reply) and len(said.split()) >= 2:
+            _puzzle.update(text=said, at=time.time())
+        return
+    if puzzle and time.time() - puzzle["at"] < PUZZLE_SECONDS and len(_calls_this_turn) == 1:
+        tool, args, result = _calls_this_turn[0]
+        if not habits.FAILED_RESULT.search(str(result)) and experience.note_correction(puzzle["text"], said, tool, args):
+            metrics.count("belajar_dari_koreksi")
+            console.print(f"[dim]  ✎ dipelajari: \"{escape(puzzle['text'])}\" maksudnya \"{escape(said)}\"[/dim]")
+
+
 _lesson: dict = {}          # what the online AI just did for a sentence (a lesson only if the user lets it stand)
 LESSON_SECONDS = 20
 
@@ -2462,7 +2925,8 @@ def memory_question(text: str) -> str:
     if not fact:
         return ""
     you = memory.about_you(fact)
-    safety.guard(f"mengingat bahwa {you}", memory.add, always=True, asking=f"Boleh saya ingat: {you}?", fact=fact)
+    decline = lambda: persona._pick([f"Oke, tidak aku ingat yang itu, {T}.", f"Baik, tidak usah disimpan, {T}.", f"Baik, yang itu tidak aku simpan, {T}."])
+    safety.guard(f"mengingat bahwa {you}", memory.add, always=True, asking=f"Boleh saya ingat: {you}?", on_cancel=decline, fact=fact)
     console.print(f"[dim]  🧩 fakta baru: {escape(fact)}[/dim]")
     return persona.speak(fix_title(safety.question()))
 
@@ -2508,6 +2972,9 @@ FOLLOW_UP_RE = re.compile(r"^(?:kalau|kalo|klo|terus|trus|lalu|nah|sama|yang|bag
 NOT_FOLLOW_UP_RE = re.compile(r"^(?:yang (?:benar|bener|betul|mana|itu|ini|tadi)|(?:kalau|kalo|klo) (?:begitu|gitu|gitu aja)|(?:terus|trus|lalu) (?:kenapa|gimana|bagaimana|apa)|sama[- ]sama|sama (?:saja|aja)|nah (?:itu|kan|gitu))\b")
 ANOTHER_ONE_RE = re.compile(r"(?:yang|lagu|musik) (?:lain|lainnya)(?: lagi)?")
 MUSIC_TOOLS = ("play_youtube", "play_spotify", "media_control", "now_playing")
+TOPIC_FOLLOW_UP_RE = re.compile(r"(?:kalau|kalo|klo|terus|trus|lalu|sama|bagaimana dengan|gimana dengan|gimana kalau) (\w+(?: \w+)?)")
+NUMBER_TOOLS = {"get_battery", "get_ram", "get_cpu", "get_gpu", "get_temperature", "get_system_status", "disk_space", "get_volume",
+                "get_brightness", "uptime"}
 FOLLOW_UP_WORDS = 5
 FOLLOW_UP_SECONDS = 90
 _understood_as = ""        # the whole sentence a follow-up meant: what the next follow-up builds on
@@ -2521,13 +2988,17 @@ def _expand_follow_up(text: str) -> str:
     cmd = _normalize(text)
     turn = _dialog[-1] if _dialog else None
     if (not turn or time.time() - turn.get("at", 0) > FOLLOW_UP_SECONDS or not 2 <= len(cmd.split()) <= FOLLOW_UP_WORDS or not FOLLOW_UP_RE.search(cmd) or NOT_FOLLOW_UP_RE.match(cmd)
-            or config.BRAIN_MODE == "gemini" or _route(text) or not local_llm.available()):
+            or config.BRAIN_MODE == "gemini" or _route(text) or not local_llm.available()
+            or (config.BRAIN_MODE == "hybrid" and local_llm.is_cold() and bool(llm.configured_keys()))):
         return text
+    topic = TOPIC_FOLLOW_UP_RE.fullmatch(cmd)
     if ANOTHER_ONE_RE.fullmatch(cmd) and _last_fast["tool"] in MUSIC_TOOLS:
         full = "lagu berikutnya"
+    elif topic and _last_fast["tool"] in NUMBER_TOOLS and (_route(f"{topic[1]} berapa") or _route(f"berapa {topic[1]}")):
+        full = f"{topic[1]} berapa"      # "baterai berapa" then "kalau ram": the same question about the RAM (the local brain wrote "berapa ram baterai")
     else:
         try:
-            full = local_router.expand(cmd, turn["user"])
+            full = local_router.expand(cmd, turn["user"], turn.get("reply", ""))
         except Exception as e:
             diag.warn_once("local.expand", "otak lokal gagal melengkapi kalimat lanjutan", e)
             return text
@@ -2543,6 +3014,7 @@ def _process_command(text: str) -> tuple[str, bool]:
     cmd = text.lower().strip()
     if not cmd:
         return "", False
+    sc._last_command.update(text=text, at=time.time())
 
     if _is_exit(cmd):
         return f"Shutting down systems. Have a wonderful day, {T}.", True
@@ -2556,9 +3028,22 @@ def _process_command(text: str) -> tuple[str, bool]:
         _calls_this_turn.append(("routine", {}, taught))
         return _combine([taught]), False
 
+    auto_rule = automations.handle(text)                 # "kalau baterai di bawah 25%...", "setiap jam 10 malam..."
+    if auto_rule is not None:
+        _calls_this_turn.append(("automation", {}, auto_rule))
+        return _combine([auto_rule]), False
+
     picked = _answer_pick(_normalize(text))
+    if picked is None and hasattr(window_manager, "answer_which_window"):
+        picked = window_manager.answer_which_window(cmd)
+    if picked is None and hasattr(alarms, "answer_which_alarm"):
+        picked = alarms.answer_which_alarm(cmd)
+    if picked is None and hasattr(pc_control, "answer_which_audio_app"):
+        picked = pc_control.answer_which_audio_app(cmd)
     if picked is None:
         picked = pc_control.answer_which_script(cmd)     # "Ada beberapa skrip ... Yang mana?"
+    if picked is None:
+        picked = workspace_sessions.answer_about_session(cmd)
     if picked is None and _dialog and time.time() - _dialog[-1].get("at", 0) < 30:
         picked = pc_control.answer_about_script(cmd, _dialog[-1]["reply"]) or pc_control.answer_about_power(cmd, _dialog[-1]["reply"])
     if picked is not None:
@@ -2571,6 +3056,9 @@ def _process_command(text: str) -> tuple[str, bool]:
     # Answer to a pending "are you sure?" question
     if safety.has_pending():
         answer = safety.classify_answer(cmd)
+        about = safety.details() if answer == "other" and safety.DETAILS_RE.fullmatch(re.sub(r"[.,!?]", "", cmd).strip()) else ""
+        if about:
+            return about, False
         if answer == "yes":
             desc = safety.pending_description()
             result = safety.confirm()
@@ -2581,7 +3069,7 @@ def _process_command(text: str) -> tuple[str, bool]:
             result = safety.cancel()
             _system_notes.append(f"user membatalkan '{desc}'")
             return result, False
-        safety.cancel()  # user moved on to something else
+        safety.cancel(moved_on=True)  # user moved on to something else
 
     # "coba lagi" after something that failed: the same command once more ("coba sambungkan lagi" too)
     retry = RETRY_RE.fullmatch(re.sub(r"[.,!?]", "", cmd).strip())
@@ -2608,7 +3096,3 @@ def _process_command(text: str) -> tuple[str, bool]:
     if offline.startswith("Maaf") and "offline" in offline:
         return llm.explain(T), False
     return offline, False
-
-
-# the fast routes themselves live in routes.py, grouped by subject (they use the helpers above)
-from routes import FAST_ROUTES  # noqa: E402

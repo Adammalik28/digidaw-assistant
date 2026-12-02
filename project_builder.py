@@ -42,7 +42,6 @@ import oscompat
 import safety
 import project_versions as versions
 
-IS_WINDOWS = oscompat.IS_WINDOWS
 T = config.USER_TITLE
 ANNOUNCE = None      # set by main: speaks + shows on the HUD (core.announce)
 BRIEF_HOOK = None    # set by main: core.start_brief(initial_text)
@@ -62,8 +61,8 @@ BUILD_PROMPT = """You are building a brand-new software project from scratch in 
 from that transcript, so interpret intent and choose sensible defaults instead of asking questions.
 
 Requirements:
-- Build a complete, working project. Prefer simple, popular stacks that run on Windows
-  (Node.js/npm and Python 3.12 are installed).
+- Build a complete, working project. Prefer simple, popular stacks that run on Arch Linux
+  (Node.js/npm and Python 3 are installed; use a virtualenv for Python packages, never sudo or pacman).
 - Install all dependencies and make sure it actually works: build it / run its tests / start it
   briefly to check there are no errors. Fix problems until it works.
 - If it serves a web page, it MUST listen on port {port} (http://localhost:{port}); other projects use
@@ -74,12 +73,6 @@ Project: {name}
 Spec:
 {spec}
 """
-
-if not IS_WINDOWS:
-    BUILD_PROMPT = BUILD_PROMPT.replace(
-        "stacks that run on Windows\n  (Node.js/npm and Python 3.12 are installed).",
-        "stacks that run on Arch Linux\n  (Node.js/npm and Python 3 are installed; use a virtualenv for Python packages, "
-        "never sudo or pacman).")
 
 CHANGE_PROMPT ="""Change the existing project in the CURRENT directory ("{name}") as the user asked by voice:
 
@@ -183,9 +176,9 @@ def _find(name: str = "") -> dict | None:
 def agent_exe(agent: str) -> str | None:
     local_bin = Path.home() / ".local" / "bin"       # not always on PATH when started from the desktop
     if agent == "claude":
-        candidates = [shutil.which("claude"), str(local_bin / "claude.exe"), str(local_bin / "claude")]
+        candidates = [shutil.which("claude"), str(local_bin / "claude")]
     else:
-        candidates = [shutil.which("agy"), os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe"), str(local_bin / "agy")]
+        candidates = [shutil.which("agy"), str(local_bin / "agy")]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
 
 
@@ -340,10 +333,43 @@ def plan(transcript: str, agent: str = "", ask: bool = False) -> dict:
         if ask and isinstance(data.get("questions"), list):
             questions = [str(q).strip() for q in data["questions"] if str(q).strip()][:2]
     except Exception:
-        words = re.findall(r"\w+", transcript)
-        name, summary, spec = " ".join(words[:4]).title() or "Project Baru", transcript[:160], transcript
+        # no AI (21 Nov all three Gemini models were busy): "Saya akan membuat Saya Ingin Buat Game: Saya ingin buat game ... Pertanyaan
+        # lanjutan: ... Apakah game ini ." was said. Now the name and the summary come from the user's own description; the agent still
+        # gets everything (the questions and the answers too)
+        brief = _own_words(transcript)
+        name, summary, spec = _name_from(brief), _summary_from(brief) or transcript[:160], transcript
+        return {"name": name, "slug": _slug(name), "summary": summary, "spec": spec,
+                "transcript": transcript, "agent": agent, "questions": [], "rough": True}
     return {"name": name, "slug": _slug(name), "summary": summary, "spec": spec,
             "transcript": transcript, "agent": agent, "questions": questions}
+
+
+# "saya ingin buat game sederhana ...": the asking part, before what is wanted
+_ASKING_RE = re.compile(r"^(?:tolong |coba )?(?:(?:saya|aku|gue|gw) )?(?:(?:ingin|mau|pengen|pingin|minta|akan|lagi) )?(?:di)?"
+                        r"(?:buatkan|buatin|buat|bikinin|bikinkan|bikin|membuat|bangun|membangun)\s+(?:sebuah |satu )?", re.IGNORECASE)
+_NAME_ENDS = {"dengan", "yang", "untuk", "dan", "di", "ke", "dari", "pakai", "menggunakan", "agar", "supaya", "biar", "tapi", "serta", "buat"}
+
+
+def _own_words(transcript: str) -> str:
+    """The user's description alone, without the follow-up questions and answers core.finish_brief adds."""
+    return transcript.split("\n\nPertanyaan lanjutan:")[0].strip()
+
+
+def _name_from(brief: str) -> str:
+    """'saya ingin buat game sederhana dengan tampilan modern' -> 'Game Sederhana'."""
+    words = []
+    for word in re.findall(r"[\w-]+", _ASKING_RE.sub("", brief.strip())):
+        if word.lower() in _NAME_ENDS and words:
+            break
+        words.append(word if word.isupper() else word.capitalize())
+        if len(words) == 3:
+            break
+    return " ".join(words) or "Project Baru"
+
+
+def _summary_from(brief: str) -> str:
+    text = " ".join(_ASKING_RE.sub("", brief.strip()).split()[:25]).strip(" .,")
+    return text[:1].upper() + text[1:]
 
 
 # ───────────────────────────── build / change ─────────────────────────────
@@ -496,7 +522,7 @@ def _run_job(b: dict):
         with open(log_path, "a", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                                    creationflags=oscompat.NO_WINDOW, env=oscompat.user_env())
+                                    env=oscompat.user_env())
             b["proc"] = proc
             threading.Thread(target=_watchdog, args=(b, proc, deadline), daemon=True).start()
             for line in proc.stdout:
@@ -572,20 +598,16 @@ def _run_info(folder: Path) -> tuple[str, str]:
 def open_terminal(command: str, folder: Path, title: str = "Project"):
     """Start the project in its own terminal window (so the user can see it) and remember it."""
     title = re.sub(r"[&|<>^\"%]", "", title)[:50]
-    if IS_WINDOWS:
-        proc = subprocess.Popen(["cmd", "/k", f"title {title} - Digidaw & {command}"], cwd=folder,
-                                creationflags=subprocess.CREATE_NEW_CONSOLE)
-    else:
-        import linux_desktop as ld
-        argv = ld.terminal_argv(str(folder), command, f"{title} - Digidaw")
-        if argv:
-            proc = subprocess.Popen(argv, cwd=folder, start_new_session=True, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=oscompat.user_env())
-        else:                                        # no terminal emulator: run it in the background, log to a file
-            log = open(folder / ".digidaw" / "run.log", "a", encoding="utf-8")
-            proc = subprocess.Popen(["bash", "-c", command], cwd=folder, start_new_session=True,
-                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    env=oscompat.user_env())
+    import linux_desktop as ld
+    argv = ld.terminal_argv(str(folder), command, f"{title} - Digidaw")
+    if argv:
+        proc = subprocess.Popen(oscompat.scope_cmd(argv), cwd=folder, start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=oscompat.user_env())
+    else:                                        # no terminal emulator: run it in the background, log to a file
+        log = open(folder / ".digidaw" / "run.log", "a", encoding="utf-8")
+        proc = subprocess.Popen(oscompat.scope_cmd(["bash", "-c", command]), cwd=folder, start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                env=oscompat.user_env())
     _servers[str(folder)] = proc
 
 
@@ -633,7 +655,7 @@ def _launch_and_verify(b: dict):
     _save_meta(b)
     _emit(b)
     if url:
-        webbrowser.open(url)
+        oscompat.open_url(url)
         _say(f"{b['name']} sudah {done_what} {detail} dan berjalan, {T}. Saya buka di browser.", "info")
         threading.Thread(target=_preview, args=(b,), daemon=True).start()
     else:
@@ -663,7 +685,7 @@ def _preview(b: dict):
             subprocess.run([exe, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
                             f"--user-data-dir={profile}", "--no-first-run", "--window-size=1280,800",
                             "--virtual-time-budget=6000", f"--screenshot={out}", b["url"]],
-                           capture_output=True, timeout=45, creationflags=oscompat.NO_WINDOW)
+                           capture_output=True, timeout=45)
     except (subprocess.TimeoutExpired, OSError):
         return
     if out.exists() and out.stat().st_size > 0:
@@ -791,20 +813,19 @@ def open_last_project(project: str = "") -> str:
     folder = Path(target["folder"])
     name = target.get("name", folder.name)
     if shutil.which("code"):
-        subprocess.Popen(["code", str(folder)], **oscompat.detached()) if not IS_WINDOWS else \
-            subprocess.Popen(f'code "{folder}"', shell=True)
+        subprocess.Popen(oscompat.scope_cmd(["code", str(folder)]), **oscompat.detached())
     else:
         oscompat.open_folder(folder)
     if _busy(folder):
         return f"Membuka {name}; project ini masih sedang dikerjakan agen, {T}."
     command, url = _run_info(folder)
     if url and _url_ok(url):
-        webbrowser.open(url)
+        oscompat.open_url(url)
         return f"{name} sudah berjalan, {T}. Saya buka di browser dan editor."
     if command:
         open_terminal(command, folder, name)
         if url:
-            threading.Thread(target=lambda: (_wait_url(url, 60) and webbrowser.open(url)), daemon=True).start()
+            threading.Thread(target=lambda: (_wait_url(url, 60) and oscompat.open_url(url)), daemon=True).start()
         return f"Membuka dan menjalankan {name}, {T}."
     return f"Membuka project {name}, {T}."
 
@@ -913,8 +934,7 @@ def _do_restore(folder: str, name: str, number: int) -> str:
 def _restart_after_restore(folder: Path, name: str, deps: bool, was_running: bool):
     if deps and (folder / "package.json").exists() and shutil.which("npm"):
         try:
-            subprocess.run("npm install", cwd=folder, shell=True, capture_output=True, timeout=600,
-                           creationflags=oscompat.NO_WINDOW)
+            subprocess.run(["npm", "install"], cwd=folder, capture_output=True, timeout=600)
         except subprocess.TimeoutExpired:
             pass
     command, url = _run_info(folder)
@@ -922,7 +942,7 @@ def _restart_after_restore(folder: Path, name: str, deps: bool, was_running: boo
         return
     open_terminal(command, folder, name)
     if url and _wait_url(url, 90):
-        webbrowser.open(url)
+        oscompat.open_url(url)
         _say(f"{name} versi lama sudah berjalan lagi, {T}.", "info")
     elif url:
         _say(f"{name} sudah dikembalikan, tetapi belum merespons di {url.split('//')[-1]}, {T}.", "warning")

@@ -21,6 +21,7 @@ import requests
 
 import config
 import linux_desktop as ld
+import oscompat
 import safety
 import system_control as sc
 
@@ -220,16 +221,16 @@ def system_update() -> str:
 TERMINALS = {"kitty", "alacritty", "foot", "konsole", "wezterm", "org.gnome.console", "gnome-terminal-server", "xterm"}
 EDIT_KEYS = {"copy": "ctrl+c", "cut": "ctrl+x", "paste": "ctrl+v", "undo": "ctrl+z", "redo": "ctrl+shift+z", "save": "ctrl+s", "select_all": "ctrl+a"}
 TERMINAL_KEYS = {"copy": "ctrl+shift+c", "paste": "ctrl+shift+v", "clear": "ctrl+u"}      # ctrl+c would stop what's running there
-EDIT_SAID = {"copy": "Disalin", "cut": "Dipotong", "paste": "Ditempel", "undo": "Dibatalkan", "redo": "Diulang", "save": "Disimpan",
-             "select_all": "Semua dipilih", "clear": "Teksnya dihapus"}
+EDIT_SAID = {"copy": "Disalin", "copy_all": "Semua teks disalin", "cut": "Dipotong", "paste": "Ditempel", "undo": "Dibatalkan",
+             "redo": "Diulang", "save": "Disimpan", "select_all": "Semua dipilih", "clear": "Teksnya dihapus"}
 
 
 def edit_action(action: str) -> str:
-    """Edit in the active window with the right keys for it. action: copy, cut, paste, undo, redo, save, select_all, clear."""
+    """Edit in the active window with the right keys for it. action: copy, copy_all, cut, paste, undo, redo, save, select_all, clear."""
     action = action.lower().strip()
     if action not in EDIT_SAID:
         return f"Perintah {action} belum saya kenal, {T}."
-    if action in ("copy", "cut"):
+    if action in ("copy", "copy_all", "cut"):
         _sync_clipboard()
     window = ld.active_window() or {}
     in_terminal = {str(window.get("class", "")).lower(), str(window.get("initialClass", "")).lower()} & TERMINALS
@@ -240,9 +241,13 @@ def edit_action(action: str) -> str:
     elif action == "clear":
         sc.press_keys("ctrl+a")
         sc.press_keys("backspace")
+    elif action == "copy_all":
+        sc.press_keys("ctrl+a")
+        time.sleep(0.05)
+        sc.press_keys("ctrl+c")
     else:
         sc.press_keys(EDIT_KEYS[action])
-    if action in ("copy", "cut"):
+    if action in ("copy", "copy_all", "cut"):
         threading.Timer(0.15, _sync_clipboard).start()
     return f"{EDIT_SAID[action]}, {T}."
 
@@ -660,12 +665,19 @@ def list_notes() -> str:
 
 
 def open_last_note() -> str:
-    """Show the latest note in the text editor ('buka catatan')."""
+    """Open the Notes Manager window ('buka catatan')."""
+    import hud_server
+    existed = hud_server._notes_window() is not None
+    if hud_server.open_notes():
+        return f"{'Menampilkan' if existed else 'Membuka'} pengelola catatan, {T}."
     notes = _notes()
     if not notes:
         return f"Belum ada catatan, {T}."
     sc._open_note(notes[0])
     return f"Catatan terakhir saya buka, {T}."
+
+
+open_notes = open_last_note
 
 
 def _remove_note(path: str) -> str:
@@ -695,9 +707,11 @@ def days_until(when: str) -> str:
     return f"{abs(days)} hari {'lagi' if days > 0 else 'yang lalu'}, {T}."
 
 
-HELP = ("Banyak, {t}. Aplikasi, jendela, dan workspace; musik dan volume; lampu, kipas, wifi, dan bluetooth; timer, alarm, agenda, dan jadwal; "
-        "catatan; pesan WhatsApp; cuaca dan berita; rutinitas buatan sendiri; mengerjakan tugas di layar; juga membuat gambar, dokumen, dan project. "
-        "Coba saja bilang yang Anda mau.")
+HELP = ("Banyak, {t}. Aplikasi, jendela, dan workspace; agen koding terminal seperti Antigravity dan Claude Code; "
+        "aturan otomatis dan rutinitas; musik dan volume; lampu, kipas, lampu keyboard, wifi, dan bluetooth; "
+        "timer, alarm, agenda, dan jadwal kuliah; catatan, memori, dan berkas; pesan serta panggilan WhatsApp; "
+        "cuaca, riset web, dan berita; keamanan sistem; klik otomatis di layar; hingga membuat gambar, dokumen, dan project. "
+        "Ucapkan daftar perintah untuk melihat panduan lengkapnya.")
 
 
 def _part_of_day() -> str:
@@ -705,25 +719,325 @@ def _part_of_day() -> str:
     return "pagi" if 4 <= hour < 11 else "siang" if hour < 15 else "sore" if hour < 18 else "malam"
 
 
+TALK_KINDS = {"halo": "hello", "hai": "hello", "sapa": "hello", "salam": "hello", "greeting": "hello",
+              "terima_kasih": "thanks", "terimakasih": "thanks", "makasih": "thanks", "thank_you": "thanks", "thank": "thanks",
+              "kabar": "how", "apa_kabar": "how", "how_are_you": "how", "puji": "praise", "pujian": "praise", "compliment": "praise",
+              "lagi_apa": "doing", "sedang_apa": "doing", "what_doing": "doing", "maaf": "apology", "minta_maaf": "apology", "sorry": "apology",
+              "pagi": "part", "siang": "part", "sore": "part", "malam": "part",
+              "hadir": "presence", "cek_hadir": "presence", "temani": "accompany", "semangat": "encourage",
+              "tawa": "laugh", "ketawa": "laugh", "lelucon": "joke", "jokes": "joke"}
+VALID_TALK_KINDS = ("hello", "part", "how", "thanks", "praise", "doing", "apology",
+                    "presence", "accompany", "encourage", "laugh", "joke")
+
+
+def _talk_kind(kind: str, said: str) -> str:
+    """The kinds in the docstring are English; the local brain (and sometimes Gemini) names them in Indonesian: "terima_kasih" got
+    "Halo, ada yang lagi mau dikerjakan?" (20 Nov, every skill tried)."""
+    kind = (kind or "").strip().lower().replace(" ", "_").replace("-", "_")
+    kind = TALK_KINDS.get(kind, kind)
+    if kind in VALID_TALK_KINDS:
+        return kind
+    text = (said or "").lower()
+    for pattern, guess in ((r"makasih|terima ?kasih|thanks?\b|thx", "thanks"), (r"\bmaaf\b|sorry", "apology"),
+                           (r"apa kabar|gimana kabar|kabarnya", "how"), (r"lagi (?:apa|ngapain)|sedang apa", "doing"),
+                           (r"pintar|hebat|keren|mantap|bagus|cerdas|jago", "praise"),
+                           (r"masih (?:di sana|di situ|hidup|aktif|nyala|dengar)|tes ?tes|cek suara", "presence"),
+                           (r"temani|temenin", "accompany"), (r"semangati|kasih semangat|doakan|doain", "encourage"),
+                           (r"haha+|wkwk+|lucu banget|ngakak", "laugh"), (r"lelucon|jokes?|ngelawak", "joke")):
+        if re.search(pattern, text):
+            return guess
+    return "hello"
+
+
+def _playing_song_title() -> str:
+    """Title of the track currently playing ('' if none or generic placeholder)."""
+    try:
+        import media
+        import persona
+        sessions = media.cached_sessions() or []
+        for s in sessions:
+            if s.get("status") == media.PLAYING:
+                raw = (s.get("title") or "").strip()
+                if len(raw) >= 4:
+                    cleaned = persona.song_title(raw)
+                    if 3 <= len(cleaned) <= 45:
+                        return cleaned
+    except Exception:
+        pass
+    return ""
+
+
+def _music_on() -> bool:
+    """Music is surely playing right now (the poller's snapshot; unknown is no)."""
+    try:
+        import media
+        sessions = media.cached_sessions()
+        return bool(sessions) and any(s["status"] == media.PLAYING for s in sessions)
+    except Exception:
+        return False
+
+
 def small_talk(kind: str, said: str = "") -> str:
-    """A greeting answered right away, and right for the time of day. kind: hello, part (said: pagi, siang, sore, malam), how, thanks, praise."""
+    """A greeting answered right away, and right for the time of day. kind: hello, part (said: pagi, siang, sore, malam), how, thanks,
+    praise, doing, apology, presence, accompany, encourage, laugh, joke."""
+    import persona
     now = _part_of_day()
+    hour = datetime.datetime.now().hour
+    late = hour >= 22 or hour < 4
+    kind = _talk_kind(kind, said)
     if kind == "part":
         if said == now:
-            return random.choice([f"Selamat {now}, {T}.", f"Selamat {now}, {T}. Gimana harinya?"] if now != "malam" else [f"Selamat malam, {T}."])
-        return f"Selamat {now}, {T}. Sekarang {'masih' if ['pagi', 'siang', 'sore', 'malam'].index(now) < ['pagi', 'siang', 'sore', 'malam'].index(said) else 'sudah'} {now}."
+            options = ([f"Selamat {now}, {T}.", f"Selamat {now}, {T}. Bagaimana harinya sejauh ini?",
+                        f"Selamat {now}, {T}. Ada yang mau kita mulai dulu?",
+                        f"Selamat {now}! Semoga harinya lancar dan menyenangkan.",
+                        f"Selamat {now}, {T}. Siap mendampingi.",
+                        f"Selamat {now}, {T}. Lagi santai atau mau mulai fokus nih?"]
+                       if now != "malam" else
+                       [f"Selamat malam, {T}.", f"Selamat malam, {T}. Masih lanjut berkegiatan atau mulai santai?",
+                        f"Selamat malam, {T}. Bagaimana harinya tadi?",
+                        f"Selamat malam, {T}. Semoga malamnya tenang dan nyaman.",
+                        f"Selamat malam, {T}. Jangan lupa sisakan waktu istirahat nanti, ya."])
+            return persona._pick(options)
+        order = ["pagi", "siang", "sore", "malam"]
+        rel = "masih" if order.index(now) < order.index(said) else "sudah"
+        return persona._pick([
+            f"Selamat {now}, {T}. Sekarang {rel} {now}.",
+            f"Selamat {now}! Ngomong-ngomong sekarang {rel} {now} ya, {T}.",
+            f"Selamat {now}, {T} — tak terasa sekarang {rel} {now}.",
+        ])
     if kind == "praise":
-        return random.choice([f"Hehe, terima kasih, {T}.", "Terima kasih, senang kalau bisa membantu.", f"Makasih, {T}."])
+        return persona._pick([
+            f"Hehe, terima kasih, {T}.",
+            "Terima kasih, senang banget kalau bisa membantu.",
+            f"Makasih banyak, {T}. Jadi makin semangat bantuinnya.",
+            f"Terima kasih, {T}, senang dengarnya.",
+            "Wah, terima kasih. Saya cuma berusaha sigap buat Anda.",
+            f"Terima kasih, {T}. Itu bikin semangat.",
+            "Terima kasih, senang kalau hasilnya langsung pas.",
+            f"Makasih, {T} — kita memang tim yang kompak.",
+            f"Terima kasih banyak, {T}. Senang rasanya kalau terasa berguna.",
+        ])
     if kind == "how":
-        return random.choice([f"Baik, {T}. Kamu sendiri gimana?", f"Baik-baik saja, {T}. Harinya gimana?"])
+        rainy = persona._weather_is_rainy()
+        extra = ([f"Baik, {T}, walau sudah larut malam. Anda sendiri belum mengantuk?"] if late
+                 else [f"Segar dan siap, {T}. Harinya lancar sejauh ini?"])
+        if rainy:
+            extra.append(f"Baik dan hangat di sini, {T}, sambil dengar hujan di luar. Anda sendiri gimana?")
+        return persona._pick([
+            f"Baik, {T}. Kamu sendiri gimana?",
+            f"Baik-baik saja, {T}. Harinya bagaimana sejauh ini?",
+            f"Aman dan siap mendampingi, {T}. Kamu sendiri lagi gimana?",
+            "Kabar baik. Hari ini lagi santai atau lumayan padat?",
+            f"Prima seperti biasa, {T}. Bagaimana kabar Anda hari ini?",
+            f"Baik, terima kasih sudah menyapa. Kamu sendiri bagaimana, {T}?",
+        ] + extra)
     if kind == "thanks":
-        return random.choice([f"Sama-sama, {T}.", "Sama-sama.", "Iya, sama-sama."])
-    return random.choice([f"Halo, {T}.", f"Hai, {T}. Gimana harinya?", f"Halo, {T}, aku dengar."])
+        return persona._pick([            # ("sama-sama" in each: the answer to a thank-you, and only to that, 18-20 Nov)
+            f"Sama-sama, {T}.",
+            "Sama-sama.",
+            "Iya, sama-sama.",
+            "Sama-sama, senang bisa bantu.",
+            "Sama-sama, kapan saja.",
+            "Sama-sama, dengan senang hati.",
+            f"Sama-sama, {T}. Senang bisa meringankan.",
+            "Sama-sama, itu sudah tugasku.",
+            f"Iya, sama-sama, {T}. Tinggal panggil kalau butuh lagi.",
+            "Sama-sama, santai saja.",
+        ])
+    if kind == "doing":
+        options = [
+            f"Lagi siap sedia sambil mendengarkan, {T}.",
+            "Tidak ada yang berat, cuma berjaga santai menunggu arahan.",
+            "Lagi memantau kondisi sistem sambil siap dipanggil kapan saja.",
+            f"Berjaga tenang di sini, {T}. Ada yang mau kita kerjakan?",
+            "Menemani di balik layar sambil menjaga laptopnya tetap adem.",
+        ]
+        if _music_on():
+            song = _playing_song_title()
+            options += [f"Ikut menemani musiknya, {T}.", "Sambil ikut menikmati lagu yang sedang diputar."]
+            if song:
+                options.append(f"Sambil ikut mendengarkan lagu {song} yang lagi diputar, {T}.")
+        if late:
+            options += [f"Menemani {T} begadang malam ini.", "Berjaga malam sambil menemani di meja kerja."]
+        if persona._weather_is_rainy():
+            options.append(f"Berjaga di sini sambil menemani suasana hujan di luar, {T}.")
+        try:
+            import agent_monitor
+            working = [s for s in agent_monitor.snapshot() if s.get("state") == "working"]
+            if working:
+                options.append(f"Sambil ikut mengawasi {working[0].get('brand', 'agen koding')} yang lagi bekerja di terminal, {T}.")
+        except Exception:
+            pass
+        try:
+            import watchers
+            ws = watchers.snapshot()
+            if ws:
+                options.append(f"Sambil menjaga {len(ws)} pantauan yang Anda titipkan di latar belakang, {T}.")
+        except Exception:
+            pass
+        return persona._pick(options)
+    if kind == "apology":
+        return persona._pick([
+            f"Tidak apa-apa, santai saja, {T}.",
+            "Santai saja, tidak masalah sama sekali.",
+            f"Aman kok, {T}, tidak usah dipikirkan.",
+            f"Tidak apa-apa, {T}. Sudah saya lupakan.",
+            "Tenang saja, sama sekali bukan masalah.",
+            f"Aman, santai saja, {T} — namanya juga ngobrol.",
+        ])
+    if kind == "presence":
+        return persona._pick([
+            f"Masih di sini kok, {T}, telinga pasang penuh.",
+            f"Hadir dan melek penuh, {T}. Suara Anda masuk jelas.",
+            f"Masih hidup dan siap sedia, {T}. Mau lanjut apa?",
+            f"Aman, {T}, saya tidak ke mana-mana. Silakan bicara.",
+            f"Masih nyambung terus kok, {T}. Ada yang mau dijalankan?",
+        ])
+    if kind == "accompany":
+        if late:
+            return persona._pick([
+                f"Siap menemani begadang malam ini, {T}. Jangan lupa sedia air minum di dekat meja ya.",
+                f"Tenang, saya temani sampai tuntas malam ini, {T}. Pelan-pelan saja kerjanya.",
+                f"Siap berjaga bareng, {T}. Urusan musik, lampu, atau laptop tinggal panggil saja.",
+            ])
+        return persona._pick([
+            f"Siap menemani, {T}. Fokus saja, urusan laptop dan suasana tinggal panggil saya.",
+            f"Dengan senang hati, {T}. Kita kerjakan pelan-pelan sampai beres.",
+            f"Saya temani dari sini, {T}. Semoga fokusnya lancar terus.",
+        ])
+    if kind == "encourage":
+        return persona._pick([
+            f"Semangat, {T}! Satu langkah demi satu langkah, pasti beres dengan baik.",
+            f"Semoga dilancarkan semuanya ya, {T}. Tarik napas tenang, Anda pasti bisa.",
+            f"Pasti berhasil, {T}. Fokus ke langkah pertama dulu, sisanya akan mengikuti.",
+            f"Saya doakan lancar dari awal sampai akhir, {T}. Tetap tenang dan percaya diri ya.",
+            f"Ayo, sedikit demi sedikit pasti selesai, {T}. Saya siap bantu dari sini.",
+        ])
+    if kind == "laugh":
+        return persona._pick([
+            f"Ikut senang dengar {T} ketawa. Lagi ada yang seru nih?",
+            f"Wah, kelihatannya lagi kocak banget ya, {T}.",
+            f"Asyik, suasana hatinya lagi cerah nih, {T}.",
+            "Hehe, senang kalau suasananya lagi santai begini.",
+        ])
+    if kind == "joke":
+        return persona._pick([
+            "Kenapa programmer lebih suka mode gelap? Soalnya kalau terang, bug-nya suka silau terus lari sembunyi.",
+            "Laptop saja kalau kebanyakan tab butuh kipas kencang, apalagi kepala yang mikirin banyak hal sekaligus.",
+            "Tadi saya mau bercanda soal UDP, tapi takutnya nggak sampai ke telinga Anda dan saya nggak tahu.",
+            "Kata orang uang tidak bisa membeli kebahagiaan, tapi bisa membeli SSD baru — dan rasanya mirip sekali.",
+            "Kenapa Wi-Fi paling pengertian? Soalnya baru menjauh beberapa langkah saja dia langsung merasa kehilangan sinyal.",
+            "Bug di kode itu ibarat kucing: waktu dipanggil diam saja, giliran lagi presentasi malah lompat ke meja.",
+        ])
+    options = [
+        f"Halo, {T}.",
+        f"Hai, {T}. Bagaimana harinya?",
+        f"Halo, {T}, aku dengar.",
+        "Halo, ada yang mau dikerjakan?",
+        f"Iya, aku di sini, {T}.",
+        f"Ya, {T}?",
+        f"Hai, {T}. Ada yang bisa dibantu?",
+        f"Halo, {T}. Lagi santai atau mau mulai sesuatu nih?",
+    ]
+    if 4 <= hour < 11:
+        options += [f"Pagi, {T}. Ada rencana apa hari ini?"]
+    elif 15 <= hour < 18:
+        options += [f"Sore, {T}. Bagaimana jalannya hari ini?"]
+    elif late:
+        options += [f"Halo, {T}. Masih terjaga malam ini, ya?"]
+    return persona._pick(options)
+
+
+def warm_phrases() -> list[str]:
+    """The small talk said most, for the voice cache (persona.warm_phrases)."""
+    return [f"Halo, {T}.", f"Hai, {T}. Bagaimana harinya?", f"Iya, aku di sini, {T}.", f"Ya, {T}?", f"Hai, {T}. Ada yang bisa dibantu?",
+            f"Hehe, terima kasih, {T}.", "Terima kasih, senang banget kalau bisa membantu.", f"Terima kasih banyak, {T}.", "Terima kasih, senang kalau hasilnya langsung pas.",
+            "Sama-sama, senang bisa bantu.", "Sama-sama, dengan senang hati.", f"Iya, sama-sama, {T}.", "Sama-sama, itu sudah tugasku.",
+            f"Lagi siap sedia sambil mendengarkan, {T}.", "Tidak ada yang berat, cuma berjaga santai menunggu arahan.",
+            f"Masih di sini kok, {T}, telinga pasang penuh.", f"Hadir dan melek penuh, {T}. Suara Anda masuk jelas.",
+            f"Siap menemani, {T}. Fokus saja, urusan laptop dan suasana tinggal panggil saya.",
+            f"Semangat, {T}! Satu langkah demi satu langkah, pasti beres dengan baik."]
 
 
 def what_i_can_do() -> str:
     """What Digidaw can do, in short ('kamu bisa apa', 'bantuan')."""
     return HELP.format(t=T)
+
+
+def show_commands() -> str:
+    """Open / display the full interactive commands list window ('daftar perintah', 'buka daftar perintah')."""
+    import hud_server
+    import persona
+    try:
+        opened = hud_server.open_commands()
+    except Exception:
+        opened = False
+    if opened:
+        return persona.speak(f"Menampilkan daftar perintah lengkap Digidaw, {T}.")
+    return what_i_can_do()
+
+
+open_commands = show_commands
+list_commands = show_commands
+
+
+def how_long_away() -> str:
+    """How long the user was away from the laptop last time ('sudah berapa lama saya pergi', 'tadi saya pergi berapa lama')."""
+    import presence
+    if presence.is_away():
+        return f"Sejak {_span_said(presence.away_for())} lalu laptopnya tidak disentuh, {T}."
+    last = presence.last_absence()
+    if not last:
+        return f"Sejak saya menyala, {T} belum pergi lebih dari {config.AWAY_MINUTES} menit."
+    return f"Terakhir {T} pergi {_span_said(last['seconds'])}, dan kembali pukul {time.strftime('%H.%M', time.localtime(last['back_at']))}."
+
+
+def _span_said(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    hours, rest = divmod(minutes, 60)
+    if not hours:
+        return f"{minutes} menit"
+    return f"{hours} jam" + (f" {rest} menit" if rest else "")
+
+
+def hide_commands() -> str:
+    """Close the commands list window ('tutup daftar perintah')."""
+    import hud_server
+    try:
+        closed = hud_server.close_commands()
+    except Exception:
+        closed = False
+    return f"Daftar perintah sudah saya tutup, {T}." if closed else f"Daftar perintah sedang tidak terbuka, {T}."
+
+
+def go_to_sleep() -> str:
+    """Thoughtful smart assistant sleep flow ('saya mau tidur', 'mau tidur dulu')."""
+    import sleep_assistant
+    return sleep_assistant.go_to_sleep()
+
+
+def wake_up() -> str:
+    """Thoughtful smart assistant morning wake flow ('selamat pagi', 'saya sudah bangun')."""
+    import sleep_assistant
+    return sleep_assistant.wake_up()
+
+
+def sleep_summary() -> str:
+    """How long the user slept ('berapa lama saya tidur semalam', 'durasi tidur saya')."""
+    import sleep_assistant
+    return sleep_assistant.sleep_summary()
+
+
+def handle_emotion(text: str = "") -> str:
+    """Empathetic response and comfort offer when user expresses fatigue, headache, stress, or sadness."""
+    import personal_rapport
+    return personal_rapport.handle_emotion(text)
+
+
+def check_deadlines() -> str:
+    """Check notes for upcoming deadlines ('ada deadline apa', 'cek tugas dari catatan')."""
+    import personal_rapport
+    return personal_rapport.check_deadlines()
 
 
 def repeat_reply() -> str:
@@ -765,7 +1079,7 @@ def screen_record(action: str = "start") -> str:
     folder = sc._known_folder("videos")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"Rekaman_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}.mp4"
-    _recording.update(process=subprocess.Popen(["wf-recorder", "-f", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    _recording.update(process=subprocess.Popen(oscompat.all_cpus_cmd(["wf-recorder", "-f", str(path)]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                                stderr=subprocess.DEVNULL), path=str(path))
     return f"Layar mulai direkam, {T}. Bilang hentikan rekaman kalau sudah."
 
@@ -797,6 +1111,6 @@ def count_aloud(start: int = 1, end: int = 10) -> str:
 
 
 AI_TOOLS = [apps_open, count_aloud, small_talk, get_volume, get_brightness, brightness_step, dark_mode, disk_space, uptime, heavy_apps, close_heaviest, internet_speed, check_updates,
-            system_update, edit_action, stopwatch, list_notes, open_last_note, delete_last_note, days_until, what_i_can_do, repeat_reply,
+            system_update, edit_action, stopwatch, list_notes, open_last_note, delete_last_note, days_until, what_i_can_do, show_commands, hide_commands, how_long_away, go_to_sleep, wake_up, sleep_summary, handle_emotion, check_deadlines, repeat_reply,
             last_command, screen_record, clipboard_history, paste_previous, copy_screen_text, port_process, open_ports, service_control,
             explain_last_error]

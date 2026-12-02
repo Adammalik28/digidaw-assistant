@@ -8,11 +8,13 @@ learnable(): "aku alergi kacang", said to Digidaw in passing, is worth keeping. 
 the local model writes the fact; brain.memory_question asks before it is saved, because speech gets misheard. Nothing
 is saved on silence, and passwords and the like never are.
 """
+import collections
 import json
 import math
 import logging
 import datetime
 import re
+import threading
 from pathlib import Path
 
 import config
@@ -21,11 +23,12 @@ import llm
 
 log = logging.getLogger("digidaw.memory")
 
-MEMORY_FILE = config.BASE_DIR / "memory.json"
+MEMORY_FILE = config.STATE_DIR / "memory.json"
 EMBED_MODEL = "gemini-embedding-001"   # text-embedding-004 was retired by Google (404)
 EMBED_DIMS = 768
 ALL_IN_PROMPT = 25                     # up to this many facts simply all go into the prompt (no lookup needed)
-SEMANTIC_FILE = config.BASE_DIR / "memory_semantic.json"
+SEMANTIC_FILE = config.STATE_DIR / "memory_semantic.json"
+_lock = threading.RLock()
 
 
 # ───────────────────────────── storage ─────────────────────────────
@@ -90,46 +93,115 @@ def _plain(text: str) -> str:
     return re.sub(r"[^\w ]", "", text).strip()
 
 
+_STOP_TOKENS = {"saya", "aku", "gue", "gua", "tuan", "yang", "dan", "di", "ke", "dari", "itu", "ini", "ada", "adalah", "apa"}
+
+
+def _local_features(text: str) -> collections.Counter:
+    """Zero-dependency hybrid word (1..2-gram) + character (3..5-gram) feature bag for offline semantic retrieval."""
+    clean = re.sub(r"[^\w\s]", " ", text.lower())
+    words = [w for w in clean.split() if len(w) >= 2 and w not in _STOP_TOKENS]
+    bag: collections.Counter = collections.Counter()
+    for w in words:
+        bag[f"w:{w}"] += 2.0
+        # Indonesian morphological stem approximation (strip common suffixes -nya/-ku/-mu/-kan/-an)
+        stem = re.sub(r"(?:nya|ku|mu|kan|an)$", "", w)
+        if len(stem) >= 3 and stem != w:
+            bag[f"s:{stem}"] += 1.5
+        padded = f"<{w}>"
+        for n in (3, 4, 5):
+            for i in range(len(padded) - n + 1):
+                bag[padded[i : i + n]] += 0.6
+    for i in range(len(words) - 1):
+        bag[f"b:{words[i]}_{words[i + 1]}"] += 2.2
+    return bag
+
+
+def _local_semantic_search(query: str, facts: list[str], top_k: int = 5, min_score: float = 0.14) -> list[str]:
+    """Sublinear TF-IDF cosine similarity over word + char n-grams — fast (<0.5 ms), zero external dependencies."""
+    if not facts:
+        return []
+    q_tf = _local_features(query)
+    if not q_tf:
+        return []
+    doc_tfs = [_local_features(f) for f in facts]
+    n_docs = len(facts)
+    df: collections.Counter = collections.Counter()
+    for d in doc_tfs:
+        for term in d:
+            df[term] += 1
+
+    def _tfidf(tf_map: collections.Counter) -> dict[str, float]:
+        vec: dict[str, float] = {}
+        for term, tf in tf_map.items():
+            idf = math.log((n_docs + 1.0) / (df.get(term, 0) + 1.0)) + 1.0
+            vec[term] = (1.0 + math.log(tf)) * idf
+        norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
+        return {k: v / norm for k, v in vec.items()}
+
+    q_vec = _tfidf(q_tf)
+    scored: list[tuple[float, str]] = []
+    for fact, d_tf in zip(facts, doc_tfs):
+        if not d_tf:
+            continue
+        d_vec = _tfidf(d_tf)
+        sim = sum(q_w * d_vec.get(term, 0.0) for term, q_w in q_vec.items())
+        if sim >= min_score:
+            scored.append((sim, fact))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [fact for _, fact in scored[:top_k]]
+
+
 def add(fact: str) -> str:
-    """Remember a fact about the user."""
-    items = _load()
+    """Remember a fact about the user (thread-safe read-modify-write)."""
     embedding = _get_embedding(fact)
-    for item in items:          # "saya alergi makanan manis" vs "Pengguna alergi makanan manis": already known
-        same_meaning = embedding and _cosine_similarity(embedding, item.get("embedding", [])) >= DUPLICATE_SIMILARITY
-        if same_meaning or _plain(item["fact"]) == _plain(fact):
-            return f"Itu sudah saya ingat, {config.USER_TITLE}."
-    entry = {
-        "fact": fact.strip(),
-        "saved": datetime.datetime.now().isoformat(timespec="minutes"),
-    }
-    if embedding:
-        entry["embedding"] = embedding
-    items.append(entry)
-    _save(items)
+    with _lock:
+        items = _load()
+        for item in items:          # "saya alergi makanan manis" vs "Pengguna alergi makanan manis": already known
+            same_meaning = embedding and _cosine_similarity(embedding, item.get("embedding", [])) >= DUPLICATE_SIMILARITY
+            if same_meaning or _plain(item["fact"]) == _plain(fact):
+                return f"Itu sudah saya ingat, {config.USER_TITLE}."
+        entry = {
+            "fact": fact.strip(),
+            "saved": datetime.datetime.now().isoformat(timespec="minutes"),
+        }
+        if embedding:
+            entry["embedding"] = embedding
+        items.append(entry)
+        _save(items)
     return f"Tersimpan di memori saya, {config.USER_TITLE}: {fact.strip()}"
 
 
 def needs_lookup() -> bool:
     """Only with many facts is a semantic lookup worth an extra request per turn."""
-    return len(_load()) > ALL_IN_PROMPT
+    with _lock:
+        return len(_load()) > ALL_IN_PROMPT
 
 
 def _backfill(items: list[dict]):
     """Facts saved while embeddings failed get their vector now (once)."""
-    changed = False
-    for item in items:
-        if not item.get("embedding") or len(item["embedding"]) != EMBED_DIMS:
-            vector = _get_embedding(item["fact"])
-            if vector:
-                item["embedding"] = vector
+    missing = [item["fact"] for item in items if not item.get("embedding") or len(item["embedding"]) != EMBED_DIMS]
+    if not missing:
+        return
+    computed = {fact: vec for fact in missing if (vec := _get_embedding(fact))}
+    if not computed:
+        return
+    with _lock:
+        latest = _load()
+        changed = False
+        for item in latest:
+            vec = computed.get(item.get("fact", ""))
+            if vec and (not item.get("embedding") or len(item["embedding"]) != EMBED_DIMS):
+                item["embedding"] = vec
                 changed = True
-    if changed:
-        _save(items)
+        if changed:
+            _save(latest)
+            items[:] = latest
 
 
 def retrieve_relevant(query: str, top_k: int = 5, threshold: float = 0.45) -> str:
     """Find memories semantically relevant to the query. Used to enrich the AI's context."""
-    items = _load()
+    with _lock:
+        items = list(_load())
     if not items:
         return ""
     _backfill(items)
@@ -150,7 +222,13 @@ def retrieve_relevant(query: str, top_k: int = 5, threshold: float = 0.45) -> st
         if best:
             return "Fakta memori relevan: " + "; ".join(best)
 
-    # Fallback: keyword match
+    # Offline Fallback 1: Pure-Python sublinear TF-IDF over word + char n-grams (zero heavy imports)
+    facts = [item["fact"] for item in items if item.get("fact")]
+    best_local = _local_semantic_search(query, facts, top_k=top_k)
+    if best_local:
+        return "Fakta memori relevan: " + "; ".join(best_local)
+
+    # Offline Fallback 2: Keyword match
     query_words = {w for w in query.lower().split() if len(w) >= 3}
     if query_words:
         keyword_hits = [
@@ -164,13 +242,14 @@ def retrieve_relevant(query: str, top_k: int = 5, threshold: float = 0.45) -> st
 
 
 def remove(keyword: str) -> str:
-    items = _load()
     keyword = re.sub(r"^(?:kalau|bahwa|tentang|soal)\s+", "", keyword.strip().lower())
     if len(keyword) < 3 or keyword in TOO_GENERAL:     # every fact says "saya": "lupakan saya" must not wipe them all
         return f"Yang mana yang perlu saya lupakan, {config.USER_TITLE}? Sebutkan katanya."
-    kept = [i for i in items if keyword not in i["fact"].lower()]
-    removed = len(items) - len(kept)
-    _save(kept)
+    with _lock:
+        items = _load()
+        kept = [i for i in items if keyword not in i["fact"].lower()]
+        removed = len(items) - len(kept)
+        _save(kept)
     if removed:
         return f"{removed} ingatan tentang '{keyword}' sudah saya hapus, {config.USER_TITLE}."
     return f"Saya tidak menemukan ingatan tentang '{keyword}', {config.USER_TITLE}."
@@ -178,16 +257,18 @@ def remove(keyword: str) -> str:
 
 def forget_latest() -> str:
     """Forget the fact saved last ("lupakan yang tadi")."""
-    items = _load()
-    if not items:
-        return f"Memori saya masih kosong, {config.USER_TITLE}."
-    fact = items.pop()["fact"]
-    _save(items)
+    with _lock:
+        items = _load()
+        if not items:
+            return f"Memori saya masih kosong, {config.USER_TITLE}."
+        fact = items.pop()["fact"]
+        _save(items)
     return f"Baik {config.USER_TITLE}, sudah saya lupakan: {fact}."
 
 
 def all_facts() -> list[str]:
-    return [i["fact"] for i in _load()]
+    with _lock:
+        return [i["fact"] for i in _load()]
 
 
 def as_text() -> str:

@@ -310,7 +310,8 @@ def handle(text: str) -> str | None:
         return f"Baik, {T}, '{m['heard']}' saya lupakan." if forgot else f"Tidak ada kata '{m['heard']}' yang diajarkan, {T}."
     # "buat rutini", "gambar rutinitas baru", "modul jam terbang", "model ga": the words as they really came out (log)
     low = re.sub(r"^(?:(?:tolong|coba) )?gambar (?=rutin)", "tambah ", re.sub(r"\b(?:rutinit|rutini|rutin)\b", "rutinitas", low))
-    low = re.sub(r"\b(?:modul|model|mote)\b(?= \S+$| \S+ \S+$)", "mode", low) if _named(re.sub(r"^.*?\b(?:modul|model|mote) ", "", low), False) else low
+    low = re.sub(r"\b(?:modul|model|mote|mobil|mood|mute)\b(?= \S+$| \S+ \S+$)", "mode", low) \
+        if _named(re.sub(r"^.*?\b(?:modul|model|mote|mobil|mood|mute) ", "", low), False) else low      # ("mobil jam terbang", 21 Nov)
     m = START_RE.fullmatch(low)
     if m and not (m["word"] == "mode" and re.match(r"(?:hemat|seimbang|performa|gaming|game|gelap|terang)\b", m["rest"] or "")):
         return _start(m["rest"])                         # ("buat mode hemat" is the power mode)
@@ -320,6 +321,12 @@ def handle(text: str) -> str | None:
         if key:
             return safety.guard(f"menghapus rutinitas {key}", delete, always=True, asking=f"Hapus rutinitas {key}, {T}?", key=key)
         return None
+    if re.fullmatch(r"(?:tolong |coba )?(?:hapus|buang)(?: salah satu)? (?:rutinitas|protokol)(?: saya| aku|ku)?", low):
+        names = list(protocols.load())          # (no name said: which one? It went to the local brain, every command tried on 20 Nov)
+        if not names:
+            return f"Belum ada rutinitas yang tersimpan, {T}."
+        listed = ", ".join(names[:-1]) + " dan " + names[-1] if len(names) > 1 else names[0]
+        return f"Rutinitas mana yang mau dihapus, {T}? Ada {listed}. Bilang misalnya 'hapus rutinitas {names[0]}'."
     if LIST_RE.fullmatch(low):
         names = list(protocols.load())
         return f"Rutinitas yang ada: {', '.join(names)}, {T}." if names else f"Belum ada rutinitas, {T}."

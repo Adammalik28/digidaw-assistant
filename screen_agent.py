@@ -127,7 +127,9 @@ def cancel(say: bool = False) -> bool:
 
 def stop_task() -> str:
     """Stop the job Digidaw is doing on the screen ("hentikan tugas", "batalkan tugas")."""
-    return f"Baik {T}, tugasnya saya hentikan." if cancel() else f"Tidak ada tugas yang sedang berjalan, {T}."
+    import web_agent
+    stopped_web = web_agent.cancel()      # (nothing on the screen, but the same words stop it)
+    return f"Baik {T}, tugasnya saya hentikan." if cancel() or stopped_web else f"Tidak ada tugas yang sedang berjalan, {T}."
 
 
 def _wait_calm(stopped) -> bool:
@@ -422,8 +424,6 @@ def _job_thread(task: str, job: int, flag: threading.Event, max_steps: int):
 
 def _start(task: str, max_steps: int = MAX_STEPS) -> str:
     global _cancel
-    if not oscompat.IS_LINUX:
-        return f"Mengerjakan tugas di layar baru bisa di Linux, {T}."
     with _lock:
         replaced = running()
         if replaced:

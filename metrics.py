@@ -98,7 +98,7 @@ def prune():
 # ───────────────────────────── reading it back ─────────────────────────────
 
 def _days(n: int) -> list[dict]:
-    """The records of the last n days (today included)."""
+    """The records of the last n days (today included; a day without a record is an empty one, so that the n-th is n days back)."""
     with _lock:
         today = dict(_today())
         today = {"day": today["day"], "counts": dict(today["counts"]),
@@ -107,8 +107,7 @@ def _days(n: int) -> list[dict]:
     for back in range(1, n):
         day = (datetime.date.today() - datetime.timedelta(days=back)).isoformat()
         loaded = storage.load_json(DIR / f"{day}.json")
-        if isinstance(loaded, dict):
-            records.append(loaded)
+        records.append(loaded if isinstance(loaded, dict) else {"day": day, "counts": {}, "times": {}})
     return records
 
 
@@ -140,9 +139,13 @@ def summary(days: int = 1) -> dict:
     good = counts.get("ting_berhasil", 0)
     finished = good + counts.get("ting_tanpa_perintah", 0) + counts.get("ting_dibatalkan", 0)
     commands = sum(counts.get(k, 0) for k in ("perintah_suara", "perintah_hud", "perintah_hp"))
+    try:
+        worse = [r["text"] for r in quality(7) if r["worse"]] if days == 1 else []
+    except Exception:
+        worse = []
     return {"calls": rings, "call_rate": round(100 * good / finished) if finished else None, "commands": commands,
             "heard": _median(times.get("dikenali", [])), "voice": _median(times.get("suara_mulai", [])),
-            "gemini": _median(times.get("proses_gemini", []))}
+            "gemini": _median(times.get("proses_gemini", [])), "worse": worse}
 
 
 def performance_report(days: int = 1) -> str:
@@ -189,6 +192,159 @@ def performance_report(days: int = 1) -> str:
     return " ".join(parts).replace("Tuan", T)
 
 
+# ───────────────────────────── quality, week against week ─────────────────────────────
+# What was looked up by hand in the log after every complaint ("respon menurun", "kenapa harus diulang"), kept as numbers: this week
+# against the one before, and what got worse is said without being asked (once a week, with the evening's summary).
+
+QUALITY_FILE = DIR / "mutu.json"
+WARN_EVERY_DAYS = 7
+
+
+def _period(back: int, days: int) -> tuple[dict, dict]:
+    """Counts and times of `days` days ending `back` days ago (back=0: up to today)."""
+    counts, times = {}, {}
+    for record in _days(back + days)[back:]:
+        for k, v in record.get("counts", {}).items():
+            counts[k] = counts.get(k, 0) + v
+        for k, v in record.get("times", {}).items():
+            times.setdefault(k, []).extend(v)
+    return counts, times
+
+
+def _high(values: list[float]) -> float | None:
+    """What nine in ten stay under: the waits that are felt."""
+    if len(values) < 10:
+        return None
+    return sorted(values)[int(len(values) * 0.9)]
+
+
+def _voice_commands(counts: dict) -> int:
+    return counts.get("perintah_suara", 0)
+
+
+def _per_hundred(counts: dict, *names: str) -> float | None:
+    """How often per 100 voice commands; None when there were too few commands, or when none of these was being counted yet (a counter
+    is in the record from the day it exists, see start: before that its nought would read as "never happened")."""
+    commands = _voice_commands(counts)
+    if commands < 20 or not any(n in counts for n in names):
+        return None
+    return round(100 * sum(counts.get(n, 0) for n in names) / commands, 1)
+
+
+def _call_rate(counts: dict, times: dict) -> float | None:
+    good = counts.get("ting_berhasil", 0)
+    finished = good + counts.get("ting_tanpa_perintah", 0) + counts.get("ting_dibatalkan", 0)
+    return round(100 * good / finished) if finished >= 20 else None
+
+
+# (key, how it is said, value from (counts, times), which way is better, worse when it moved at least this much AND this share)
+INDICATORS = [
+    ("panggilan", "panggilan yang berujung perintah {now} persen", _call_rate, "higher", 8, 0.0),
+    ("tidak_dipahami", "{now} dari 100 perintah tidak dipahami", lambda c, t: _per_hundred(c, "tidak_dipahami"), "lower", 3, 0.3),
+    ("terpotong", "{now} dari 100 perintah terpotong jadi satu kata", lambda c, t: _per_hundred(c, "perintah_terpotong"), "lower", 3, 0.3),
+    ("dikenali", "suara dikenali paling lambat sekitar {now} detik", lambda c, t: _high(t.get("dikenali", [])), "lower", 0.4, 0.25),
+    ("suara_mulai", "jawaban mulai terdengar paling lambat sekitar {now} detik", lambda c, t: _high(t.get("suara_mulai", [])), "lower", 0.5, 0.25),
+    ("suara_cadangan", "suara cadangan {now} kali per 100 perintah", lambda c, t: _per_hundred(c, "suara_cadangan"), "lower", 5, 0.5),
+    ("otak_lokal", "otak lokal menjawab paling lambat sekitar {now} detik", lambda c, t: _high(t.get("proses_lokal", [])), "lower", 1.0, 0.3),
+    ("tersendat", "suara tersendat atau terjeda {now} kali per 100 perintah", lambda c, t: _per_hundred(c, "suara_tersendat", "suara_jeda"), "lower", 3, 0.5),
+]
+
+
+MAIN_INDICATORS = ("panggilan", "tidak_dipahami", "dikenali", "suara_mulai")
+COUNTED_SINCE_START = ("tidak_dipahami", "perintah_terpotong", "suara_tersendat", "suara_jeda", "suara_cadangan")
+
+
+def _said(value: float) -> str:
+    return (f"{value:.0f}" if float(value).is_integer() else f"{value:.1f}").replace(".", ",")
+
+
+def quality(days: int = 7) -> list[dict]:
+    """Each indicator now and in the period before: {"key", "now", "before", "worse", "better", "text"}; only those that can be measured."""
+    now_counts, now_times = _period(0, days)
+    old_counts, old_times = _period(days, days)
+    rows = []
+    for key, wording, value, better, least, share in INDICATORS:
+        now, before = value(now_counts, now_times), value(old_counts, old_times)
+        if now is None:
+            continue
+        moved = None if before is None else (now - before if better == "lower" else before - now)       # > 0: worse
+        big = moved is not None and abs(moved) >= least and abs(moved) >= share * max(abs(before), 1e-9)
+        rows.append({"key": key, "now": now, "before": before, "worse": bool(big and moved > 0), "better": bool(big and moved < 0),
+                     "text": wording.format(now=_said(now)) + (f", sebelumnya {_said(before)}" if before is not None else "")})
+    return rows
+
+
+def _voice_sentence() -> str:
+    try:
+        import voiceprint
+        told = voiceprint.status()
+    except Exception:
+        return ""
+    if told.get("state") == "aktif":
+        away = told.get("others_turned_away")
+        return (f"Sidik suara aktif: batasnya {_said(round(told['line'], 2))}"
+                + (f", dan {round(100 * away)} persen suara lain yang dinilai ada di bawahnya." if away is not None else "."))
+    if told.get("state") == "mengamati":
+        return (f"Sidik suara masih mengamati: {min(told['mine_seen'], told['mine_needed'])} dari {told['mine_needed']} perintah Tuan dan "
+                f"{min(told['others_seen'], told['others_needed'])} dari {told['others_needed']} suara lain sudah dinilai.")
+    return ""
+
+
+def quality_report(days: int = 7) -> str:
+    """How Digidaw's quality moved: the last days against the same number of days before them, and what got worse or better. Use for
+    "laporan mutu", "mutu minggu ini", "apa yang memburuk", "apakah kamu membaik"."""
+    days = max(2, min(int(days or 7), KEEP_DAYS // 2))
+    T = config.USER_TITLE
+    rows = quality(days)
+    if not rows:
+        return f"Belum cukup pemakaian dalam {days} hari terakhir untuk menilai mutu, {T}."
+    worse, better = [r for r in rows if r["worse"]], [r for r in rows if r["better"]]
+    steady = [r for r in rows if not r["worse"] and not r["better"]]
+    parts = [f"Mutu {days} hari terakhir dibanding {days} hari sebelumnya, {T}."]
+    if worse:
+        parts.append("Yang memburuk: " + "; ".join(r["text"] for r in worse) + ".")
+    if better:
+        parts.append("Yang membaik: " + "; ".join(r["text"] for r in better) + ".")
+    main = [r for r in steady if r["key"] in MAIN_INDICATORS]         # (all eight read out is a minute of numbers)
+    if main:
+        parts.append(("Lainnya tetap: " if worse or better else "Tidak ada yang berubah banyak: ") + "; ".join(r["text"] for r in main) + ".")
+    counts, _ = _period(0, days)
+    ignored = sum(counts.get(k, 0) for k in ("lanjutan_tak_dijawab", "dibuang_nama_mirip", "bukan_suara_tuan"))
+    if ignored:
+        parts.append(f"{ignored} kali obrolan di sekitar tidak saya jawab.")
+    voice = _voice_sentence()
+    if voice:
+        parts.append(voice)
+    return " ".join(parts).replace("Tuan", T)
+
+
+def _keeps_notes() -> bool:
+    """Not while the tests run: one of them goes through the evening's summary with this machine's real numbers, and wrote "warned
+    today" into the real file (15 Nov), which would have kept the week's note from ever being said."""
+    import os
+    return os.environ.get("SDL_AUDIODRIVER") != "dummy"
+
+
+def quality_note() -> str:
+    """One sentence for the evening's summary when something got worse this week; "" otherwise, and at most once in WARN_EVERY_DAYS."""
+    if not _keeps_notes():
+        return ""
+    try:
+        seen = storage.load_json(QUALITY_FILE, {}) or {}
+        last = seen.get("warned", "")
+        today = datetime.date.today()
+        if last and (today - datetime.date.fromisoformat(last)).days < WARN_EVERY_DAYS:
+            return ""
+        worse = [r for r in quality(7) if r["worse"]]
+        if not worse:
+            return ""
+        storage.save_json(QUALITY_FILE, {"warned": today.isoformat(), "what": [r["key"] for r in worse]})
+        return ("Catatan mutu minggu ini: " + "; ".join(r["text"] for r in worse)
+                + ". Sebut 'laporan mutu' untuk lengkapnya.").replace("Tuan", config.USER_TITLE)
+    except Exception:
+        return ""
+
+
 def _publish():
     try:
         import events
@@ -200,7 +356,9 @@ def _publish():
 
 def start():
     prune()
+    for name in COUNTED_SINCE_START:
+        count(name, 0)                 # in today's record from now on, also on a day it never happens
     _publish()
 
 
-AI_TOOLS = [performance_report]
+AI_TOOLS = [performance_report, quality_report]

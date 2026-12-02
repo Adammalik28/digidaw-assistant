@@ -47,43 +47,15 @@ _last: dict = {}                       # last analysis: file, question, full ans
 
 # ───────────────────────────── 1. which file is open? ─────────────────────────────
 
-OFFICE = {"winword.exe": ("Word.Application", "ActiveDocument"), "excel.exe": ("Excel.Application", "ActiveWorkbook"),
-          "powerpnt.exe": ("PowerPoint.Application", "ActivePresentation")}
 TITLE_NOISE = re.compile(r"\s*(?:\[(?:read-only|hanya baca|compatibility mode|mode kompatibilitas|protected view|"
                          r"tampilan terproteksi)\]|\((?:read-only|hanya baca)\)|•.*$|\*|●)\s*", re.IGNORECASE)
 
 
 def _title_name(title: str) -> str:
-    """'laporan.pdf - Adobe Acrobat Reader (64-bit)' -> 'laporan.pdf'; 'Skripsi Bab 1 - Word' -> 'Skripsi Bab 1'."""
+    """'laporan.pdf - Okular' -> 'laporan.pdf'; 'Skripsi Bab 1 - LibreOffice Writer' -> 'Skripsi Bab 1'."""
     parts = re.split(r"\s+[-–—]\s+", title)
     name = parts[0] if len(parts) > 1 else title
     return TITLE_NOISE.sub(" ", name).strip()
-
-
-def _office_document(process: str, title: str) -> tuple[str | None, str | None]:
-    """(path, text_if_unsaved) from a running Word / Excel / PowerPoint."""
-    app_id, attr = OFFICE[process]
-    try:
-        import pythoncom
-        import win32com.client
-        pythoncom.CoInitialize()
-        app = win32com.client.GetActiveObject(app_id)
-        docs = {"ActiveDocument": "Documents", "ActiveWorkbook": "Workbooks", "ActivePresentation": "Presentations"}[attr]
-        name = _title_name(title).lower()
-        chosen = None
-        for doc in getattr(app, docs):              # the one whose name is in the window title
-            if doc.Name.lower() == name or os.path.splitext(doc.Name)[0].lower() == name:
-                chosen = doc
-                break
-        chosen = chosen or getattr(app, attr)
-        full = str(chosen.FullName)
-        if os.path.isfile(full):
-            return full, None
-        if attr == "ActiveDocument":                # never saved: read it straight from Word
-            return None, str(chosen.Content.Text)
-        return None, None
-    except Exception:
-        return None, None
 
 
 def _recent_xbel(name: str) -> str | None:
@@ -109,27 +81,7 @@ def _recent_xbel(name: str) -> str | None:
 
 
 def _recent_items(name: str) -> str | None:
-    """Windows keeps a shortcut to every recently opened file in Recent; resolve the one named like the window."""
-    if os.name != "nt":
-        return _recent_xbel(name)
-    recent = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Recent"
-    if not recent.is_dir() or not name:
-        return None
-    stem = name.lower()
-    links = sorted(recent.glob("*.lnk"), key=lambda p: p.stat().st_mtime, reverse=True)[:400]
-    candidates = [l for l in links if l.stem.lower() == stem or os.path.splitext(l.stem)[0].lower() == stem]
-    if not candidates:
-        return None
-    try:
-        import win32com.client
-        shell = win32com.client.Dispatch("WScript.Shell")
-        for link in candidates:
-            target = shell.CreateShortcut(str(link)).TargetPath
-            if target and os.path.isfile(target):
-                return target
-    except Exception:
-        pass
-    return None
+    return _recent_xbel(name)
 
 
 def _from_command_line(pid: int, name: str) -> str | None:
@@ -146,29 +98,23 @@ def _from_command_line(pid: int, name: str) -> str | None:
 
 
 def locate_open_file() -> dict:
-    """{'path', 'text' (unsaved Office doc), 'window', 'how'} for the file in the window the user is looking at."""
+    """{'path', 'window', 'how'} for the file in the window the user is looking at."""
     import screen_context
     w = screen_context.current()
     if not w:
         return {}
-    process, title = (w.get("process") or "").lower(), w.get("title") or ""
+    title = w.get("title") or ""
     name = _title_name(title)
-    if process in OFFICE:
-        path, text = _office_document(process, title)
-        if path or text:
-            return {"path": path, "text": text, "name": name, "window": w, "how": "office"}
     if screen_context.is_browser(w):
         url = screen_context.current_url(w)
         if url.lower().startswith("file:"):
             path = urllib.parse.unquote(urllib.parse.urlparse(url).path)
-            if os.name == "nt":
-                path = path.lstrip("/")             # file:///C:/x.pdf -> C:/x.pdf (Linux keeps its leading /)
             if os.path.isfile(path):
                 return {"path": path, "window": w, "how": "browser"}
         if re.search(r"\.pdf(?:$|[?#])", url, re.I):
             return {"url": url, "name": name, "window": w, "how": "browser-url"}
         return {"browser_page": True, "window": w}
-    m = re.match(r"^((?:[A-Za-z]:\\|\\\\|/|~/).+?)(?:\s+[-–—]\s+|$)", title)      # full path in the title
+    m = re.match(r"^((?:/|~/).+?)(?:\s+[-–—]\s+|$)", title)      # full path in the title
     if m and m.group(1).startswith("~/"):
         m = re.match(r"^(.*)$", os.path.expanduser(m.group(1)))
     if m and os.path.isfile(m.group(1).strip()):
@@ -203,7 +149,7 @@ def search_file(name: str, timeout: float = 5.0) -> str | None:
     if config.PROJECT_DIR:
         roots.append(Path(config.PROJECT_DIR))
     roots.append(Path.home())
-    skip = {"appdata", "node_modules", ".git", "$recycle.bin", "windows", ".venv", "venv", "__pycache__", ".cache"}
+    skip = {"node_modules", ".git", ".venv", "venv", "__pycache__", ".cache"}
     deadline = time.time() + timeout
     for root in roots:
         if not root.is_dir():

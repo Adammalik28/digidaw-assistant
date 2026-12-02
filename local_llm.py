@@ -6,6 +6,7 @@ Only the HTTP API is used (no extra package). Tool schemas are built from the sa
 (signature + docstring), so a skill works the same whichever brain calls it.
 """
 import inspect
+import json
 import re
 import threading
 import time
@@ -16,14 +17,39 @@ import requests
 
 import config
 
-RUNNER_MAX_MB = 3000          # the runner holding this much besides the model: see tidy_runner
-RUNNER_IDLE_SECONDS = 300     # ...and not asked for anything this long
+RUNNER_MAX_MB = 4500          # the runner holding this much besides the model: see tidy_runner (kept high so hot prompt caches stay ready)
+RUNNER_IDLE_SECONDS = 1200    # ...and not asked for anything this long
+VRAM_AWAY_SECONDS = 20 * 60   # release ~3.4 GB GPU VRAM after 20 min away...
+VRAM_IDLE_SECONDS = 180       # ...as long as no local LLM request ran in the last 3 min
+VRAM_LOW_FREE_MB = 350        # ...or when a fullscreen app leaves less than this much VRAM free
+VRAM_CRITICAL_FREE_MB = 120   # ...or when ANY windowed GPU app pushes idle free VRAM critically low (< 120 MiB)
 _last_request = 0.0           # when the model was last asked something
 _warm_request = None          # what warm_up was given, to do the same after tidy_runner
+_vram_released = False        # True while the model has been intentionally unloaded to save GPU VRAM/power
+_vram_release_kind = ""       # "fullscreen" | "away" | "low_vram" | "sleep" — prevents unload/reload thrashing
+_vram_release_app = ""        # foreground app active when "low_vram" triggered
 _status = {"ok": None, "checked": 0.0, "reason": ""}
 _lock = threading.Lock()
 STATUS_TTL = 30               # seconds a "running / not running" answer is trusted
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array", dict: "object"}
+_REAL_REQUESTS_POST = requests.post
+_REAL_REQUESTS_GET = requests.get
+_http = requests.Session()
+_adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=8)
+_http.mount("http://", _adapter)
+_http.mount("https://", _adapter)
+
+
+def _post(url: str, **kwargs):
+    if requests.post is _REAL_REQUESTS_POST:
+        return _http.post(url, **kwargs)
+    return requests.post(url, **kwargs)
+
+
+def _get(url: str, **kwargs):
+    if requests.get is _REAL_REQUESTS_GET:
+        return _http.get(url, **kwargs)
+    return requests.get(url, **kwargs)
 
 
 def _url(path: str) -> str:
@@ -37,7 +63,7 @@ def available(refresh: bool = False) -> bool:
             return _status["ok"]
     ok, reason = False, ""
     try:
-        models = requests.get(_url("/api/tags"), timeout=2).json().get("models", [])
+        models = _get(_url("/api/tags"), timeout=2).json().get("models", [])
         names = {m.get("name", "") for m in models} | {m.get("model", "") for m in models}
         wanted = config.LOCAL_MODEL
         ok = wanted in names or f"{wanted}:latest" in names
@@ -66,8 +92,10 @@ GPU_ERROR_RE = re.compile(r"out of memory|cuda|cudamalloc|unable to allocate|run
 
 def _options(max_tokens: int) -> dict:
     # Qwen3-Instruct's recommended sampling (temperature 0.7, top_p 0.8, top_k 20): steadier tool calls than 0.8
-    global _last_request
+    global _last_request, _vram_released, _vram_release_kind
     _last_request = time.time()
+    _vram_released = False
+    _vram_release_kind = ""
     opts = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "num_ctx": config.LOCAL_CONTEXT, "num_predict": max_tokens}
     if getattr(config, "LOCAL_FULL_GPU", False) and time.time() - _full_gpu_failed > FULL_GPU_RETRY:
         opts["num_gpu"] = 999      # every layer on the GPU (Ollama would leave a few on the CPU: ~25% slower)
@@ -82,13 +110,13 @@ def chat(messages: list[dict], tools: list[dict] | None = None, max_tokens: int 
     if tools:
         body["tools"] = tools
     timeout = config.LOCAL_TIMEOUT_SECONDS if max_tokens > 1 else 120
-    r = requests.post(_url("/api/chat"), json=body, timeout=timeout)
+    r = _post(_url("/api/chat"), json=body, timeout=timeout)
     if r.status_code >= 500 and "num_gpu" in body["options"] and GPU_ERROR_RE.search(r.text):
         # the GPU is busy (a game, another model): load the model the way Ollama itself decides, and keep it so
         _full_gpu_failed = time.time()
         print(f"[lokal] GPU penuh, model dimuat sebagian di CPU ({r.text[:80]})")
         body["options"].pop("num_gpu")
-        r = requests.post(_url("/api/chat"), json=body, timeout=timeout)
+        r = _post(_url("/api/chat"), json=body, timeout=timeout)
     r.raise_for_status()
     message = r.json().get("message") or {}
     message["content"] = strip_thinking(message.get("content", ""))
@@ -127,16 +155,77 @@ def generate(system: str, user: str, schema: dict | None = None, max_tokens: int
                 "messages": messages + [{"role": "user", "content": user}], "think": False}
     if schema:
         body["format"] = schema
-    r = requests.post(_url(path), json=body, timeout=config.LOCAL_TIMEOUT_SECONDS)
+    r = _post(_url(path), json=body, timeout=config.LOCAL_TIMEOUT_SECONDS)
     if r.status_code >= 500 and "num_gpu" in options and GPU_ERROR_RE.search(r.text):
         _full_gpu_failed = time.time()
         print(f"[lokal] GPU penuh, model dimuat sebagian di CPU ({r.text[:80]})")
         options.pop("num_gpu")
-        r = requests.post(_url(path), json=body, timeout=config.LOCAL_TIMEOUT_SECONDS)
+        r = _post(_url(path), json=body, timeout=config.LOCAL_TIMEOUT_SECONDS)
     r.raise_for_status()
     data = r.json()
     text = data.get("response") if path == "/api/generate" else (data.get("message") or {}).get("content")
     return strip_thinking(text or "") if not schema else (text or "")
+
+
+_REAL_GENERATE = generate
+
+
+def generate_stream(system: str, user: str, max_tokens: int = 200, temperature: float = 0.2,
+                    history: list[tuple[str, str]] | None = None, stop: list[str] | None = None,
+                    on_token: typing.Callable[[str], None] | None = None) -> str:
+    """Stream tokens from Ollama as they are generated so LiveSpeech can voice sentence 1 while sentence 2 is still
+    being written. Falls back to `generate(...)` automatically when tests mock `local_llm.generate`."""
+    global _full_gpu_failed
+    if generate is not _REAL_GENERATE:
+        reply = generate(system, user, max_tokens=max_tokens, temperature=temperature, history=history, stop=stop)
+        if on_token and reply:
+            on_token(reply)
+        return reply
+    options = {**_options(max_tokens), "temperature": temperature}
+    if stop:
+        options["stop"] = stop
+    if _no_think_model():
+        turns = "".join(f"<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n{a}<|im_end|>\n"
+                        for u, a in history or [])
+        path = "/api/generate"
+        body = {"model": config.LOCAL_MODEL, "raw": True, "stream": True, "keep_alive": config.LOCAL_KEEP_ALIVE,
+                "options": options,
+                "prompt": f"<|im_start|>system\n{system}<|im_end|>\n{turns}<|im_start|>user\n{user}<|im_end|>\n"
+                          f"<|im_start|>assistant\n<think>\n\n</think>\n\n"}
+    else:
+        messages = [{"role": "system", "content": system}]
+        for u, a in history or []:
+            messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
+        path = "/api/chat"
+        body = {"model": config.LOCAL_MODEL, "stream": True, "keep_alive": config.LOCAL_KEEP_ALIVE, "options": options,
+                "messages": messages + [{"role": "user", "content": user}], "think": False}
+    r = _post(_url(path), json=body, stream=True, timeout=config.LOCAL_TIMEOUT_SECONDS)
+    if r.status_code >= 500 and "num_gpu" in options and GPU_ERROR_RE.search(r.text):
+        r.close()
+        _full_gpu_failed = time.time()
+        print(f"[lokal] GPU penuh, model dimuat sebagian di CPU")
+        options.pop("num_gpu")
+        r = _post(_url(path), json=body, stream=True, timeout=config.LOCAL_TIMEOUT_SECONDS)
+    try:
+        r.raise_for_status()
+        pieces: list[str] = []
+        for raw_line in r.iter_lines(decode_unicode=True):
+            if not raw_line:
+                continue
+            try:
+                item = json.loads(raw_line)
+            except ValueError:
+                continue
+            delta = item.get("response") if path == "/api/generate" else (item.get("message") or {}).get("content")
+            if delta:
+                pieces.append(delta)
+                if on_token is not None:
+                    on_token(delta)
+            if item.get("done"):
+                break
+    finally:
+        r.close()
+    return strip_thinking("".join(pieces))
 
 
 def strip_thinking(text: str) -> str:
@@ -164,6 +253,26 @@ def warm_up(system_prompt: str = "", first_jobs=()):
     threading.Thread(target=run, daemon=True, name="ollama-warmup").start()
 
 
+_rewarming = threading.Lock()
+
+
+def rewarm():
+    """Another prompt was just used: process the ones commands start with again, in the background, so the next command doesn't pay for it (0.9 s)."""
+    if not _warm_request or not _rewarming.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            chat([{"role": "system", "content": _warm_request[0]}, {"role": "user", "content": "halo"}], max_tokens=1)
+            for job in _warm_request[1]:
+                job()
+        except Exception:
+            pass
+        finally:
+            _rewarming.release()
+    threading.Thread(target=run, daemon=True, name="ollama-rewarm").start()
+
+
 def _runner_memory_mb() -> int:
     """What the model's runner holds in RAM and swap (the model itself is on the GPU)."""
     total = 0
@@ -189,12 +298,150 @@ def tidy_runner() -> bool:
         return False
     held = _runner_memory_mb()
     try:
-        requests.post(_url("/api/generate"), json={"model": config.LOCAL_MODEL, "keep_alive": 0}, timeout=15).raise_for_status()
+        _post(_url("/api/generate"), json={"model": config.LOCAL_MODEL, "keep_alive": 0}, timeout=15).raise_for_status()
     except requests.RequestException:
         return False
     print(f"[lokal] otak lokal dimuat ulang: {held} MB memori dilepas")
     warm_up(*_warm_request)
     return True
+
+
+def vram_released() -> bool:
+    return _vram_released
+
+
+def is_cold() -> bool:
+    """True when the local model has been unloaded from GPU VRAM or is currently reloading in the background."""
+    return bool(_vram_released or _rewarming.locked())
+
+
+def warm_in_background_if_ready() -> bool:
+    """Trigger non-blocking VRAM reload if the model was released for 'away' and no fullscreen GPU app is active."""
+    global _vram_released, _vram_release_kind
+    if not _vram_released or _quiet_or_asleep() or _vram_release_kind == "fullscreen":
+        return False
+    _vram_released = False
+    _vram_release_kind = ""
+    rewarm()
+    return True
+
+
+def release_vram(reason: str = "", kind: str = "") -> bool:
+    """Unload the local Ollama model from GPU VRAM (`keep_alive: 0`) so games/renderers or idle sleep get ~3.4 GB back."""
+    global _vram_released, _vram_release_kind
+    try:
+        _post(_url("/api/generate"), json={"model": config.LOCAL_MODEL, "keep_alive": 0}, timeout=10).raise_for_status()
+    except requests.RequestException:
+        return False
+    _vram_released = True
+    _vram_release_kind = kind or ("fullscreen" if "layar penuh" in reason else "away")
+    why = f" ({reason})" if reason else ""
+    print(f"[lokal] model lokal dilepas sementara dari VRAM{why}")
+    return True
+
+
+def _quiet_or_asleep() -> bool:
+    """True when Digidaw is in silent mode or the user is sleeping — no background VRAM rewarm needed."""
+    try:
+        import sleep_assistant
+        if sleep_assistant.asleep():
+            return True
+    except Exception:
+        pass
+    try:
+        import core
+        active = core.get_active()
+        if active and active.is_paused():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def on_user_return(*_args):
+    """presence.on_return hook: warm the local model back into VRAM as soon as the user touches the laptop again."""
+    global _vram_released, _vram_release_kind
+    if _vram_released and getattr(config, "LOCAL_VRAM_AUTO", True) and config.BRAIN_MODE != "gemini":
+        if _quiet_or_asleep() or _vram_release_kind == "fullscreen":
+            return
+        _vram_released = False
+        _vram_release_kind = ""
+        print("[lokal] pengguna kembali: memanaskan ulang otak lokal di latar belakang")
+        rewarm()
+
+
+def _is_front_fullscreen(front: dict | None) -> bool:
+    if not front:
+        return False
+    import presence
+    return bool(presence._really_fullscreen(front.get("fullscreen")) and not presence._is_digidaw(front))
+
+
+def _fullscreen_gpu_busy(front: dict | None, free_vram_mb: int | None = None) -> str:
+    """Non-empty reason when a real fullscreen GPU app/game is active in front."""
+    if not _is_front_fullscreen(front):
+        return ""
+    import screen_context
+    app_name = str(front.get("process") or front.get("class") or "aplikasi").strip()
+    if not screen_context.is_browser(front):
+        return f"layar penuh: {app_name}"
+    if free_vram_mb is None:
+        try:
+            import local_stt
+            free_vram_mb = local_stt._free_gpu_mb()
+        except Exception:
+            free_vram_mb = None
+    if free_vram_mb is not None and free_vram_mb < VRAM_LOW_FREE_MB:
+        return f"VRAM rendah saat layar penuh ({free_vram_mb} MB sisa)"
+    return ""
+
+
+def maybe_manage_vram(front: dict | None = None, away_seconds: float | None = None, free_vram_mb: int | None = None) -> str:
+    """Adaptive VRAM manager for 4 GB GPUs: returns 'released', 'rewarmed', or ''."""
+    global _vram_released, _vram_release_kind, _vram_release_app
+    if not getattr(config, "LOCAL_VRAM_AUTO", True) or config.BRAIN_MODE == "gemini":
+        return ""
+    import presence
+    import screen_context
+    away_s = presence.away_for() if away_seconds is None else away_seconds
+    if front is None:
+        try:
+            front = screen_context.foreground()
+        except Exception:
+            front = None
+    fs_reason = _fullscreen_gpu_busy(front, free_vram_mb=free_vram_mb)
+    quiet = _quiet_or_asleep()
+    front_app = str((front or {}).get("process") or (front or {}).get("class") or "").strip().lower()
+    if not _vram_released:
+        if time.time() - _last_request < VRAM_IDLE_SECONDS:
+            return ""
+        if away_s >= VRAM_AWAY_SECONDS:
+            return "released" if release_vram("pergi >20 menit", kind="away") else ""
+        if fs_reason:
+            return "released" if release_vram(fs_reason, kind="fullscreen") else ""
+        cur_free = free_vram_mb
+        if cur_free is None:
+            try:
+                import local_stt
+                cur_free = local_stt._free_gpu_mb()
+            except Exception:
+                cur_free = None
+        if cur_free is not None and cur_free < VRAM_CRITICAL_FREE_MB:
+            _vram_release_app = front_app
+            return "released" if release_vram(f"VRAM kritis ({cur_free} MB sisa)", kind="low_vram") else ""
+        return ""
+    # Once unloaded for a fullscreen browser/video or windowed GPU hog, free VRAM naturally rises above ~3.4 GB:
+    # keep it unloaded until the user actually exits fullscreen / switches away AND Digidaw isn't paused/asleep.
+    still_fullscreen = _vram_release_kind == "fullscreen" and _is_front_fullscreen(front)
+    still_heavy_app = _vram_release_kind == "low_vram" and bool(_vram_release_app) and front_app == _vram_release_app
+    if away_s <= 0 and not fs_reason and not still_fullscreen and not still_heavy_app and not quiet:
+        _vram_released = False
+        _vram_release_kind = ""
+        _vram_release_app = ""
+        print("[lokal] layar penuh selesai / aktif kembali: memanaskan ulang otak lokal")
+        rewarm()
+        return "rewarmed"
+    return ""
 
 
 # ───────────────────────────── tool schemas ─────────────────────────────

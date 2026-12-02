@@ -428,9 +428,25 @@ def turned_off_by_user_since(t: float, name: str = "") -> bool:
 
 # ───────────────────────────── skills ─────────────────────────────
 
+# the laptop keyboard's RGB is no smart lamp: "matikan RGB laptop" switched the room lamp off (lamp_power(name="RGB laptop"), 21 Nov 15.55,
+# twice), since a name no lamp has fell back to the first lamp
+KEYBOARD_NAME_RE = re.compile(r"\b(?:rgb|keyboard|papan ketik|laptop|backlight)\b", re.IGNORECASE)
+
+
+def _keyboard_meant(name: str) -> bool:
+    return bool(KEYBOARD_NAME_RE.search(name or ""))
+
+
+def _keyboard_only_switches() -> str:
+    return f"Lampu keyboard hanya bisa saya nyalakan atau matikan, {T}. Lampu kamar tidak saya ubah."
+
+
 def lamp_power(on: bool = True, name: str = "") -> str:
     """Turn a smart lamp (Bardi) on or off: "nyalakan lampu", "matikan lampu kamar".
     name: which lamp (empty = the main one)."""
+    if _keyboard_meant(name):
+        import keyboard_light
+        return keyboard_light.keyboard_backlight(on)
     d = _pick(name)
     if not d:
         return f"Belum ada lampu yang disambungkan ke Digidaw, {T}."
@@ -443,6 +459,8 @@ def lamp_power(on: bool = True, name: str = "") -> str:
 def lamp_brightness(percent: int, name: str = "", relative: bool = False) -> str:
     """Set a smart lamp's brightness in percent (1-100): "redupkan lampu 30 persen", "terangkan lampu".
     relative=True: percent is a change ("lebih terang" = +30, "lebih redup" = -30)."""
+    if _keyboard_meant(name):
+        return _keyboard_only_switches()
     d = _pick(name)
     if not d:
         return f"Belum ada lampu yang disambungkan ke Digidaw, {T}."
@@ -458,6 +476,8 @@ def lamp_brightness(percent: int, name: str = "", relative: bool = False) -> str
 def lamp_color(color: str, name: str = "") -> str:
     """Change a smart lamp's colour: "lampu warna merah", "lampu putih hangat", "lampu biru".
     color: merah, hijau, biru, kuning, oranye, ungu, pink, toska, putih, putih hangat, putih dingin."""
+    if _keyboard_meant(name):
+        return _keyboard_only_switches()
     color = re.sub(r"\s+", " ", (color or "").lower()).strip()
     d = _pick(name)
     if not d:
@@ -486,6 +506,8 @@ def scene_key(said: str) -> str | None:
 def lamp_scene(scene: str, name: str = "") -> str:
     """Set a lighting mood on the smart lamp: "lampu mode santai", "suasana film", "lampu untuk membaca".
     scene: baca, kerja, fokus, santai, malam, tidur (very dim night light), film, romantis, pesta (colour show)."""
+    if _keyboard_meant(name):
+        return _keyboard_only_switches()
     key = scene_key(scene)
     d = _pick(name)
     if not d:

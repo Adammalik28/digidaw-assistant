@@ -14,6 +14,8 @@ It also keeps an honest health status for the HUD and for error messages: every 
 (quota, server busy, no internet, API key rejected, a bad request or an error inside Digidaw itself), so
 "the AI doesn't work" is never reported as "quota full" when the real cause is something else.
 """
+import datetime
+import os
 import re
 import time
 import logging
@@ -103,12 +105,37 @@ def _real_client(i: int):
     return s["client"]
 
 
+class _CountedModels:
+    """client.models, with the tokens of every answer counted for the day (the HUD's "Koneksi AI": how much is used)."""
+
+    def __init__(self, models):
+        self._models = models
+
+    def generate_content(self, *args, **kwargs):
+        response = self._models.generate_content(*args, **kwargs)
+        note_tokens(kwargs.get("model", ""), getattr(response, "usage_metadata", None))
+        return response
+
+    def generate_content_stream(self, *args, **kwargs):
+        usage = None
+        try:
+            for chunk in self._models.generate_content_stream(*args, **kwargs):
+                usage = getattr(chunk, "usage_metadata", None) or usage     # (the last chunk carries the totals)
+                yield chunk
+        finally:
+            note_tokens(kwargs.get("model", ""), usage)
+
+    def __getattr__(self, name):
+        return getattr(self._models, name)
+
+
 class _ActiveClient:
     """Looks like a genai.Client, but every call goes to the key in use at that moment: a caller that got the client
     before candidates() moved to another key still sends its next request with the right key."""
 
     def __getattr__(self, name):
-        return getattr(_real_client(_active), name)
+        real = getattr(_real_client(_active), name)
+        return _CountedModels(real) if name == "models" else real
 
 
 _ACTIVE_CLIENT = _ActiveClient()
@@ -185,7 +212,135 @@ def record_call(model: str):
     with _lock:
         _calls.setdefault(model, deque()).append(time.time())
         _health["model"] = model
+    note_request(model)
     _emit_health()
+
+
+# ───────────────────────────── what was used today (the HUD's "Koneksi AI") ─────────────────────────────
+# Google gives no way to ask how much of the free quota is left, so Digidaw counts its own requests and tokens per model, for
+# the day as Google counts it: the daily quota starts again at midnight Pacific time (15.00 WIB in winter, 14.00 in summer).
+# The daily limit of a model is known from config.GEMINI_DAILY_LIMITS, or learned from Google's own "quota used up" answer.
+
+USAGE_FILE = config.LOG_DIR / "ai_usage.json"
+_REAL_USAGE_FILE = USAGE_FILE
+USAGE_SAVE_EVERY = 20                  # seconds: the counts are written at most this often (and at shutdown)
+_usage: dict = {}
+_usage_saved = {"at": 0.0, "dirty": False}
+
+
+def _pacific(at: float) -> datetime.datetime:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.fromtimestamp(at, ZoneInfo("America/Los_Angeles"))
+    except Exception:
+        return datetime.datetime.fromtimestamp(at, datetime.timezone(datetime.timedelta(hours=-8)))
+
+
+def quota_day(at: float | None = None) -> str:
+    return _pacific(at or time.time()).date().isoformat()
+
+
+def quota_resets_at(at: float | None = None) -> float:
+    """When the daily quota starts again (midnight Pacific time)."""
+    now = _pacific(at or time.time())
+    return (now + datetime.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def _usage_today() -> dict:
+    """Call with _lock held."""
+    day = quota_day()
+    if not _usage:
+        try:
+            import storage
+            loaded = storage.load_json(USAGE_FILE) or {}
+        except Exception:
+            loaded = {}
+        _usage.update(day=loaded.get("day", day), models=loaded.get("models") or {}, limits=loaded.get("limits") or {})
+    if _usage.get("day") != day:
+        _usage.update(day=day, models={})          # (the learned limits stay)
+        _usage_saved["dirty"] = True
+    return _usage
+
+
+def _model_usage(model: str) -> dict:
+    return _usage_today()["models"].setdefault(model, {"requests": 0, "tokens": 0})
+
+
+def note_request(model: str):
+    if not model:
+        return
+    with _lock:
+        _model_usage(model)["requests"] += 1
+        _usage_saved["dirty"] = True
+    _save_usage_soon()
+
+
+def note_tokens(model: str, usage):
+    tokens = getattr(usage, "total_token_count", None) if usage is not None else None
+    if not model or not isinstance(tokens, int) or tokens <= 0:
+        return
+    with _lock:
+        _model_usage(model)["tokens"] += tokens
+        _usage_saved["dirty"] = True
+    _save_usage_soon()
+
+
+def _note_day_used_up(model: str, error_text: str):
+    """Google answered "the daily quota of this model is used up": that is the limit, and nothing is left today."""
+    limit = re.search(r"quotaValue'?\"?:\s*'?\"?(\d+)", error_text)
+    with _lock:
+        if limit:
+            _usage_today()["limits"][model] = int(limit[1])
+        _model_usage(model)["used_up"] = True
+        _usage_saved["dirty"] = True
+    _save_usage_soon()
+
+
+def _save_usage_soon():
+    if time.time() - _usage_saved["at"] >= USAGE_SAVE_EVERY:
+        save_usage()
+
+
+def save_usage():
+    """Write the day's counts (never the real file while the tests run)."""
+    if USAGE_FILE == _REAL_USAGE_FILE and os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return
+    with _lock:
+        if not _usage_saved["dirty"] or not _usage:
+            return
+        data = {"day": _usage["day"], "models": {m: dict(v) for m, v in _usage["models"].items()}, "limits": dict(_usage["limits"])}
+        _usage_saved.update(at=time.time(), dirty=False)
+    try:
+        import storage
+        storage.save_json(USAGE_FILE, data, mode=storage.PRIVATE)
+    except Exception:
+        pass
+
+
+def usage_today() -> dict:
+    """{"day", "resets_at", "requests", "tokens", "models": {model: {"requests", "tokens", "limit", "left", "used_up"}}} for the HUD."""
+    with _lock:
+        usage = _usage_today()
+        limits = {**getattr(config, "GEMINI_DAILY_LIMITS", {}), **usage["limits"]}
+        models = {}
+        for model in dict.fromkeys([*config.FALLBACK_MODELS, *usage["models"]]):
+            used = usage["models"].get(model, {})
+            limit = limits.get(model)
+            used_up = bool(used.get("used_up"))
+            requests = used.get("requests", 0)
+            left = 0 if used_up else (max(0, limit - requests) if limit else None)
+            models[model] = {"requests": requests, "tokens": used.get("tokens", 0), "limit": limit, "left": left, "used_up": used_up}
+        return {"day": usage["day"], "resets_at": quota_resets_at(), "models": models,
+                "requests": sum(m["requests"] for m in models.values()), "tokens": sum(m["tokens"] for m in models.values())}
+
+
+def can_hedge(next_model: str) -> bool:
+    """Whether firing a speculative second request is worth the quota right now."""
+    if next_model == "gemini-3.5-flash":     # ~20 RPD on free tier: keep it for real failovers
+        return False
+    with _lock:
+        total_recent = sum(_used_last_minute(m) for m in list(_calls))
+    return total_recent < max(4, config.MODEL_RPM // 2)
 
 
 def classify(error: Exception) -> str:
@@ -231,6 +386,8 @@ def report_error(model: str, error: Exception) -> str:
         if kind == "quota":
             m = re.search(r"retryDelay'?: '?(\d+(?:\.\d+)?)s", text)
             per_day = "PerDay" in text
+            if per_day:
+                _note_day_used_up(model, text)
             rest = 3600 if per_day else (float(m.group(1)) + 1 if m else 60)
             _resting_until[model] = time.time() + rest
             _rest_reason[model] = "quota"

@@ -8,51 +8,248 @@ itself is damaged. Personal data is written readable for this user only (0600).
 
 Deliberately small and dependency-free: config.py uses it too.
 """
+import atexit
 import json
 import os
 import shutil
+import sqlite3
+import threading
+import time
 from pathlib import Path
 
 PRIVATE = 0o600
+ROOT_DIR = Path(__file__).resolve().parent
+_RUNTIME_ENV = os.environ.get("DIGIDAW_RUNTIME_DIR", "").strip()
+DB_PATH = (Path(_RUNTIME_ENV).resolve() / "data" / "digidaw.db") if _RUNTIME_ENV else (ROOT_DIR / "data" / "digidaw.db")
+WAL_CHECKPOINT_EVERY = 50
+
+_db_lock = threading.RLock()
+_db_conn = None
+_db_open_path: Path | None = None
+_db_writes = 0
+_file_locks_guard = threading.Lock()
+_file_locks: dict[str, threading.RLock] = {}
+_KNOWN_SYNC_FILES = {"agenda.json", "habits.json", "alarms.json", "settings.json", "protocols.json", "memory.json", "memory_semantic.json"}
+
+
+def _lock_for(path) -> threading.RLock:
+    key = str(Path(path).resolve())
+    with _file_locks_guard:
+        lock = _file_locks.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _file_locks[key] = lock
+        return lock
+
+
+def _should_default_private(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+        return resolved.name in _KNOWN_SYNC_FILES or resolved.parent.name in ("logs", "data")
+    except Exception:
+        return False
+
+
+def _is_root_entity(path) -> bool:
+    try:
+        p = Path(path).resolve()
+        allowed_roots = {ROOT_DIR}
+        if _RUNTIME_ENV:
+            allowed_roots.add(Path(_RUNTIME_ENV).resolve())
+        return p.parent in allowed_roots and p.name in _KNOWN_SYNC_FILES
+    except Exception:
+        return False
+
+
+def get_db() -> sqlite3.Connection:
+    """Return a thread-safe connection to the Digidaw SQLite database with WAL mode."""
+    global _db_conn, _db_open_path
+    with _db_lock:
+        target_path = Path(DB_PATH).resolve()
+        if _db_conn is not None and _db_open_path != target_path:
+            close_db()
+        if _db_conn is None:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            _db_conn = sqlite3.connect(str(target_path), check_same_thread=False, timeout=10.0)
+            _db_open_path = target_path
+            _db_conn.execute("PRAGMA journal_mode=WAL")
+            _db_conn.execute("PRAGMA synchronous=NORMAL")
+            _db_conn.execute("PRAGMA busy_timeout=5000")
+            _db_conn.execute("""
+                CREATE TABLE IF NOT EXISTS kv_store (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            """)
+            _db_conn.commit()
+            wal_file = Path(f"{target_path}-wal")
+            if wal_file.exists():
+                try:
+                    if wal_file.stat().st_size > 262144:
+                        _db_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except (OSError, sqlite3.Error):
+                    pass
+            if target_path.exists():
+                try:
+                    os.chmod(target_path, PRIVATE)
+                except OSError:
+                    pass
+        return _db_conn
+
+
+def checkpoint(mode: str = "PASSIVE"):
+    """Checkpoint the SQLite WAL so digidaw.db-wal stays small on disk."""
+    with _db_lock:
+        if _db_conn is None:
+            return
+        try:
+            _db_conn.execute(f"PRAGMA wal_checkpoint({mode})")
+        except sqlite3.Error:
+            pass
+
+
+def close_db():
+    """Flush WAL and close the SQLite connection cleanly at process exit."""
+    global _db_conn, _db_open_path
+    with _db_lock:
+        if _db_conn is not None:
+            try:
+                _db_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            try:
+                _db_conn.close()
+            except sqlite3.Error:
+                pass
+            _db_conn = None
+            _db_open_path = None
+
+
+atexit.register(close_db)
+
+
+def db_set(key: str, value):
+    """Store value (any JSON-serializable structure) under key transactionally."""
+    global _db_writes
+    try:
+        conn = get_db()
+        raw = json.dumps(value, ensure_ascii=False)
+        with _db_lock:
+            conn.execute(
+                "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (key, raw, time.time())
+            )
+            conn.commit()
+            _db_writes += 1
+            if _db_writes % WAL_CHECKPOINT_EVERY == 0:
+                try:
+                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                except sqlite3.Error:
+                    pass
+    except Exception as e:
+        print(f"[Storage DB Error] db_set '{key}': {e}")
+
+
+def db_get(key: str, default=None):
+    """Retrieve value from SQLite kv_store."""
+    try:
+        conn = get_db()
+        with _db_lock:
+            cur = conn.execute("SELECT value FROM kv_store WHERE key = ?", (key,))
+            row = cur.fetchone()
+            if row:
+                return json.loads(row[0])
+    except Exception as e:
+        print(f"[Storage DB Error] db_get '{key}': {e}")
+    return default
+
+
+def db_update(key: str, default, mutator):
+    """Atomic transactional read-modify-write against ``kv_store`` under ``BEGIN IMMEDIATE``."""
+    conn = get_db()
+    with _db_lock:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.execute("SELECT value FROM kv_store WHERE key = ?", (key,))
+            row = cur.fetchone()
+            current = json.loads(row[0]) if row else default
+            updated = mutator(current)
+            raw = json.dumps(updated, ensure_ascii=False)
+            conn.execute(
+                "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (key, raw, time.time()),
+            )
+            conn.commit()
+            return updated
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def write_atomic(path, text: str, backup: bool = False, mode: int | None = None):
-    """Write text to path all-or-nothing. backup: keep the previous version as <name>.bak. mode: file permissions
-    (None = the old file's, else the usual default)."""
+    """Write text to path all-or-nothing under a per-path re-entrant lock."""
     path = Path(path)
-    tmp = path.with_name(f".{path.name}.tmp")
-    if mode is None and path.exists():
-        mode = path.stat().st_mode & 0o777
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    if mode is not None:
-        os.chmod(tmp, mode)
-    if backup and path.exists():
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _lock_for(path):
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        if mode is None:
+            if path.exists():
+                mode = path.stat().st_mode & 0o777
+            elif _should_default_private(path):
+                mode = PRIVATE
         try:
-            if _readable_json(path):                   # never replace a good .bak with a damaged file
-                shutil.copy2(path, path.with_name(path.name + ".bak"))
-        except OSError:
-            pass
-    os.replace(tmp, path)
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if mode is not None:
+                os.chmod(tmp, mode)
+            if backup and path.exists():
+                try:
+                    if _readable_json(path):                   # never replace a good .bak with a damaged file
+                        bak = path.with_name(path.name + ".bak")
+                        shutil.copy2(path, bak)
+                        if mode is not None:
+                            os.chmod(bak, mode)
+                except OSError:
+                    pass
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
 
 
 def save_json(path, data, backup: bool = False, mode: int | None = None, **dumps):
-    """json.dumps(data, **dumps) written with write_atomic()."""
+    """Atomically persist JSON and transactionally sync root entities to SQLite under one per-file lock."""
+    path = Path(path)
     dumps.setdefault("ensure_ascii", False)
-    write_atomic(path, json.dumps(data, **dumps), backup=backup, mode=mode)
+    rendered = json.dumps(data, **dumps)
+    with _lock_for(path):
+        if _is_root_entity(path):
+            db_set(path.stem, data)
+        write_atomic(path, rendered, backup=backup, mode=mode)
 
 
 def load_json(path, default=None):
-    """The file's JSON; a damaged or missing file falls back to its .bak copy, then to `default`."""
+    """The file's JSON; a damaged or missing file falls back to its .bak copy, then to SQLite, then to `default`."""
     path = Path(path)
-    for candidate in (path, path.with_name(path.name + ".bak")):
-        try:
-            return json.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-    return default
+    with _lock_for(path):
+        for candidate in (path, path.with_name(path.name + ".bak")):
+            try:
+                return json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+        if _is_root_entity(path):
+            val = db_get(path.stem)
+            if val is not None:
+                return val
+        return default
 
 
 def _readable_json(path: Path) -> bool:

@@ -43,3 +43,6 @@ snapshot.json
 tuya-raw.json
 # words kept out of tests/golden_commands.json (personal): local only
 tests/private_words.txt
+
+# ── health data from the watch (heart rate, sleep): never in the public repo ──
+data/

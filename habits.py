@@ -13,7 +13,7 @@ import time
 import config
 import storage
 
-HABITS_FILE = config.BASE_DIR / "habits.json"
+HABITS_FILE = config.STATE_DIR / "habits.json"
 TOP_IN_PROMPT = 6
 SHORTCUT_MIN_USES = 3
 FAILED_RESULT = re.compile(r"tidak ditemukan|tidak ada|gagal|belum terpasang|tidak dikenal|error", re.IGNORECASE)
@@ -182,11 +182,19 @@ def prompt_hint() -> str:
 
 def summary() -> str:
     """What Digidaw has learned, in words (for 'apa yang kamu pelajari tentang saya')."""
+    import persona
     parts = []
     for kind, label in (("app", "Aplikasi favorit"), ("web", "Situs favorit"), ("music", "Musik favorit")):
-        fav = favourites(kind, 5)
-        if fav:
-            parts.append(f"{label}: {', '.join(fav)}.")
+        raw = favourites(kind, 8 if kind == "music" else 5)
+        cleaned = []
+        for item in raw:
+            name = persona.song_title(item) if kind == "music" else persona.brand(item)
+            if name and name.lower() not in {c.lower() for c in cleaned}:
+                cleaned.append(name)
+            if len(cleaned) >= 5:
+                break
+        if cleaned:
+            parts.append(f"{label}: {', '.join(cleaned)}.")
     learned = _load()["aliases"]
     if learned:
         parts.append("Koreksi yang saya ingat: " + ", ".join(f"{k} berarti {v}" for k, v in learned.items()) + ".")

@@ -1,8 +1,7 @@
 """
-Digidaw setup check: is everything Digidaw needs in place, and if not, how to fix it.
+Digidaw setup check (Arch Linux): is everything Digidaw needs in place, and if not, how to fix it.
 
-    Linux:   ~/.local/share/digidaw/venv/bin/python check_setup.py      (setup_digidaw.sh runs it at the end)
-    Windows: .venv\\Scripts\\python.exe check_setup.py                   (setup_digidaw.bat runs it at the end)
+    ~/.local/share/digidaw/venv/bin/python check_setup.py      (setup_digidaw.sh runs it at the end)
 
 Nothing is changed; the exit code is 1 when something Digidaw can't run without is missing.
 """
@@ -14,10 +13,7 @@ import time
 
 import oscompat
 
-IS_WINDOWS = oscompat.IS_WINDOWS
 OK, WARN, FAIL = "\033[32m✔\033[0m", "\033[33m!\033[0m", "\033[31m✘\033[0m"
-if IS_WINDOWS:
-    os.system("")                      # enables the colour codes in cmd.exe
 problems = {"fail": 0, "warn": 0}
 
 
@@ -42,8 +38,6 @@ def check_python():
            fix="Digidaw butuh Python 3.11+ (setup memakai 3.12).")
     modules = ["google.genai", "edge_tts", "pygame", "pyaudio", "webrtcvad", "faster_whisper", "speech_recognition",
                "psutil", "requests", "rich", "websockets", "aiohttp", "PIL", "pymupdf", "openpyxl", "pptx"]
-    if IS_WINDOWS:
-        modules += ["pyautogui", "win32gui", "pycaw"]
     missing = []
     for name in modules:
         try:
@@ -51,13 +45,11 @@ def check_python():
         except Exception:
             missing.append(name)
     report(OK if not missing else FAIL, "Modul Python", f"belum ada: {', '.join(missing)}" if missing else "lengkap",
-           fix="Jalankan ulang setup_digidaw" + (".bat" if IS_WINDOWS else ".sh"))
+           fix="Jalankan ulang setup_digidaw.sh")
 
 
 def check_system_tools():
-    if IS_WINDOWS:
-        return
-    section("Program sistem (Linux)")
+    section("Program sistem (Arch Linux)")
     required = {"wpctl": "volume (wireplumber)", "pactl": "kecilkan musik saat bicara (libpulse / pulseaudio-utils)",
                 "pw-play": "bunyi notifikasi & alarm (pipewire)", "wl-copy": "clipboard (wl-clipboard)",
                 "grim": "screenshot", "playerctl": "kontrol musik", "xdg-open": "buka file & link (xdg-utils)",

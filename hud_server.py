@@ -14,9 +14,12 @@ import queue
 import secrets
 import threading
 import os
+import re
+import datetime
 import subprocess
 import webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
 import psutil
@@ -26,9 +29,15 @@ import events
 import oscompat
 
 TOKEN = secrets.token_urlsafe(24)
+_DEFAULT_TOKEN_FILE = config.LOG_DIR / "hud_token"
+TOKEN_FILE = _DEFAULT_TOKEN_FILE
 HUD_FILE = config.BASE_DIR / "hud" / "index.html"
 AGENDA_FILE = HUD_FILE.parent / "agenda.html"
 AGENDA_TITLE = "Agenda Digidaw"
+NOTES_FILE = HUD_FILE.parent / "notes.html"
+NOTES_TITLE = "Catatan Digidaw"
+COMMANDS_FILE = HUD_FILE.parent / "commands.html"
+COMMANDS_TITLE = "Daftar Perintah Digidaw"
 ALLOWED_HOSTS = {f"127.0.0.1:{config.HUD_PORT}", f"localhost:{config.HUD_PORT}"}
 
 _handlers = {"command": None, "action": None}
@@ -59,9 +68,11 @@ def _stats() -> dict:
         down = (net.bytes_recv - _net_prev[1]) / dt / 1024
         up = (net.bytes_sent - _net_prev[2]) / dt / 1024
     _net_prev = (now, net.bytes_recv, net.bytes_sent)
+    import system_control
     return {
         "cpu": psutil.cpu_percent(None), "ram": mem.percent,
-        "ram_used": round(mem.used / 1024 ** 3, 1), "ram_total": round(mem.total / 1024 ** 3, 1),
+        "ram_used": round((mem.total - mem.available) / 1024 ** 3, 1), "ram_total": round(mem.total / 1024 ** 3, 1),   # (what the percentage counts, and what Digidaw says)
+        "gpu": system_control.gpu_info(), "cpu_temp": system_control.temperatures(gpu=False).get("cpu"),
         "disk": disk.percent, "disk_free": round(disk.free / 1024 ** 3),
         "battery": battery.percent if battery else None,
         "plugged": battery.power_plugged if battery else None,
@@ -84,11 +95,6 @@ def _local_ai() -> dict:
 def _broadcast_loop():
     import media
     import ai_skills
-    try:
-        import comtypes
-        comtypes.CoInitialize()
-    except Exception:
-        pass
     tick = 0
     last_weather = 0.0
     psutil.cpu_percent(None)
@@ -99,11 +105,12 @@ def _broadcast_loop():
             _latest["stats"] = _stats()
             if events.has_subscribers():
                 events.emit("stats", **_latest["stats"])
-            if tick % 2 == 0 and events.has_subscribers():
+            if tick % 2 == 0:
                 snap = media.snapshot()
                 if snap != _latest["media"]:
                     _latest["media"] = snap
-                    events.emit("media", **snap)
+                    if events.has_subscribers():
+                        events.emit("media", **snap)
             if time.time() - last_weather > 1800 or (not _latest["weather"] and time.time() - last_weather > 120):
                 last_weather = time.time()
                 data = ai_skills.weather_data()
@@ -112,6 +119,20 @@ def _broadcast_loop():
                     events.emit("weather", **data)
         except Exception:
             continue
+        if tick % AI_STATUS_TICKS == 0 and events.has_subscribers():
+            _emit_ai_status()
+
+
+AI_STATUS_TICKS = 5                    # the "Koneksi AI" panel is refreshed every 10 s while a HUD is open (2 s per tick)
+
+
+def _emit_ai_status():
+    try:
+        import ai_status
+        events.emit("ai_status", **ai_status.snapshot())
+    except Exception as e:
+        import diag
+        diag.warn_once("hud.ai_status", "status AI untuk HUD tidak terbaca", e)
 
 
 LOCATIONS = ("projects", "generate", "images", "files", "notes", "screenshots", "focus")
@@ -193,7 +214,103 @@ def snapshot() -> dict:
         "esc_to_talk": config.ESC_TO_TALK,
         "shortcuts": __import__("habits").shortcuts(),
         "routines": __import__("protocols").for_hud(),
+        "ai_status": _ai_status(),
     }
+
+
+def _ai_status() -> dict:
+    try:
+        return __import__("ai_status").snapshot()
+    except Exception:
+        return {}
+
+
+WAYBAR_STATES = {
+    "idle": ("#4ad4ff", "Siaga Aktif", ""),
+    "listening": ("#52e5a6", "Mendengarkan", "Mendengar"),
+    "thinking": ("#ffb44f", "Berpikir", "Berpikir"),
+    "speaking": ("#4ad4ff", "Berbicara", "Bicara"),
+    "paused": ("#98989d", "Mode Senyap", ""),
+}
+
+
+def _write_token_file():
+    """Write per-session HUD token to a 0600 user-only file so local Waybar scripts can authenticate safely."""
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy" and TOKEN_FILE == _DEFAULT_TOKEN_FILE:
+        return
+    try:
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(TOKEN)
+        os.chmod(TOKEN_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def waybar_snapshot() -> dict:
+    """Compact status JSON for Hyprland Waybar (`custom/digidaw`)."""
+    import html as _html
+    status = str(events.state.get("status") or "idle")
+    accent, state_label, short_text = WAYBAR_STATES.get(status, WAYBAR_STATES["idle"])
+    if status == "paused" and events.state.get("boot_dormant"):
+        state_label = 'Siaga Awal · ucapkan "Digidaw aktif"'
+    head = (f"<span color='{accent}'><b>◉ DIGIDAW</b></span>  "
+            f"<span color='#8e8e93'>·</span>  <span color='#f5f5f7'><b>{_html.escape(state_label)}</b></span>")
+    details: list[str] = []
+
+    # Active timers / reminders / alarms
+    try:
+        import alarms
+        active_items = [i for i in alarms.snapshot() if i.get("kind") != "action"]
+        for item in active_items[:3]:
+            lbl = _html.escape(str(item.get("label") or item.get("kind", "pengingat")))
+            raw_when = str(item.get("time") or "")
+            if not raw_when and item.get("due"):
+                raw_when = str(item["due"])[11:16]
+            when = _html.escape(raw_when)
+            line = f"{when} — {lbl}" if when and lbl and lbl != when else (when or lbl)
+            details.append(f"<span color='#ffb44f'>⏰</span>  {line}")
+    except Exception:
+        pass
+
+    # Unread chat notifications & missed calls
+    unread_count = 0
+    missed_calls = 0
+    unread_msgs = 0
+    try:
+        import notifications
+        for i in notifications._fresh():
+            if i.get("read"):
+                continue
+            if notifications.is_call(i):
+                missed_calls += 1
+            elif notifications._is_chat(i.get("app", "")):
+                unread_msgs += 1
+        unread_count = missed_calls + unread_msgs
+    except Exception:
+        pass
+
+    # Active media
+    media_snap = _latest.get("media") or {}
+    if media_snap.get("playing") and media_snap.get("title"):
+        details.append(f"<span color='#4ad4ff'>♪</span>  {_html.escape(str(media_snap['title'])[:48])}")
+    if missed_calls:
+        details.append(f"<span color='#ff9f43'>📞</span>  {missed_calls} panggilan tak terjawab")
+    if unread_msgs:
+        details.append(f"<span color='#64d2ff'>●</span>  {unread_msgs} pesan belum dibaca")
+    local_info = (_latest.get("stats") or {}).get("local_ai") or {}
+    if local_info.get("state") == "ok":
+        details.append(f"<span color='#52e5a6'>◆</span>  Otak Lokal: {_html.escape(str(local_info.get('model', '')))}")
+
+    footer = "<span color='#8e8e93'><small>Klik Kiri: Bicara  ·  Tengah: HUD  ·  Kanan: Mode Senyap</small></span>"
+    lines = [head]
+    if details:
+        lines.append("\n".join(details))
+    lines.append(footer)
+
+    text = short_text if short_text else "\u00a0"
+    return {"text": text, "tooltip": "\n\n".join(lines), "class": status, "alt": status}
 
 
 # ───────────────────────────── HTTP handler ─────────────────────────────
@@ -207,39 +324,92 @@ class _Handler(BaseHTTPRequestHandler):
     def _host_ok(self) -> bool:
         return (self.headers.get("Host") or "").lower() in ALLOWED_HOSTS
 
+    def _origin_ok(self) -> bool:
+        """Reject cross-site requests originating from external websites or cross-site fetch contexts."""
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site and fetch_site not in ("same-origin", "same-site", "none"):
+            return False
+        origin = self.headers.get("Origin") or ""
+        if origin:
+            if origin.strip().lower() == "null":
+                return False
+            try:
+                host = urlparse(origin).netloc.lower()
+                if host and host not in ALLOWED_HOSTS:
+                    return False
+            except Exception:
+                return False
+        referer = self.headers.get("Referer") or ""
+        if referer:
+            try:
+                host = urlparse(referer).netloc.lower()
+                if host and host not in ALLOWED_HOSTS:
+                    return False
+            except Exception:
+                return False
+        return True
+
+    def _cookie_token(self) -> str:
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "digidaw_hud_token" and value:
+                return value
+        return ""
+
     def _token_ok(self, query: dict | None = None) -> bool:
-        token = self.headers.get("X-Digidaw-Token") or (query or {}).get("token", [""])[0]
+        token = self.headers.get("X-Digidaw-Token") or (query or {}).get("token", [""])[0] or self._cookie_token()
         return secrets.compare_digest(token, TOKEN)
 
-    def _send(self, code: int, body: bytes, content_type: str):
+    def _send(self, code: int, body: bytes, content_type: str, extra: dict | None = None):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none';")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
-    def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj, default=str).encode("utf-8"), "application/json")
+    def _json(self, code: int, obj, extra: dict | None = None):
+        self._send(code, json.dumps(obj, default=str).encode("utf-8"), "application/json", extra=extra)
 
     def do_GET(self):
-        if not self._host_ok():
+        if not self._host_ok() or not self._origin_ok():
             return self._json(403, {"error": "forbidden"})
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
+        cookie_header = {"Set-Cookie": f"digidaw_hud_token={TOKEN}; Path=/; SameSite=Strict; HttpOnly"}
         if parsed.path in ("/", "/index.html"):
             page = HUD_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
         if parsed.path == "/agenda":
             page = AGENDA_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
+        if parsed.path == "/notes":
+            page = NOTES_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
+        if parsed.path == "/commands":
+            page = COMMANDS_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
         if not self._token_ok(query):
             return self._json(401, {"error": "unauthorized"})
         if parsed.path == "/api/events":
             return self._stream()
         if parsed.path == "/api/state":
             return self._json(200, snapshot())
+        if parsed.path == "/api/waybar":
+            return self._json(200, waybar_snapshot())
+        if parsed.path == "/api/notes":
+            return self._json(200, _notes_data())
+        if parsed.path == "/api/ai":
+            return self._json(200, _ai_status())
         if parsed.path == "/api/settings":
             import settings
             return self._json(200, {"fields": settings.schema(), "base_dir": str(config.BASE_DIR)})
@@ -249,6 +419,9 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/routines":
             import routines
             return self._json(200, routines.page_data())
+        if parsed.path == "/api/workspace-sessions":
+            import workspace_sessions
+            return self._json(200, {"items": workspace_sessions.snapshot()})
         if parsed.path == "/api/alarm-sounds":
             import alarm_sounds
             return self._json(200, {"sounds": alarm_sounds.listing(), "current": config.ALARM_SOUND,
@@ -276,9 +449,14 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self._host_ok() or not self._token_ok():
+        if not self._host_ok() or not self._origin_ok() or not self._token_ok():
             return self._json(403, {"error": "forbidden"})
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._json(400, {"error": "bad content-length"})
+        if length < 0:
+            return self._json(400, {"error": "bad content-length"})
         if self.path == "/api/alarm-sounds/upload":
             return self._upload_alarm_sound(length)
         if length > 20_000:
@@ -287,6 +465,14 @@ class _Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             return self._json(400, {"error": "bad json"})
+        if self.path == "/api/notes/create":
+            return self._json(200, _create_note(data))
+        if self.path == "/api/notes/save":
+            return self._json(200, _save_note(data))
+        if self.path == "/api/notes/delete":
+            return self._json(200, _delete_note(data))
+        if self.path == "/api/notes/open_external":
+            return self._json(200, _open_note_external(data))
         if self.path == "/api/command":
             text = str(data.get("text", "")).strip()[:2000]
             if text and _handlers["command"]:
@@ -313,6 +499,11 @@ class _Handler(BaseHTTPRequestHandler):
                 folder = config.LOG_DIR if action == "open_logs" else config.BASE_DIR
                 folder.mkdir(exist_ok=True)
                 oscompat.open_folder(folder)
+            elif action == "open_hud":
+                open_window()
+            elif action.startswith("focus_agent:"):
+                import agent_monitor
+                return self._json(200, {"ok": True, "message": agent_monitor.focus_agent(action.split(":", 1)[1])})
             elif _handlers["action"]:
                 threading.Thread(target=_handlers["action"], args=(action,), daemon=True).start()
             return self._json(200, {"ok": True})
@@ -326,6 +517,35 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, **result, "fields": settings.schema()})
         if self.path == "/api/agenda":
             return self._json(200, self._agenda_change(data))
+        if self.path == "/api/agent-event":
+            import agent_monitor
+            return self._json(200, agent_monitor.on_external_event(data))
+        if self.path == "/api/automations":
+            import automations
+            act = str(data.get("action") or "")
+            if act == "toggle":
+                return self._json(200, {"result": automations.toggle_automation(str(data.get("id", "")), bool(data.get("enabled"))),
+                                        "items": automations.snapshot()})
+            if act == "delete":
+                return self._json(200, {"result": automations.delete_automation(str(data.get("id", ""))),
+                                        "items": automations.snapshot()})
+            if act == "add":
+                return self._json(200, {"result": automations.add_automation(str(data.get("text", ""))),
+                                        "items": automations.snapshot()})
+            return self._json(200, {"items": automations.snapshot()})
+        if self.path == "/api/workspace-sessions":
+            import workspace_sessions
+            act = str(data.get("action") or "")
+            if act == "save":
+                res = workspace_sessions.save_workspace_session(str(data.get("name", ""))[:50])
+            elif act == "restore":
+                slug = str(data.get("slug") or data.get("name") or "")[:50]
+                res = workspace_sessions._execute_restore(slug, replace=bool(data.get("replace"))) if slug else "Nama ruang kerja kosong."
+            elif act == "delete":
+                res = workspace_sessions.delete_workspace_session_direct(str(data.get("slug", ""))[:50])
+            else:
+                res = ""
+            return self._json(200, {"result": res, "items": workspace_sessions.snapshot()})
         if self.path == "/api/alarms":
             import alarms
             if data.get("cancel"):
@@ -458,9 +678,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    # Windows' SO_REUSEADDR lets a second program steal the port, so it stays off there. On Linux it only lets
-    # Digidaw rebind right after a restart (the old connections linger in TIME_WAIT for up to a minute).
-    allow_reuse_address = os.name != "nt"
+    # Lets Digidaw rebind right after a restart while old sockets linger in TIME_WAIT.
+    allow_reuse_address = True
 
 
 def start(on_command, on_action) -> bool:
@@ -471,6 +690,7 @@ def start(on_command, on_action) -> bool:
         _server = _Server(("127.0.0.1", config.HUD_PORT), _Handler)
     except OSError:
         return False
+    _write_token_file()
     threading.Thread(target=_server.serve_forever, daemon=True, name="hud-server").start()
     threading.Thread(target=_broadcast_loop, daemon=True, name="hud-broadcast").start()
     return True
@@ -501,10 +721,10 @@ def open_window():
         return
     exe = media.browser_exe()
     if exe:
-        subprocess.Popen([exe, f"--app={url()}", "--window-size=1440,900", "--start-maximized"],
+        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={url()}", "--window-size=1440,900", "--start-maximized"]),
                          **oscompat.detached())
     else:
-        webbrowser.open(url())
+        oscompat.open_url(url())
 
 
 def open_settings(section: str):
@@ -524,8 +744,6 @@ def _agenda_window():
 
 def _float_agenda():
     """The agenda floats in the middle of the screen, sized to it, whichever way the browser started the window."""
-    if not oscompat.IS_LINUX:
-        return
     import linux_desktop as ld
     for _ in range(40):
         window = _agenda_window()
@@ -555,21 +773,283 @@ def open_agenda() -> bool:
     if existing:
         window_manager._force_foreground(existing["hwnd"])
         return True
-    if not _server:
+    if not _server and not running_elsewhere():
         return False
     page = f"{url()}agenda"
     exe = media.browser_exe()
     if exe:
-        subprocess.Popen([exe, f"--app={page}", "--window-size=1280,880"], **oscompat.detached())
+        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={page}", "--window-size=1280,880"]), **oscompat.detached())
         threading.Thread(target=_float_agenda, daemon=True, name="agenda-window").start()
     else:
-        webbrowser.open(page)
+        oscompat.open_url(page)
     return True
 
 
 def close_agenda() -> bool:
     import linux_desktop as ld
     window = _agenda_window()
+    if window:
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+    return bool(window)
+
+
+def _notes_data() -> dict:
+    import system_control as sc
+    folder = sc._notes_dir()
+    notes = []
+    for p in sorted(folder.glob("*.txt"), key=lambda f: f.stat().st_mtime, reverse=True):
+        try:
+            content = p.read_text(encoding="utf-8")
+        except Exception:
+            content = ""
+        lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+        title = p.stem
+        clean_title = re.sub(r"_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$", "", title)
+        snippet = lines[0] if lines else ""
+        mtime = p.stat().st_mtime
+        created = datetime.datetime.fromtimestamp(mtime).strftime("%d %b %Y, %H:%M")
+        notes.append({
+            "id": p.name,
+            "filename": p.name,
+            "title": clean_title,
+            "raw_title": title,
+            "content": content,
+            "snippet": snippet[:100],
+            "mtime": mtime,
+            "date": created,
+            "chars": len(content),
+            "words": len(content.split()),
+        })
+    return {"notes": notes, "folder": str(folder)}
+
+
+def _create_note(data: dict) -> dict:
+    import system_control as sc
+    folder = sc._notes_dir()
+    title = str(data.get("title", "")).strip() or "Catatan Baru"
+    content = str(data.get("content", ""))
+    safe_title = re.sub(r'[\\/:*?"<>|]+', "", title).strip()[:60] or "Catatan"
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    path = folder / f"{safe_title}_{stamp}.txt"
+    path.write_text(content.strip() + "\n", encoding="utf-8")
+    events.emit("notes")
+    mtime = path.stat().st_mtime
+    created = datetime.datetime.fromtimestamp(mtime).strftime("%d %b %Y, %H:%M")
+    return {
+        "ok": True,
+        "note": {
+            "id": path.name,
+            "filename": path.name,
+            "title": safe_title,
+            "raw_title": path.stem,
+            "content": content,
+            "snippet": (content.strip().splitlines() or [""])[0][:100],
+            "mtime": mtime,
+            "date": created,
+            "chars": len(content),
+            "words": len(content.split()),
+        }
+    }
+
+
+def _note_path(folder: Path, raw_id) -> Path | None:
+    """Resolve a note id safely inside `folder`: plain `.txt` filename only, no dotfiles or traversal."""
+    raw = str(raw_id or "").strip()
+    note_id = os.path.basename(raw)
+    if not note_id or note_id != raw or note_id.startswith(".") or not note_id.lower().endswith(".txt"):
+        return None
+    path = folder / note_id
+    try:
+        if path.resolve().parent != folder.resolve():
+            return None
+    except OSError:
+        return None
+    return path
+
+
+def _save_note(data: dict) -> dict:
+    import system_control as sc
+    folder = sc._notes_dir()
+    path = _note_path(folder, data.get("id", ""))
+    if not path or not path.is_file():
+        return {"ok": False, "error": "file not found"}
+    content = str(data.get("content", ""))
+    path.write_text(content.strip() + "\n", encoding="utf-8")
+
+    new_title = str(data.get("title", "")).strip()
+    clean_stem = re.sub(r"_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$", "", path.stem)
+    if new_title and new_title != clean_stem:
+        safe_title = re.sub(r'[\\/:*?"<>|]+', "", new_title).strip()[:60]
+        m = re.search(r"(_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.txt$", path.name)
+        new_name = f"{safe_title}{m.group(1)}.txt" if m else f"{safe_title}.txt"
+        new_path = folder / new_name
+        if new_path != path and not new_path.exists():
+            try:
+                path.rename(new_path)
+                path = new_path
+            except OSError:
+                pass
+
+    events.emit("notes")
+    mtime = path.stat().st_mtime
+    created = datetime.datetime.fromtimestamp(mtime).strftime("%d %b %Y, %H:%M")
+    clean_title = re.sub(r"_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$", "", path.stem)
+    return {
+        "ok": True,
+        "note": {
+            "id": path.name,
+            "filename": path.name,
+            "title": clean_title,
+            "raw_title": path.stem,
+            "content": content,
+            "snippet": (content.strip().splitlines() or [""])[0][:100],
+            "mtime": mtime,
+            "date": created,
+            "chars": len(content),
+            "words": len(content.split()),
+        }
+    }
+
+
+def _delete_note(data: dict) -> dict:
+    import system_control as sc
+    folder = sc._notes_dir()
+    path = _note_path(folder, data.get("id", ""))
+    if path and path.is_file():
+        try:
+            path.unlink()
+            events.emit("notes")
+            return {"ok": True}
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+    return {"ok": False, "error": "file not found"}
+
+
+def _open_note_external(data: dict) -> dict:
+    import system_control as sc
+    folder = sc._notes_dir()
+    path = _note_path(folder, data.get("id", ""))
+    if path and path.is_file():
+        sc._open_note(path)
+        return {"ok": True}
+    return {"ok": False, "error": "file not found"}
+
+
+def _notes_window():
+    import window_manager
+    return next((w for w in window_manager._windows() if w["title"].startswith(NOTES_TITLE)), None)
+
+
+def _float_notes():
+    """The notes manager window floats in the middle of the screen, sized to it, on Hyprland."""
+    import linux_desktop as ld
+    for _ in range(40):
+        window = _notes_window()
+        if window:
+            break
+        time.sleep(0.15)
+    else:
+        return
+    address = f"address:{window['hwnd']}"
+    monitor = next((m for m in ld._hypr_json("monitors") or [] if m.get("focused")), None)
+    if not monitor:
+        return
+    scale = monitor.get("scale") or 1
+    width, height = int(min(1280, monitor["width"] / scale * 0.92)), int(min(880, monitor["height"] / scale * 0.92))
+    client = next((c for c in ld._hypr_json("clients") or [] if c.get("address") == window["hwnd"]), {})
+    if not client.get("floating"):
+        ld.dispatch("togglefloating", address)
+    ld.dispatch("resizewindowpixel", f"exact {width} {height},{address}")
+    ld.dispatch("centerwindow")
+
+
+def open_notes() -> bool:
+    """The notes manager's own page, in its own window: brought forward if already open."""
+    import media
+    import window_manager
+    existing = _notes_window()
+    if existing:
+        window_manager._force_foreground(existing["hwnd"])
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = f"{url()}notes"
+    exe = media.browser_exe()
+    if exe:
+        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={page}", "--window-size=1280,880"]), **oscompat.detached())
+        threading.Thread(target=_float_notes, daemon=True, name="notes-window").start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def close_notes() -> bool:
+    import linux_desktop as ld
+    window = _notes_window()
+    if window:
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+    return bool(window)
+
+
+def _float_panel(finder, max_w: int = 1280, max_h: int = 880, ratio: float = 0.92):
+    """Float, size proportionally to the focused monitor, focus, and center a Digidaw panel window."""
+    import linux_desktop as ld
+    for _ in range(45):
+        window = finder()
+        if window:
+            break
+        time.sleep(0.15)
+    else:
+        return
+    address = f"address:{window['hwnd']}"
+    width, height = ld.floating_size(max_w, max_h, ratio)
+    client = next((c for c in ld._hypr_json("clients") or [] if c.get("address") == window["hwnd"]), {})
+    if not client.get("floating"):
+        ld.dispatch("togglefloating", address)
+    ld.dispatch("resizewindowpixel", f"exact {width} {height},{address}")
+    ld.dispatch("focuswindow", address)
+    ld.dispatch("centerwindow")
+
+
+def _commands_window():
+    import window_manager
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith(COMMANDS_TITLE)
+         or "daftar perintah" in w["title"].lower()
+         or "127.0.0.1__commands" in w.get("class", "").lower()),
+        None,
+    )
+
+
+def _float_commands():
+    _float_panel(_commands_window, max_w=1280, max_h=860, ratio=0.90)
+
+
+def open_commands() -> bool:
+    """The commands cheat sheet / list in its own floating window: brought forward if already open."""
+    import media
+    import window_manager
+    existing = _commands_window()
+    if existing:
+        window_manager._force_foreground(existing["hwnd"])
+        threading.Thread(target=_float_commands, daemon=True, name="commands-window").start()
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = f"{url()}commands"
+    exe = media.browser_exe()
+    if exe:
+        subprocess.Popen(oscompat.scope_cmd([exe, f"--app={page}", "--window-size=1280,860"]), **oscompat.detached())
+        threading.Thread(target=_float_commands, daemon=True, name="commands-window").start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def close_commands() -> bool:
+    import linux_desktop as ld
+    window = _commands_window()
     if window:
         ld.dispatch("closewindow", f"address:{window['hwnd']}")
     return bool(window)
@@ -594,4 +1074,4 @@ def hide_hud() -> str:
     return f"HUD saya sembunyikan, {config.USER_TITLE}. Saya tetap mendengarkan."
 
 
-AI_TOOLS = [show_hud, hide_hud]
+AI_TOOLS = [show_hud, hide_hud, open_notes, open_commands]

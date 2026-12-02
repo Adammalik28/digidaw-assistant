@@ -30,6 +30,7 @@ SPELL_GAP = 3 * 3600                # one warning per rainy spell
 ALERT_HOURS = range(6, 21)          # nobody wants a rain warning at 3 a.m.
 AWAY_TOO_LONG = 2 * 3600            # away this long: probably out or asleep (the phone still gets it)
 LIKELY = 50                         # a forecast answer says "kemungkinan hujan" from this chance on
+SURE_RAIN = 70                      # "apakah besok hujan": "Iya, ... kemungkinan besar hujan" from this chance on ("Bisa jadi" below it)
 HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
 # WMO weather codes (what Open-Meteo reports)
 WMO = {0: "cerah", 1: "cerah berawan", 2: "berawan sebagian", 3: "berawan", 45: "berkabut", 48: "berkabut",
@@ -110,7 +111,7 @@ def forecast(where: dict) -> dict | None:
     try:
         data = requests.get(FORECAST_URL, timeout=8, params={
             "latitude": where["lat"], "longitude": where["lon"], "timezone": "auto", "forecast_days": 3,
-            "current": "temperature_2m,precipitation,weather_code",
+            "current": "temperature_2m,precipitation,weather_code,relative_humidity_2m,wind_speed_10m",
             "hourly": "temperature_2m,precipitation_probability,precipitation,weather_code",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         }).json()
@@ -120,6 +121,21 @@ def forecast(where: dict) -> dict | None:
         return None
     _cache.update(key=key, at=time.time(), data=data)
     return data
+
+
+def now_here(city: str = "") -> dict | None:
+    """The weather right now in the user's place (or `city`), from the same forecast the rain watch and "besok hujan?" use: one source and one
+    name. On 20 Nov "cuaca sekarang" (wttr.in, which echoes the shortened city name it was asked) gave another place name and another
+    temperature than "nanti hujan?" (Open-Meteo). None when the place or the forecast can't be had (wttr.in is asked then)."""
+    where = place(city)
+    data = where and forecast(where)
+    current = (data or {}).get("current") or {}
+    if current.get("temperature_2m") is None:
+        return None
+    humidity, wind = current.get("relative_humidity_2m"), current.get("wind_speed_10m")
+    return {"place": where["name"], "temp": f"{current['temperature_2m']:.0f}°C", "condition": describe(current.get("weather_code")),
+            "humidity": f"{humidity:.0f}%" if humidity is not None else "", "wind": f"{wind:.0f} km/j" if wind is not None else "",
+            "raining": _raining(data)}
 
 
 def _local_now(data: dict) -> datetime.datetime:
@@ -189,6 +205,49 @@ def _day(data: dict, name: str, index: int) -> str:
     return text + f", {T}."
 
 
+def _rain_on_day(data: dict, place_said: str, index: int) -> str:
+    """Will it rain tomorrow / the day after: "Iya, Tuan, besok kemungkinan besar hujan: ..." / "Sepertinya tidak, Tuan. ..." """
+    d = data["daily"]
+    date = datetime.date.fromisoformat(d["time"][index])
+    pct = d["precipitation_probability_max"][index] or 0
+    import agenda
+    day = "besok" if index == agenda.tomorrow_offset() else f"lusa, hari {HARI[date.weekday()]}"
+    day += f" di {place_said}" if place_said else ""
+    start = datetime.datetime.combine(date, datetime.time())
+    rainy = [(end - datetime.timedelta(hours=1), p) for end, p, mm, code in _hours(data)
+             if start < end <= start + datetime.timedelta(days=1) and p >= LIKELY and (mm >= 0.1 or code in RAINY)]
+    daytime = [r for r in rainy if 6 <= r[0].hour < 22]
+    hour = (f", paling mungkin sekitar jam {max(daytime, key=lambda r: r[1])[0]:%H.%M}" if daytime else
+            ", terutama malam hari" if rainy else "")
+    sky = f"{describe(d['weather_code'][index])}, suhu {d['temperature_2m_min'][index]:.0f} sampai {d['temperature_2m_max'][index]:.0f} derajat"
+    if pct >= SURE_RAIN:
+        return f"Iya, {T}, {day} kemungkinan besar hujan, peluangnya {pct} persen{hour}. Cuacanya {sky}."
+    if pct >= LIKELY:
+        return f"Bisa jadi, {T}. Peluang hujan {day} {pct} persen{hour}; cuacanya {sky}."
+    return f"Sepertinya tidak, {T}. Peluang hujan {day} cuma {pct} persen; cuacanya {sky}."
+
+
+def _rain_coming(data: dict, place_said: str) -> str:
+    """Will it rain in the coming hours ("nanti hujan nggak", "apakah hujan"): yes or no first."""
+    now = _local_now(data)
+    current = data.get("current") or {}
+    here = f" di {place_said}" if place_said else ""
+    sky = f"{describe(current.get('weather_code'))}, {current.get('temperature_2m', 0):.0f} derajat"
+    midnight = datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time())
+    horizon = max(midnight, now + datetime.timedelta(hours=6))
+    if _raining(data):
+        dry = next((end - datetime.timedelta(hours=1) for end, pct, mm, _ in _hours(data)
+                    if now < end <= horizon and pct < 30 and mm < 0.1), None)
+        until = f", kemungkinan reda sekitar jam {dry:%H.%M}" if dry else ", dan sepertinya masih akan turun"
+        return f"Iya, {T}, sekarang{here} sedang hujan{until}. Cuacanya {sky}."
+    rain = _first_rain(data, now, horizon)
+    if rain:
+        start = "sebentar lagi" if rain[0] <= now + datetime.timedelta(minutes=10) else f"sekitar jam {rain[0]:%H.%M}"
+        return f"Kemungkinan iya, {T}: hujan{here} {start}, peluangnya {rain[1]} persen. Sekarang {sky}."
+    until = "malam" if horizon == midnight else "beberapa jam ke depan"
+    return f"Sepertinya tidak, {T}. Sampai {until}{here} tidak ada tanda hujan; sekarang {sky}."
+
+
 def _coming_hours(data: dict, name: str, with_day: bool) -> str:
     now = _local_now(data)
     current, d = data.get("current") or {}, data["daily"]
@@ -209,10 +268,11 @@ def _coming_hours(data: dict, name: str, with_day: bool) -> str:
     return text + f". Sampai {'malam' if horizon == midnight else 'beberapa jam ke depan'} sepertinya tidak hujan, {T}."
 
 
-def get_forecast(when: str = "besok", city: str = "") -> str:
+def get_forecast(when: str = "besok", city: str = "", rain: bool = False) -> str:
     """Weather forecast with the chance of rain and when it starts. when: "nanti" (the coming hours), "hari ini",
     "besok" or "lusa"; city: empty = the user's own city. Use for "besok hujan nggak", "nanti sore hujan?",
-    "cuaca besok", "prakiraan cuaca lusa di Bandung"."""
+    "cuaca besok", "prakiraan cuaca lusa di Bandung". rain: True when the user asks WHETHER it will rain ("apakah besok
+    hujan", "nanti hujan nggak"): the answer then starts with yes or no."""
     asked = city or config.DEFAULT_CITY
     where = place(city)
     if not where:
@@ -223,6 +283,13 @@ def get_forecast(when: str = "besok", city: str = "") -> str:
         return f"Maaf {T}, prakiraan cuaca sedang tidak bisa diakses."
     when = (when or "").lower()
     import agenda
+    if rain:      # "apakah besok hujan": yes or no first (21 Nov it was "Besok, Minggu, di ...: badai petir, suhu ..., peluang hujan 99 persen")
+        said_place = where["name"] if city else ""
+        if "lusa" in when:
+            return _rain_on_day(data, said_place, agenda.tomorrow_offset() + 1)
+        if "besok" in when or "tomorrow" in when:
+            return _rain_on_day(data, said_place, agenda.tomorrow_offset())
+        return _rain_coming(data, said_place)
     if "lusa" in when:
         return _day(data, where["name"], agenda.tomorrow_offset() + 1)
     if "besok" in when or "tomorrow" in when:
@@ -237,8 +304,12 @@ def briefing_line() -> str:
     if not data or (data["daily"]["precipitation_probability_max"][0] or 0) < LIKELY:
         return ""
     now = _local_now(data)
-    rain = _first_rain(data, now, datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time()))
     pct = data["daily"]["precipitation_probability_max"][0]
+    if _raining(data):
+        return f"Sekarang sedang hujan; peluang hujan hari ini {pct} persen."
+    rain = _first_rain(data, now, datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time()))
+    if rain and rain[0] <= now + datetime.timedelta(minutes=15):
+        return f"Peluang hujan hari ini {pct} persen, kemungkinan sebentar lagi."    # (not "mulai sekitar jam 13.00" said at 13.42, 20 Nov)
     return f"Peluang hujan hari ini {pct} persen" + (f", kemungkinan mulai sekitar jam {rain[0]:%H.%M}." if rain else ".")
 
 
@@ -260,12 +331,43 @@ def check_rain() -> str | None:
     import presence
     if presence.away_for() > AWAY_TOO_LONG:
         return None
-    tip = random.choice(["Kalau ada jemuran, sebaiknya diangkat.", "Kalau mau keluar, jangan lupa payung.",
-                         "Jemuran di luar sebaiknya diangkat dulu."])
+    out, asleep = _nobody_to_tell()
+    import persona
+    tip = persona._pick(["Kalau ada jemuran, sebaiknya diangkat.", "Kalau mau keluar, jangan lupa payung.", "Jemuran di luar sebaiknya diangkat dulu.",
+                         "Kalau mau bepergian, bawa payung atau jas hujan.", "Mungkin jendela perlu ditutup.",
+                         "Kalau ada yang dijemur, lebih aman diangkat sekarang."]) if not out else "Kalau masih di luar, cari tempat berteduh."
     text = f"{T}, {soon[0]} kemungkinan hujan di {where['name']}, peluangnya {soon[1]} persen. {tip}"
     _last_warning = time.time()
+    if out or asleep:
+        # 13.11 on 20 Nov: said to the empty room 14 minutes after "saya ingin pergi" (whose goodbye had already said "bawa payung").
+        # The phone has it; the room doesn't need it
+        import events
+        events.emit("alert", text=text, level="reminder", push=True)
+        print(f"[cuaca] peringatan hujan hanya ke HP ({'pengguna sedang pergi' if out else 'pengguna sedang tidur'})")
+        return text
     ANNOUNCE(text, "reminder")
     return text
+
+
+def told_on_the_way_out():
+    """The goodbye of "aku pergi" said "bawa payung": that is this spell's warning (assist._rain_note)."""
+    global _last_warning
+    _last_warning = time.time()
+
+
+def _nobody_to_tell() -> tuple[bool, bool]:
+    """(gone out after saying so, asleep after saying so)."""
+    try:
+        import assist
+        out = assist.gone_out()
+    except Exception:
+        out = False
+    try:
+        import sleep_assistant
+        asleep = sleep_assistant.asleep()
+    except Exception:
+        asleep = False
+    return out, asleep
 
 
 def _watch():
@@ -284,11 +386,28 @@ def _watch():
         time.sleep(CHECK_EVERY)
 
 
+def _tick_rain():
+    try:
+        if config.RAIN_ALERTS and ANNOUNCE is not None:
+            check_rain()
+    except Exception as e:
+        print(f"[cuaca] {e}")
+
+
+def _warm_place():
+    try:
+        place()                              # looked up early, so the first "besok hujan?" is quick
+    except Exception:
+        pass
+
+
 def start():
     global _started
     if not _started:
         _started = True
-        threading.Thread(target=_watch, daemon=True, name="rain-watch").start()
+        import scheduler
+        scheduler.once("weather-place", 20.0, _warm_place, async_io=True)
+        scheduler.every("rain-watch", CHECK_EVERY, _tick_rain, initial_delay=120.0, async_io=True)
 
 
 AI_TOOLS = [get_forecast]

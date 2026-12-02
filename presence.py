@@ -33,6 +33,7 @@ _held: list[str] = []
 _listeners: list = []          # fn(seconds_away, how, media_played, left_at); how = "input" | "command"
 _lock = threading.Lock()
 _watching = False              # input can be seen at all (otherwise nobody is ever "away")
+_leaving_until = 0.0           # until then keyboard / mouse input is the user on the way out (leave)
 _started = False
 
 
@@ -43,6 +44,11 @@ def on_return(fn):
 
 def is_away() -> bool:
     return bool(_away_since)
+
+
+def away_since() -> float:
+    """When the current absence began (0 while the user is here)."""
+    return _away_since
 
 
 def away_for() -> float:
@@ -92,37 +98,36 @@ def in_call() -> str:
     if time.time() - _call["at"] < CALL_CHECK_EVERY:
         return _call["app"]
     app = ""
-    if oscompat.IS_LINUX:
-        import json
-        import shutil
-        import subprocess
-        import aec
-        if shutil.which("pactl"):
-            def listing(kind):
-                out = subprocess.run(["pactl", "-f", "json", "list", kind], capture_output=True, text=True, timeout=3)
-                return json.loads(out.stdout or "[]")
-            try:
-                sources = {str(x.get("index")): x.get("name", "") for x in listing("sources")}
-                owners = {str(c.get("index")): str((c.get("properties") or {}).get("application.process.id", ""))
-                          for c in listing("clients")}
-                me = str(os.getpid())
-                for stream in listing("source-outputs"):
-                    props = stream.get("properties") or {}
-                    client = stream.get("client")
-                    if client is None or stream.get("corked") or owners.get(str(client)) == me:
-                        continue
-                    if sources.get(str(stream.get("source")), "").endswith(".monitor"):
-                        continue                        # it listens to the speakers, not to the user
-                    name = props.get("application.name") or props.get("application.process.binary") or ""
-                    if re.match(r"(?:pipewire alsa|alsa plug-in) \[python", name.lower()):
-                        continue                        # Digidaw's own stream, the moment its client can't be matched (it blocked an announcement)
-                    if owners.get(str(client)) in aec.own_stream_pids():
-                        continue                        # the stream Digidaw hears "cukup" on: read as a call, it silenced every announcement
-                    if name and name.lower() not in NOT_A_CALL:
-                        app = name
-                        break
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass
+    import json
+    import shutil
+    import subprocess
+    import aec
+    if shutil.which("pactl"):
+        def listing(kind):
+            out = subprocess.run(["pactl", "-f", "json", "list", kind], capture_output=True, text=True, timeout=3)
+            return json.loads(out.stdout or "[]")
+        try:
+            sources = {str(x.get("index")): x.get("name", "") for x in listing("sources")}
+            owners = {str(c.get("index")): str((c.get("properties") or {}).get("application.process.id", ""))
+                      for c in listing("clients")}
+            me = str(os.getpid())
+            for stream in listing("source-outputs"):
+                props = stream.get("properties") or {}
+                client = stream.get("client")
+                if client is None or stream.get("corked") or owners.get(str(client)) == me:
+                    continue
+                if sources.get(str(stream.get("source")), "").endswith(".monitor"):
+                    continue                        # it listens to the speakers, not to the user
+                name = props.get("application.name") or props.get("application.process.binary") or ""
+                if re.match(r"(?:pipewire alsa|alsa plug-in) \[python", name.lower()):
+                    continue                        # Digidaw's own stream, the moment its client can't be matched (it blocked an announcement)
+                if owners.get(str(client)) in aec.own_stream_pids():
+                    continue                        # the stream Digidaw hears "cukup" on: read as a call, it silenced every announcement
+                if name and name.lower() not in NOT_A_CALL:
+                    app = name
+                    break
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
     _call.update(at=time.time(), app=app)
     return app
 
@@ -167,9 +172,41 @@ def busy_reason(front: dict | None = None) -> str:
     return f"sedang panggilan di {app}" if app else ""
 
 
+_last_absence = {"seconds": 0.0, "back_at": 0.0}
+
+
+def last_absence() -> dict | None:
+    """{"seconds", "back_at"} of the last time the user was away since Digidaw started ("sudah berapa lama saya pergi")."""
+    return dict(_last_absence) if _last_absence["back_at"] else None
+
+
 def touch(how: str = "command"):
     """The user did something Digidaw saw (a voice, HUD or phone command): they are here."""
     _notify(_activity(time.time(), how))
+
+
+LEAVING_GRACE = 90             # after "aku pergi dulu": the mouse nudged or the lid touched on the way out isn't a return
+
+
+def leave(grace: float = LEAVING_GRACE):
+    """The user said they are going (assist.leaving): away from now on, without waiting config.AWAY_MINUTES of silence."""
+    global _away_since, _media_while_away, _leaving_until
+    with _lock:
+        _away_since, _media_while_away = time.time(), False
+        _leaving_until = time.time() + grace
+
+
+def stay():
+    """'Tidak jadi' right after "aku pergi" (undo): here after all. Nobody is welcomed back, and the news held meanwhile is told
+    as usual, not as what happened while they were out."""
+    global _away_since, _leaving_until, _last_active
+    with _lock:
+        _away_since, _leaving_until, _last_active = 0.0, 0.0, time.time()
+
+
+def leaving_until() -> float:
+    """Until when keyboard and mouse input still counts as the steps to the door (0 when the user didn't say they were going)."""
+    return _leaving_until
 
 
 def hold(text: str):
@@ -192,6 +229,8 @@ def _activity(now: float, how: str, locked=None):
     """Note activity. Returns (seconds_away, how, media_played, left_at) when this is the user coming back."""
     global _last_active, _away_since
     with _lock:
+        if how == "input" and now < _leaving_until:
+            return None                      # on the way out
         _last_active = now
         if not _away_since:
             return None
@@ -201,6 +240,7 @@ def _activity(now: float, how: str, locked=None):
         left_at, _away_since = _away_since, 0.0
         if not left_at:
             return None                      # another thread saw the return first
+        _last_absence.update(seconds=now - left_at, back_at=now)
         return now - left_at, how, _media_while_away, left_at
 
 
@@ -214,6 +254,16 @@ def _check(now: float, playing=None):
         away = bool(_away_since)
     if away and not _media_while_away and (playing if playing is not None else _media_playing()):
         _media_while_away = True
+
+
+def _step(now: float, touched: bool):
+    """One turn of watching. Away is checked first: after the laptop slept, the key that wakes it is the first thing seen,
+    and it would have counted as still being here, however long the sleep."""
+    global _last_input
+    _check(now)
+    if touched:
+        _last_input = now
+        _notify(_activity(now, "input"))
 
 
 def _notify(info):
@@ -232,8 +282,6 @@ def _media_playing() -> bool:
 
 
 def _locked() -> bool:
-    if oscompat.IS_WINDOWS:
-        return False                         # Windows doesn't report input made on the lock screen at all
     try:
         import psutil
         return any(p.info["name"] in LOCKERS for p in psutil.process_iter(["name"]))
@@ -295,31 +343,7 @@ def _watch_linux():
                 pass
             except OSError:
                 rescan = 0                   # unplugged
-        if ready:
-            global _last_input
-            _last_input = now
-            _notify(_activity(now, "input"))
-        _check(now)
-        time.sleep(POLL_SECONDS)
-
-
-def _watch_windows():
-    global _watching
-
-    class LASTINPUTINFO(ctypes.Structure):
-        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-
-    info = LASTINPUTINFO()
-    info.cbSize = ctypes.sizeof(info)
-    last = None
-    _watching = True
-    while True:
-        now = time.time()
-        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
-            if last is not None and info.dwTime != last:
-                _notify(_activity(now, "input"))
-            last = info.dwTime
-        _check(now)
+        _step(now, bool(ready))
         time.sleep(POLL_SECONDS)
 
 
@@ -328,5 +352,4 @@ def start():
     if _started:
         return
     _started = True
-    target = _watch_windows if oscompat.IS_WINDOWS else _watch_linux
-    threading.Thread(target=target, daemon=True, name="presence").start()
+    threading.Thread(target=_watch_linux, daemon=True, name="presence").start()

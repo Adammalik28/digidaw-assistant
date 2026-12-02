@@ -381,6 +381,15 @@ def _open_chat(page, name: str) -> str:
     return ""
 
 
+LAST_SENT_SECONDS = 10 * 60
+_last_sent: dict = {"name": "", "text": "", "account": "", "at": 0.0}
+
+
+def last_sent() -> dict | None:
+    """The message Digidaw sent last, for "kirim lagi" (11 Nov 15:57 it went to Gemini, which sent the incoming "p" back instead)."""
+    return dict(_last_sent) if _last_sent["text"] and time.time() - _last_sent["at"] < LAST_SENT_SECONDS else None
+
+
 def _send(name: str, text: str, account: str = "") -> str:
     """The real sending (after the user said "ya")."""
     label = LABELS[account]
@@ -416,6 +425,7 @@ def _send(name: str, text: str, account: str = "") -> str:
         for _ in range(10):
             time.sleep(0.3)
             if not (page.js(JS_COMPOSE_TEXT) or "").strip():
+                _last_sent.update(name=name, text=text, account=account, at=time.time())
                 return f"Terkirim ke {title}{where}, {T}."
         return f"Pesannya sudah saya tulis di chat {title}, tapi belum terlihat terkirim, {T}. Coba cek {label}."
     except Exception as e:
@@ -439,6 +449,13 @@ def reply_message(text: str, to: str = "", account: str = "") -> str:
         return f"Apa isi balasannya, {T}?"
     account = _account(account)
     name = (to or "").strip()
+    if not name:
+        # "balas pesan Ari PS oke": the name came at the start of the text (it asked "Mau dikirim ke siapa?", 11 Nov)
+        for chat in sorted(notifications.known_chats(), key=len, reverse=True):
+            found = re.match(rf"(?:ke |untuk |buat )?{re.escape(chat)}\b[\s,:]*(.+)", text, re.IGNORECASE)
+            if chat and found and found[1].strip():
+                name, text = chat, found[1].strip()
+                break
     if not name:
         last = notifications.last_chat()
         if not last:
@@ -475,6 +492,7 @@ def compose(to: str = "", account: str = "") -> str:
     siapa?") or the text ("kirim pesan ke Bisnis" -> "Pesannya apa?"). The answer then goes on through
     compose_answer(), and the message is only sent after "ya", like any reply."""
     to = (to or "").strip()
+    account = _account(account)
     if to and to.lower() not in NOT_A_PERSON:
         _compose.update(stage="text", to=to, at=time.time(), account=account)
         return f"Pesan untuk {to}, isinya apa, {T}?"
@@ -502,7 +520,11 @@ def compose_answer(said: str) -> str:
     if re.fullmatch(r"(?:ya|iya|iyah|hah|apa)", said.lower()):       # answering the question, not dictating
         _compose.update(stage="text", to=to, at=time.time(), account=account)
         return f"Isi pesannya apa, {T}?"
-    return reply_message(said, to, **({"account": account} if account else {}))
+    clean_said = re.sub(
+        r"^(?:tolong |coba )?(?:bilang|bilangin|katakan|sampaikan|jawab|balas|pesannya|isi pesannya)\s+(?:bahwa\s+)?(?:ke\s+\w+\s+)?(?:kalau\s+)?",
+        "", said, flags=re.IGNORECASE
+    ).strip()
+    return reply_message(clean_said or said, to, **({"account": account} if account else {}))
 
 
-AI_TOOLS = [reply_message]
+AI_TOOLS = [reply_message, compose]

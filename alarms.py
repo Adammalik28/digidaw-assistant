@@ -24,15 +24,11 @@ import diag
 import storage
 import events
 import oscompat
-
-if oscompat.IS_WINDOWS:
-    import winsound
-else:
-    import linux_desktop as ld
+import linux_desktop as ld
 
 T = config.USER_TITLE
 ANNOUNCE = None          # set by main (core.announce)
-STATE_FILE = Path(config.BASE_DIR) / "alarms.json"
+STATE_FILE = Path(config.STATE_DIR) / "alarms.json"
 LATE_RING_SECONDS = 15 * 60
 LATE_RING_DELAY = 8                     # (Digidaw has only just started: let the voice and the HUD come up first)
 TEST_SECONDS = 20
@@ -137,9 +133,28 @@ def add(kind: str, label: str, due: datetime.datetime, repeat=None, action=None)
     return item
 
 
-def schedule_action(seconds: float, label: str, action) -> dict:
-    """A one-off background action (sleep timer etc.); not persisted."""
-    return add("action", label, datetime.datetime.now() + datetime.timedelta(seconds=seconds), action=action)
+def schedule_action(seconds: float, label: str, action, says_itself: bool = False) -> dict:
+    """A one-off background action (sleep timer etc.); not persisted. says_itself: what it returns is the whole sentence, without the label before it."""
+    item = add("action", label, datetime.datetime.now() + datetime.timedelta(seconds=seconds), action=action)
+    item["says_itself"] = says_itself
+    return item
+
+
+def pending_action(action) -> dict | None:
+    """The first background action still to come that would run `action` (the "matikan musik N menit lagi" a bedtime keeps)."""
+    with _lock:
+        return next((i for i in _items if i.get("action") is action), None)
+
+
+def drop_item(item_id: str) -> bool:
+    """Take back one item by its id, quietly (the music's hour Digidaw set at bedtime, when the user isn't going to sleep after all)."""
+    with _lock:
+        gone = [i for i in _items if i.get("id") == item_id]
+        for item in gone:
+            _items.remove(item)
+    if gone:
+        _changed()
+    return bool(gone)
 
 
 def _loop():
@@ -169,7 +184,12 @@ def _fire(item: dict):
         try:
             result = item["action"]()
         except Exception as e:
-            result = f"gagal: {e}"
+            _say(f"{item['label']}. gagal: {e}")
+            return
+        if item.get("says_itself"):
+            if isinstance(result, str) and result:
+                _say(result)
+            return                      # (nothing to say: the music's sleep timer, with the user asleep)
         _say(f"{item['label']}. {result}" if isinstance(result, str) and result else item["label"])
         return
     global _ringing
@@ -179,7 +199,8 @@ def _fire(item: dict):
     elif kind == "alarm":
         text = f"Alarm {item['time'].replace(':', '.')}, {T}." + (f" {label}." if label else "")
     else:
-        text = f"Pengingat, {T}: {label}."
+        # (set without saying what for, its label is "pengingat": "Pengingat, Tuan: pengingat." four times on 13-14 Nov)
+        text = f"Pengingat, {T}: {label}." if label and label.lower() != "pengingat" else f"Pengingat {item['time'].replace(':', '.')}, {T}."
     _note(item, "berbunyi")
     try:
         _ring(item, text)
@@ -224,8 +245,7 @@ def _ring(item: dict, text: str):
             home_auto.on_alarm(item["kind"])    # the lamp: a sunrise for an alarm, a blink for a timer / reminder
     except Exception as e:
         diag.warn_once("alarm.lamp", "lampu tidak ikut menyala saat alarm", e)
-    if not oscompat.IS_WINDOWS:
-        ld.dispatch("dpms", "on") if shutil.which("hyprctl") else None   # "mode tidur" turned it off
+    ld.dispatch("dpms", "on") if shutil.which("hyprctl") else None   # "mode tidur" turned it off
     restore = _loud_enough()
     if not item.get("test"):             # (a test is announced by whoever asked for it)
         _say(text)
@@ -236,29 +256,18 @@ def _ring(item: dict, text: str):
     if _ringing is item:
         events.state["alarm"] = info
         events.emit("alarm", **info)
-    sound = custom or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Media", SOUNDS.get(item["kind"], SOUNDS["alarm"]))
     try:
         import media
         media.duck()
     except Exception:
         media = None
-    looping = None
-    if oscompat.IS_WINDOWS:
-        try:
-            winsound.PlaySound(sound, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
-        except RuntimeError:
-            pass
-    else:
-        rising = _rise(item)
-        looping = ld.LoopingSound(custom or ld.sound_for(item["kind"]), fallback=ld.sound_for(item["kind"]))
+    rising = _rise(item)
+    looping = ld.LoopingSound(custom or ld.sound_for(item["kind"]), fallback=ld.sound_for(item["kind"]))
     _stop_ring.wait(seconds)
-    if looping:
-        looping.stop()
-        if rising:
-            rising.join(timeout=2)
-            _set_volume_quietly(rising.full)
-    else:
-        winsound.PlaySound(None, 0)
+    looping.stop()
+    if rising:
+        rising.join(timeout=2)
+        _set_volume_quietly(rising.full)
     if media:
         media.unduck()
     if restore:
@@ -324,18 +333,16 @@ def sound_settings() -> str:
     return f"Pengaturan alarm saya buka, {T}. Di sana Anda bisa menambahkan audio sendiri."
 
 
-def next_ring(within_hours: float = 24) -> dict | None:
-    """The next alarm or reminder due within this many hours (timers too), or None."""
+def next_ring(within_hours: float = 24, kinds: tuple = ("alarm", "reminder", "timer")) -> dict | None:
+    """The next alarm or reminder due within this many hours (timers too), or None. kinds: only these."""
     limit = time.time() + within_hours * 3600
-    due = [i for i in _items if i.get("kind") in ("alarm", "reminder", "timer") and time.time() < i["due"] <= limit]
+    due = [i for i in _items if i.get("kind") in kinds and time.time() < i["due"] <= limit]
     return min(due, key=lambda i: i["due"]) if due else None
 
 
 def _loud_enough():
     """The alarm must be heard even after "mode tidur" turned the volume down to 10 or muted it: raised to
     config.ALARM_MIN_VOLUME while it rings. Returns the volume to go back to afterwards (None = untouched)."""
-    if oscompat.IS_WINDOWS:
-        return None
     try:
         current = ld.get_volume()
         if current and (current[1] or current[0] < config.ALARM_MIN_VOLUME):
@@ -482,8 +489,13 @@ def parse_clock(text: str):
         part = m.group(6)
     if part in ("siang",) and hour < 11:
         hour += 12
-    elif part in ("sore", "petang", "malam") and hour < 12:
+    elif part in ("sore", "petang") and 1 <= hour < 12:
         hour += 12
+    elif part == "malam":
+        if hour == 12:
+            hour = 0                        # "jam 12 malam" = 00:00 (midnight), not 12:00 noon
+        elif 5 <= hour < 12:
+            hour += 12                      # "setengah 6..12 malam" = 17:30..23:30; "setengah 1 / 1..4 malam" stay 00:30..04:xx
     elif part in ("pagi", "subuh", "dini hari") and hour == 12:
         hour = 0
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
@@ -552,6 +564,23 @@ def _label(text: str, *remove: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" .,")
 
 
+PART_OF_DAY_RE = re.compile(r"\b(?:pagi|siang|sore|petang|malam|subuh|dini hari|besok|lusa|senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b")
+
+
+def _nearest_hour(hour: int, minute: int, said: str, now: datetime.datetime | None = None) -> int:
+    """"Setel pengingat jam 7" said at 17:15 is seven in the evening: the next time a clock shows 7. It became 07:00 the next morning, and
+    the user said it again with "malam" (13 Nov, twice: "jam 07" then "jam 7 malam", "jam 10" then "jam 10 malam"). An alarm stays as
+    said: that one is mostly for waking up."""
+    if not 1 <= hour <= 11 or PART_OF_DAY_RE.search(said):
+        return hour
+    now = now or datetime.datetime.now()
+
+    def ahead(h: int) -> float:
+        when = now.replace(hour=h, minute=minute, second=0, microsecond=0)
+        return ((when - now).total_seconds()) % 86400
+    return hour + 12 if ahead(hour + 12) < ahead(hour) else hour
+
+
 def handle(text: str) -> str | None:
     """Understand a timer / alarm / reminder sentence locally. None = not one of those."""
     t = text.lower().strip(" .!?")
@@ -569,8 +598,14 @@ def handle(text: str) -> str | None:
     if is_timer and duration:
         label = _label(text)
         return set_timer(duration / 60, label)
+    if clock and is_alarm and not is_reminder and not is_timer:
+        many = _many_clocks(t)
+        if len(many) > 1:
+            return _set_alarms(many, _label(text), repeat, t)
     if clock:
         hour, minute = clock
+        if is_reminder and not is_alarm and not is_timer and not repeat:
+            hour = _nearest_hour(hour, minute, t)
         if is_alarm or (is_timer and not is_reminder):
             return _set_alarm(f"{hour:02d}:{minute:02d}", _label(text), repeat_days=repeat, when_text=t)
         return _reminder_at(hour, minute, _label(text), t, repeat)
@@ -580,6 +615,44 @@ def handle(text: str) -> str | None:
             return set_timer(duration / 60, label, kind="alarm")
         return set_timer(duration / 60, label, kind="reminder")
     return None
+
+
+_PART_OF_DAY = r"pagi|siang|sore|petang|malam|subuh|dini hari"
+
+
+def _many_clocks(t: str) -> list[tuple[int, int]]:
+    """"alarm jam 6 pagi dan 7 pagi", "alarm jam 5, 6 dan jam 7": every clock time, in order (23.24 on 18 Nov only 06.00 was set). A part of
+    the day said once counts for the times without one ("jam 6 dan 7 pagi"). [] unless every piece is a clock time: "alarm jam 6 dan matikan
+    lampu" is one alarm and another command."""
+    m = re.search(r"\b(?:jam|pukul)\s+(.+)$", t)
+    if not m:
+        return []
+    pieces = [p for p in re.split(r"\s*(?:,|\bdan\b|\bsama\b|&)\s*(?:(?:jam|pukul)\s+)?", m[1]) if p]
+    if len(pieces) < 2:
+        return []
+    said_part = next((p[0] for p in (re.search(rf"\b(?:{_PART_OF_DAY})\b", piece) for piece in pieces) if p), "")
+    clocks = []
+    for piece in pieces:
+        piece = re.sub(r"\s+(?:ya|dong|saja|aja|besok)$", "", piece.strip())
+        if len(piece.split()) > 5 or not re.match(rf"(?:setengah\s+)?(?:\d|{_NUM_WORDS})", piece):
+            return []
+        part = "" if re.search(rf"\b(?:{_PART_OF_DAY})\b", piece) else f" {said_part}" if said_part else ""
+        clock = parse_clock(f"jam {piece}{part}")
+        if not clock:
+            return []
+        clocks.append(clock)
+    return list(dict.fromkeys(clocks))
+
+
+def _set_alarms(clocks: list[tuple[int, int]], label: str, repeat, when_text: str) -> str:
+    items = [add("alarm", label, _next_on(repeat, h, mm, datetime.datetime.now()) if repeat else _day_offset(when_text, h, mm), repeat=repeat)
+             for h, mm in clocks]
+    names = [f"{h:02d}.{mm:02d}" for h, mm in clocks]
+    joined = ", ".join(names[:-1]) + " dan " + names[-1]
+    first = min(items, key=lambda i: i["due"])
+    rep = f" {_repeat_text(repeat)}" if repeat else ""
+    return (f"Alarm {joined}{rep} diset, {T}. Yang pertama berbunyi {_when_text(first['due'])}, "
+            f"{_fmt_left(first['due'] - time.time())} lagi.") + _awake_note(first)
 
 
 # ───────────────────────────── skills ─────────────────────────────
@@ -632,6 +705,9 @@ def _awake_note(item: dict) -> str:
     if item["due"] - time.time() < 3600 or _awake_told["day"] == today or not _on_battery_device():
         return ""
     _awake_told["day"] = today
+    import persona
+    if not persona.once("alarm_needs_laptop_awake", days=7):       # (once a week is enough: it was said with the first alarm of every day)
+        return ""
     return " Biarkan laptop tetap menyala ya; kalau laptopnya tidur, alarm tidak bisa berbunyi."
 
 
@@ -647,7 +723,7 @@ def _reminder_at(hour: int, minute: int, label: str, text: str, repeat=None) -> 
     due = _next_on(repeat, hour, minute, datetime.datetime.now()) if repeat else _day_offset(text, hour, minute)
     item = add("reminder", label or "pengingat", due, repeat=repeat)
     rep = f" {_repeat_text(repeat)}" if repeat else ""
-    return f"Baik, {T}. Saya ingatkan '{item['label']}' {_when_text(item['due'])}{rep}."
+    return f"Saya ingatkan '{item['label']}' {_when_text(item['due'])}{rep}, {T}."      # ("Baik. Pukul 20.00 ...": the "Baik" said nothing)
 
 
 def set_reminder_at(time_hhmm: str, message: str, date: str = "") -> str:
@@ -694,7 +770,8 @@ def list_timers() -> str:
     parts = []
     for i in items[:8]:
         name = {"timer": "Timer", "alarm": "Alarm", "reminder": "Pengingat", "action": ""}[i["kind"]]
-        what = f"{name} {i['label']}".strip() if i["kind"] != "action" else i["label"]
+        label = "" if (i.get("label") or "").strip().lower() in (name.lower(), "pengingat", "alarm", "timer") else i.get("label") or ""
+        what = f"{name} {label}".strip() if i["kind"] != "action" else i["label"]     # (a reminder without words is labelled "pengingat": "Pengingat pengingat", 10 Nov)
         if i["kind"] == "timer":
             parts.append(f"{what}: sisa {_fmt_left(i['due'] - time.time())}")
         else:
@@ -702,35 +779,146 @@ def list_timers() -> str:
     return "; ".join(parts) + f", {T}."
 
 
+_pending_cancel: dict = {}
+CANCEL_CHOICE_SECONDS = 35
+
+
+def _alarm_item_desc(i: dict) -> str:
+    kind_label = {"timer": "Timer", "alarm": "Alarm", "reminder": "Pengingat", "action": "Jadwal"}.get(i["kind"], i["kind"])
+    lbl = f" {i['label']}" if i.get("label") and i["label"].strip().lower() != kind_label.lower() else ""
+    if i["kind"] == "timer":
+        return f"{kind_label}{lbl} (sisa {_fmt_left(max(0, i['due'] - time.time()))})"
+    return f"{kind_label}{lbl} ({i['time'].replace(':', '.')})"
+
+
+def _cancel_selected(chosen: list[dict]) -> str:
+    removed = []
+    with _lock:
+        for i in chosen:
+            if i in _items:
+                _items.remove(i)
+                removed.append(i)
+    if not removed:
+        return f"Timer atau alarm tersebut sudah tidak aktif, {T}."
+    _changed()
+    for i in removed:
+        _note(i, "dibatalkan lewat perintah")
+    names = ", ".join((i["label"] or i["kind"]) + (f" ({i['time'].replace(':', '.')})" if i["kind"] == "alarm" else "")
+                      for i in removed[:3])
+    return f"{len(removed)} dibatalkan: {names}, {T}."
+
+
 def cancel_timers(keyword: str = "") -> str:
     """Cancel timers / alarms / reminders: keyword matches the label, the time ('06.00') or the kind
     ('alarm', 'timer'); empty = all ('batalkan semua timer', 'hapus alarm jam 6')."""
-    key = keyword.lower().strip()
+    raw_key = keyword.lower().strip()
+    has_all_word = bool(re.search(r"\b(?:semua|semuanya|seluruh|all)\b", raw_key))
+    try:
+        import system_control as sc
+        if sc._command_has_all():
+            has_all_word = True
+    except Exception:
+        pass
+    explicit_all = raw_key in ("", "semua", "semuanya", "all") or has_all_word
+    key = re.sub(r"\b(?:semua|semuanya|seluruh|all)\b", "", raw_key).strip()
+    # "matikan timer hari ini" looked for one called "hari ini" (13 Nov): a day says which ones, it is no name
+    day = None
+    spoken_day = re.search(r"\b(?:(?:untuk |yang |di )?hari ini|(?:untuk |yang )?besok|malam ini|nanti malam)\b", key)
+    if spoken_day:
+        today = datetime.date.today()
+        day = today + datetime.timedelta(days=1) if "besok" in spoken_day[0] else today
+        key = re.sub(r"\s+", " ", key.replace(spoken_day[0], " ")).strip()
     clock = parse_clock(key) if key else None
+    kind_words = {"timer": "timer", "alarm": "alarm", "pengingat": "reminder", "reminder": "reminder"}
+    key_parts = [p for p in re.split(r"\s*(?:,|\bdan\b|\bserta\b|\bsama\b|\batau\b)\s*", key) if p]
+    wanted_kinds = {kind_words[p] for p in key_parts} if key_parts and all(p in kind_words for p in key_parts) else set()
     with _lock:
         def matches(i):
+            if day and datetime.date.fromtimestamp(i["due"]) != day:
+                return False
             if not key or key in ("semua", "semuanya", "all"):
                 return True
             if clock and i["time"] == f"{clock[0]:02d}:{clock[1]:02d}":
                 return True
-            kind_words = {"timer": "timer", "alarm": "alarm", "pengingat": "reminder", "reminder": "reminder"}
-            if key in kind_words and i["kind"] == kind_words[key]:
-                return True
+            if wanted_kinds:
+                return i["kind"] in wanted_kinds
             return bool(i["label"]) and (key in i["label"].lower() or i["label"].lower() in key)
         targets = [i for i in _items if matches(i)]
-        for i in targets:
-            _items.remove(i)
+    if len(targets) > 1 and not explicit_all:
+        _pending_cancel.clear()
+        _pending_cancel.update(items=list(targets), at=time.time())
+        choices = ", ".join(f"{idx}. {_alarm_item_desc(i)}" for idx, i in enumerate(targets[:5], 1))
+        return f"Ada {len(targets)} timer/alarm yang cocok, {T}: {choices}. Mau batalkan yang mana, atau semuanya?"
     if targets:
-        _changed()
-        for i in targets:
-            _note(i, "dibatalkan lewat perintah")
-        names = ", ".join((i["label"] or i["kind"]) + (f" ({i['time'].replace(':', '.')})" if i["kind"] == "alarm" else "")
-                          for i in targets[:3])
-        return f"{len(targets)} dibatalkan: {names}, {T}."
-    if key in ("", "semua", "semuanya", "all", "timer", "alarm", "pengingat", "reminder"):
-        what = {"timer": "timer", "alarm": "alarm", "pengingat": "pengingat", "reminder": "pengingat"}.get(key, "timer atau alarm")
+        _pending_cancel.clear()
+        return _cancel_selected(targets)
+    if _ringing and (raw_key in ("", "semua", "semuanya", "all") or wanted_kinds):
+        return stop_alarm()
+    if key in ("", "semua", "semuanya", "all") or wanted_kinds:
+        if wanted_kinds:
+            what = " dan ".join(lbl for k, lbl in (("reminder", "pengingat"), ("alarm", "alarm"), ("timer", "timer")) if k in wanted_kinds)
+        else:
+            what = "timer atau alarm"
+        if wanted_kinds:
+            with _lock:
+                others = [i for i in _items if i.get("kind") in ("timer", "alarm", "reminder")]
+            if others:
+                _pending_cancel.clear()
+                _pending_cancel.update(items=list(others), at=time.time())
+                if len(others) == 1:
+                    return f"Tidak ada {what} yang sedang berjalan, {T}, tetapi ada {_alarm_item_desc(others[0])}. Mau dibatalkan?"
+                shown = ", ".join(f"{idx}. {_alarm_item_desc(i)}" for idx, i in enumerate(others[:5], 1))
+                return f"Tidak ada {what} yang sedang berjalan, {T}, tetapi ada {shown}. Mau batalkan yang mana, atau semuanya?"
         return f"Tidak ada {what} yang sedang berjalan, {T}."
     return f"Tidak ada timer atau alarm yang cocok dengan '{keyword}', {T}."
+
+
+def answer_which_alarm(cmd: str) -> str | None:
+    """Handle user's reply to 'Ada N timer/alarm yang cocok... Mau batalkan yang mana, atau semuanya?'."""
+    if not _pending_cancel:
+        return None
+    if time.time() - _pending_cancel.get("at", 0) > CANCEL_CHOICE_SECONDS:
+        _pending_cancel.clear()
+        return None
+    t = cmd.lower().strip(" .,!?")
+    items = _pending_cancel.get("items") or []
+    if not items:
+        _pending_cancel.clear()
+        return None
+    if re.fullmatch(r"(?:batal|gak jadi|nggak jadi|tidak jadi|jangan|biarkan(?: saja)?|tidak|nggak|enggak|gak)", t):
+        _pending_cancel.clear()
+        return f"Baik, {T}, tidak jadi dibatalkan."
+    if len(items) == 1 and re.fullmatch(r"(?:ya|iya|iyah|yap|boleh|oke|ok|silakan|batalkan|matikan|hapus)(?: (?:saja|aja|itu|dong|ya))*", t):
+        _pending_cancel.clear()
+        return _cancel_selected(items)
+    if re.fullmatch(r"(?:batalkan |hapus |matikan )?(?:semua|semuanya|keduanya|seluruhnya|semua saja|semuanya saja)", t):
+        _pending_cancel.clear()
+        return _cancel_selected(items)
+    idx = None
+    try:
+        import window_manager
+        if hasattr(window_manager, "parse_choice_index"):
+            idx = window_manager.parse_choice_index(t, len(items))
+    except Exception:
+        pass
+    if idx is not None:
+        _pending_cancel.clear()
+        return _cancel_selected([items[idx]])
+    clock = parse_clock(t)
+    if clock:
+        by_clock = [i for i in items if i.get("time") == f"{clock[0]:02d}:{clock[1]:02d}"]
+        if by_clock:
+            _pending_cancel.clear()
+            return _cancel_selected(by_clock)
+    cleaned = re.sub(r"^(?:yang|tolong|coba|batalkan|hapus|matikan|alarm|timer|pengingat)\s+", "", t).strip()
+    if cleaned:
+        by_label = [i for i in items if (i.get("label") and (cleaned in i["label"].lower() or i["label"].lower() in cleaned))
+                    or cleaned == i.get("kind")]
+        if by_label:
+            _pending_cancel.clear()
+            return _cancel_selected(by_label)
+    _pending_cancel.clear()
+    return None
 
 
 UNDO_SECONDS = 120

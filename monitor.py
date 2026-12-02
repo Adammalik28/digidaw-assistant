@@ -18,9 +18,111 @@ RAM_REPEAT_AFTER = 3600     # the same memory warning is repeated at most hourly
 RAM_WORSE_BY = 3            # ...unless memory use climbed this many points since the last warning
 RAM_CALM = 85               # below this the memory warning is reset
 FAN_WARM_FOR = 40           # that warm for this long (a moment of work doesn't change the fan)
+# A fan set low by hand that isn't enough is raised a step at a time, each after FAN_WARM_FOR more of the warmth; automatic only after the last
+# step. Straight to automatic, the fan went from 5 percent to full at once with the CPU already at 83-94 degrees: 14 times by 11 Nov
+FAN_STEPS = (35, 55)
+FAN_AUTO_CELSIUS = 90       # this hot with the fan at the last step: automatic
+
+
+def fan_step(warm: float, target: float | None):
+    """What to do with a fan set by hand while the CPU stays warm: ("up", percent), ("auto", None), or None (not set by hand)."""
+    if target is None:
+        return None
+    step = next((s for s in FAN_STEPS if s > target + 1), None)
+    if step is None:
+        return ("auto", None) if warm >= FAN_AUTO_CELSIUS or target < FAN_STEPS[-1] else None
+    return "up", step
+
+
+def steady_cpu_temperature(reads: int = 3, gap: float = 0.5) -> float | None:
+    """The lowest of a few readings: the level the CPU stays at. One reading catches a second of boost (90 degrees, back to 50 the next
+    second, measured 11 Nov), and the fan was changed for that."""
+    seen = []
+    for i in range(reads):
+        if i:
+            time.sleep(gap)
+        value = system_control.temperatures(gpu=False).get("cpu")
+        if value:
+            seen.append(value)
+    return min(seen) if seen else None
 HOT_FOR = 60                # the CPU has to stay at config.HEAT_ALERT_CELSIUS this long (a short peak is normal)...
 HOT_COOLDOWN = 1800         # ...and the warning is repeated at most every half hour
 MAX_ESTIMATE_HOURS = 12     # longer battery estimates are noise (right after unplugging): not said
+BT_OFFER_COOLDOWN = 900     # at most once per 15 min when Bluetooth earbuds/headphones connect
+_bt_state = {"initialized": False, "sink": "", "last_offer": 0.0}
+
+
+def _connected_bt_audio() -> tuple[str, str] | None:
+    """Return (sink_name, friendly_device_label) when a PipeWire/PulseAudio Bluetooth sink is active, else None."""
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return None
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("pactl"):
+        return None
+    try:
+        out = subprocess.run(["pactl", "-f", "json", "list", "sinks"], capture_output=True, text=True, timeout=2)
+        sinks = json.loads(out.stdout or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    for sink in sinks:
+        name = str(sink.get("name") or "")
+        if name.startswith("bluez_output."):
+            props = sink.get("properties") or {}
+            label = str(props.get("device.alias") or props.get("device.description") or sink.get("description") or "Headset Bluetooth").strip()
+            return name, label
+    return None
+
+
+def check_bluetooth_trigger(announce, current_bt="AUTO", state: dict | None = None) -> bool:
+    """When a Bluetooth audio sink newly connects while the user is present and no media plays, offer to resume music."""
+    st = _bt_state if state is None else state
+    bt = _connected_bt_audio() if current_bt == "AUTO" else current_bt
+    sink_id, label = bt if bt else ("", "")
+    if not st.get("initialized"):
+        st["initialized"] = True
+        st["sink"] = sink_id
+        return False
+    prev = st.get("sink", "")
+    st["sink"] = sink_id
+    if not sink_id or sink_id == prev:
+        return False
+    now = time.time()
+    if now - st.get("last_offer", 0.0) < BT_OFFER_COOLDOWN:
+        return False
+    try:
+        import habits
+        import media
+        import persona
+        import presence
+        import safety
+        import sleep_assistant
+        if presence.is_away() or presence.busy_reason() or sleep_assistant.asleep() or safety.has_pending():
+            return False
+        snap = media.snapshot()
+        if snap.get("playing"):
+            return False
+        has_music = bool(snap.get("title") or media._last_query() or habits.favourites("music"))
+        if not has_music:
+            return False
+        asking = persona._pronouns(f"{label} tersambung, {T}. Mau sekalian saya lanjutkan musiknya?")
+        decline = lambda: persona._pick([f"Baik, {T}.", f"Oke, tidak usah dulu, {T}."])
+
+        def _resume_or_fav():
+            if snap.get("title") or media._last_query():
+                return media.media_control("play")
+            favs = habits.favourites("music")
+            return media.play_youtube(favs[0], mix=True) if favs else media.media_control("play")
+
+        safety.guard(f"melanjutkan musik di {label}", _resume_or_fav, always=True, asking=asking, on_cancel=decline)
+        if announce(asking, "info", listen=config.FOLLOWUP_SECONDS, push=False):
+            st["last_offer"] = now
+            return True
+        safety.cancel()
+    except Exception:
+        pass
+    return False
 
 
 def start(announce):
@@ -107,11 +209,21 @@ def _loop(announce):
                 announce(f"{T}, CPU bekerja {cpu:.0f} persen lebih dari satu menit. "
                          f"Penyebab terbesar: {_top_process('cpu')}.", "warning")
 
-            warm = config.FAN_SAFE_CELSIUS and system_control.temperatures(gpu=False).get("cpu")
+            warm = config.FAN_SAFE_CELSIUS and steady_cpu_temperature()
             fan_warm = fan_warm + 1 if warm and warm >= config.FAN_SAFE_CELSIUS else 0
-            if fan_warm * config.MONITOR_INTERVAL >= FAN_WARM_FOR and pc_control.fan_is_manual():
-                pc_control.fan_speed(auto=True)
-                announce(f"{T}, CPU sudah {warm:.0f} derajat dan kipas sedang pelan, jadi kipas saya kembalikan ke otomatis.", "warning")
+            if fan_warm * config.MONITOR_INTERVAL >= FAN_WARM_FOR:
+                target = pc_control.fan_target()
+                step = fan_step(warm, target)
+                if step:
+                    fan_warm = 0                     # the next step only after as long again
+                if step and step[0] == "up":
+                    pc_control.fan_speed(step[1])
+                    print(f"[kipas] CPU {warm:.0f} derajat dengan kipas {target:.0f} persen: dinaikkan ke {step[1]} persen")
+                    if target < FAN_STEPS[0]:        # said once, at the first step; the rest goes on quietly
+                        announce(f"{T}, CPU sudah {warm:.0f} derajat, jadi kipasnya saya naikkan pelan-pelan ke {step[1]} persen.", "info")
+                elif step:
+                    pc_control.fan_speed(auto=True)
+                    announce(f"{T}, CPU masih {warm:.0f} derajat walau kipas {target:.0f} persen, jadi kipas saya kembalikan ke otomatis.", "warning")
 
             heat = config.HEAT_ALERT_CELSIUS and system_control.temperatures(gpu=False).get("cpu")
             cpu_hot = cpu_hot + 1 if heat and heat >= config.HEAT_ALERT_CELSIUS else 0
@@ -131,6 +243,8 @@ def _loop(announce):
                          f"Pemakai terbesar: {_top_process('ram')}.", "warning")
 
             local_llm.tidy_runner()
+            local_llm.maybe_manage_vram()
+            check_bluetooth_trigger(announce)
 
             if not disk_alerted:
                 free_gb = psutil.disk_usage(oscompat.system_disk()).free / 1024 ** 3

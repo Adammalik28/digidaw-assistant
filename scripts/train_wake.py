@@ -180,22 +180,28 @@ def _at_own_level(clip, noise, end_gap):
     return window
 
 
-def personal(takes_file):
+def personal(takes_file, adapt_file=None):
     """Learn the user's voice. Every fourth call is kept out to see how well it works on takes it hasn't seen."""
     takes = np.load(takes_file)
     room = takes["room"].astype(np.float32)
     calls = [trim(takes[k].astype(np.float32)) for k in sorted(k for k in takes.files if k.startswith("call"))]
     others = [takes[k].astype(np.float32) for k in sorted(k for k in takes.files if k.startswith("other"))]
+    extra_pos, extra_neg = [], []
+    if adapt_file and os.path.exists(adapt_file):
+        adapt = np.load(adapt_file)
+        extra_pos = [trim(adapt[k].astype(np.float32)) for k in sorted(k for k in adapt.files if k.startswith("pos_"))]
+        extra_neg = [adapt[k].astype(np.float32) for k in sorted(k for k in adapt.files if k.startswith("neg_"))]
     if len(room) < WINDOW:
         room = np.resize(room, WINDOW * 2)
     features = AudioFeatures(inference_framework="onnx", ncpu=2)
     base = np.load(f"{MODEL_DIR}/train_set.npz")
     held = calls[::4]
-    learn = [c for i, c in enumerate(calls) if i % 4]
+    learn = [c for i, c in enumerate(calls) if i % 4] + extra_pos
 
     def fit(clips):
-        pos = [_at_own_level(c, room, rng.uniform(0.0, 0.3)) for c in clips for _ in range(60)]
-        neg = [_at_own_level(c, room, rng.uniform(0.0, 0.5)) for c in others for _ in range(40)] + [room_of(room) for _ in range(400)]
+        pos = [_at_own_level(c, room, rng.uniform(0.0, 0.3)) for c in clips for _ in range(40 if extra_pos else 60)]
+        neg_clips = others + extra_neg
+        neg = [_at_own_level(c, room, rng.uniform(0.0, 0.5)) for c in neg_clips for _ in range(35)] + [room_of(room) for _ in range(400)]
         x = np.vstack([base["pos"].astype(np.float32), embed(pos, features), base["neg"].astype(np.float32), embed(neg, features)])
         y = np.concatenate([np.ones(len(base["pos"]) + len(pos)), np.zeros(len(base["neg"]) + len(neg))])
         net = MLPClassifier(hidden_layer_sizes=(128, 32), alpha=1e-3, batch_size=256, max_iter=60, early_stopping=True, random_state=7)
@@ -205,13 +211,13 @@ def personal(takes_file):
     seen = [float(net.predict_proba(embed([_at_own_level(c, room, gap) for gap in (0.05, 0.15, 0.25)], features))[:, 1].max()) for c in held]
     wrong = [float(net.predict_proba(embed([_at_own_level(c, room, gap) for gap in (0.05, 0.25)], features))[:, 1].max()) for c in others]
     threshold = float(np.clip(min(seen) * 0.9, 0.5, 0.9)) if seen else 0.9
-    net = fit(calls)
+    net = fit(calls + extra_pos)
     save(net, f"{MODEL_DIR}/digidaw_personal.npz", threshold)
     print(json.dumps({"held": sum(s >= threshold for s in seen), "of": len(seen), "wrong": sum(w >= threshold for w in wrong), "others": len(wrong), "threshold": round(threshold, 2)}))
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--personal":
-        personal(sys.argv[2])
+        personal(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     else:
         main(*sys.argv[1:])

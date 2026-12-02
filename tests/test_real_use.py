@@ -23,6 +23,7 @@ import linux_desktop as ld
 import media
 import metrics
 import pc_control
+import persona
 import project_builder
 import screen_agent
 import system_control
@@ -35,6 +36,7 @@ metrics.timing = lambda *a, **k: None
 core.media.duck = lambda: None
 core.tts.prewarm = lambda: None
 config.STREAM_REPLIES = False
+config.PERSONA_REMARKS = False
 config.WEEKLY_SCHEDULE_FILE = config.BASE_DIR / "tests" / "tidak-ada-jadwal.tsv"
 agenda.STATE_FILE = Path(tempfile.mkdtemp()) / "agenda.json"
 alarms.STATE_FILE = Path(tempfile.mkdtemp()) / "alarms.json"     # (never the real one: a timer of the user's was in it when this test first ran)
@@ -207,9 +209,10 @@ def test_music_words():
 
 def test_previous_song():
     calls = []
-    real = media._yt_status, media._yt_js, media.play_youtube, list(media._played)
+    real = media._yt_status, media._yt_js, media.play_youtube, list(media._played), media._smtc
     media.play_youtube = lambda query, mix=False: f"Memutar {query}"
     media._yt_js = lambda script, await_promise=False: calls.append(script) or True
+    media._smtc = lambda *a, **kw: []
     try:
         media._yt_status = lambda: {"paused": True}
         assert "Melanjutkan" in media.media_control("previous")          # paused: that one
@@ -220,7 +223,7 @@ def test_previous_song():
         media._played[:] = ["arctic monkeys 505"]
         assert media.media_control("previous") == "Memutar arctic monkeys 505"      # the player was closed: what it was playing
     finally:
-        media._yt_status, media._yt_js, media.play_youtube = real[:3]
+        media._yt_status, media._yt_js, media.play_youtube, media._smtc = real[0], real[1], real[2], real[4]
         media._played[:] = real[3]
 
 
@@ -310,7 +313,7 @@ def test_closing_words():
             c.armed_until = time.time() + 5
             spoken.clear()
             c.on_heard(word, time.time(), time.time())
-            assert spoken == [reply], (word, spoken)
+            assert len(spoken) == 1 and spoken[0] in persona.variants(reply, tries=40) + [persona._add_title(v) for v in persona.variants(reply, tries=40)], (word, spoken)
     finally:
         core.tts.speak, core.chime = real_speak, real_chime
 

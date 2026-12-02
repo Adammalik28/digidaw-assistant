@@ -191,13 +191,32 @@ def briefing_line() -> str:
     return day_sentence(datetime.date.today()) if on_date(datetime.date.today(), classes_only=True) else ""
 
 
+def _rain_hint_soon() -> str:
+    """Quick cached rain check (never blocks on network) for upcoming classes."""
+    try:
+        import weather
+        data = weather._cache.get("data")
+        if not data or time.time() - weather._cache.get("at", 0) > 3600:
+            return ""
+        if weather._raining(data):
+            return " Di luar sedang hujan, jangan lupa payung."
+        now_w = weather._local_now(data)
+        first = weather._first_rain(data, now_w, now_w + datetime.timedelta(hours=2), chance=weather.RAIN_CHANCE)
+        if first:
+            return " Sebentar lagi berpeluang hujan, siapkan payung."
+    except Exception:
+        pass
+    return ""
+
+
 def due_reminders(said: set) -> list[tuple[str, str]]:
-    """(key, sentence) for the items starting within WEEKLY_REMIND_MINUTES and not announced yet."""
-    minutes = config.WEEKLY_REMIND_MINUTES
+    """(key, sentence) for the items starting within WEEKLY_REMIND_MINUTES (default 15m) and not announced yet."""
+    minutes = getattr(config, "WEEKLY_REMIND_MINUTES", 15) or 15
     if minutes <= 0:
         return []
     now = datetime.datetime.now()
     out = []
+    rain = _rain_hint_soon()
     for item in on_date(now.date()):
         if item["urgency"] == "low" or not QUIET_HOURS[0] <= int(item["time"][:2]) < QUIET_HOURS[1]:
             continue
@@ -205,7 +224,8 @@ def due_reminders(said: set) -> list[tuple[str, str]]:
         key = f"weekly|{item['id']}|{now.date().isoformat()}"
         if 0 < left <= minutes and key not in said:
             what = f"kuliah {_said(item)}" if item["is_class"] else _said(item)
-            out.append((key, f"{T}, {max(1, round(left))} menit lagi {what}."))
+            tail = rain if item["is_class"] else ""
+            out.append((key, f"{T}, {max(1, round(left))} menit lagi {what}.{tail}"))
     return out
 
 

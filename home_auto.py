@@ -37,9 +37,18 @@ FALLBACK_PLACE = (-6.2, 106.8)       # Jakarta, when the weather city is unknown
 STATE_FILE = config.LOG_DIR / "home_auto.json"
 
 _lock = threading.Lock()
-_away = {"dimmed_at": 0.0, "brightness": None, "looked_at": 0.0}
+_away = {"dimmed_at": 0.0, "brightness": None, "looked_at": 0.0, "idle_turned_off": False, "saved_state": None, "asked": False}
+_lamp_restored_info = {"restored": False, "at": 0.0}
 AWAY_LOOK_EVERY = 300                # while away with the lamp off, its state is looked at only this often
 _started = False
+
+
+def lamp_was_restored(within_seconds: float = 60) -> bool:
+    """True if the lamp was just turned back on because the user returned."""
+    if _lamp_restored_info["restored"] and time.time() - _lamp_restored_info["at"] <= within_seconds:
+        _lamp_restored_info["restored"] = False
+        return True
+    return False
 
 
 # ───────────────────────────── the sun ─────────────────────────────
@@ -153,9 +162,26 @@ def check(now: datetime.datetime | None = None):
                     and not _user_changed_recently():
                 if not smarthome.set_state(brightness=config.LAMP_NIGHT_BRIGHTNESS, warmth=0):
                     _say(f"Sudah malam, {T}. Lampu saya redupkan supaya lebih nyaman.")
-        # 3. away a long time: dimmed until the user is back
+        # 3. away a long time:
+        idle_off_mins = getattr(config, "LAMP_IDLE_OFF_MINUTES", 120)
+        # A. idle >= config.LAMP_IDLE_OFF_MINUTES: turn the lamp off completely
+        if idle_off_mins and not _away["idle_turned_off"] \
+                and presence.away_for() >= idle_off_mins * 60 \
+                and presence.room_quiet_for() >= idle_off_mins * 60 \
+                and not presence._media_playing():
+            s = smarthome.state(fresh=True)
+            if s and s.get("on"):
+                saved = dict(s)
+                if _away["dimmed_at"] and _away["brightness"]:
+                    saved["brightness"] = _away["brightness"]      # (dimmed at 30 minutes: back at 10 percent instead of what it had, 11 Nov)
+                _away.update(idle_turned_off=True, saved_state=saved)
+                smarthome.lamp_power(on=False)
+                print(f"[home_auto] tidak aktif > {idle_off_mins} menit: lampu otomatis dimatikan.")
+
+        # B. dimmed while away long (config.LAMP_AWAY_MINUTES)
         minutes = config.LAMP_AWAY_MINUTES
-        if minutes and not _away["dimmed_at"] and presence.away_for() >= minutes * 60 \
+        if minutes and not _away["dimmed_at"] and not _away["idle_turned_off"] \
+                and presence.away_for() >= minutes * 60 \
                 and presence.room_quiet_for() >= minutes * 60 \
                 and time.time() - _away["looked_at"] >= AWAY_LOOK_EVERY:
             _away["looked_at"] = time.time()
@@ -172,10 +198,26 @@ def _evening_brightness(now: datetime.datetime) -> int:
 
 def on_return(seconds: float, how: str, media_played: bool, left_at: float, now: datetime.datetime | None = None):
     """presence.py: the user is back after being away."""
-    if not config.LAMP_AUTO or not smarthome.has_lamps():
-        return
+    if not smarthome.has_lamps() or not config.LAMP_AUTO and not _away.get("asked"):
+        return                               # (switched off because the user said they were going: back on even with the automations off)
     now = now or datetime.datetime.now()
     with _lock:
+        if _away.get("idle_turned_off"):
+            saved, asked = _away.get("saved_state") or {}, _away.get("asked")
+            _away.update(idle_turned_off=False, saved_state=None, dimmed_at=0.0, brightness=None, looked_at=0.0, asked=False)
+            _lamp_restored_info.update(restored=True, at=time.time())
+            night = config.LAMP_NIGHT_HOUR
+            # (switched off because the user said they were going: back exactly as it was, at any hour)
+            is_late_night = not asked and ((night and now.hour >= night) or now.hour < 5)
+            if is_late_night:
+                smarthome.set_state(on=True, brightness=config.LAMP_NIGHT_BRIGHTNESS, warmth=0)
+            elif saved.get("brightness"):
+                smarthome.set_state(on=True, brightness=saved.get("brightness"))
+            else:
+                smarthome.lamp_power(on=True)
+            print("[home_auto] pengguna kembali: lampu otomatis dinyalakan kembali.")
+            return
+
         dimmed_at, before = _away["dimmed_at"], _away["brightness"]
         _away.update(dimmed_at=0.0, brightness=None, looked_at=0.0)
         if dimmed_at:
@@ -189,6 +231,23 @@ def on_return(seconds: float, how: str, media_played: bool, left_at: float, now:
         s = smarthome.state(fresh=True)
         if s and s.get("online") and not s.get("on"):
             smarthome.set_state(brightness=_evening_brightness(now), warmth=0)
+
+
+def off_until_back() -> bool:
+    """The user said they are going out (assist.leaving): the lamp goes off now and comes back as it was when they return, the same
+    way as after a long absence. False when it was off already or there is no lamp."""
+    if not smarthome.has_lamps():
+        return False
+    with _lock:
+        s = smarthome.state(fresh=True)
+        if not s or not s.get("on"):
+            return False
+        _away.update(idle_turned_off=True, saved_state=dict(s), dimmed_at=0.0, brightness=None, asked=True)
+        if smarthome.set_state(on=False):
+            _away.update(idle_turned_off=False, saved_state=None, asked=False)
+            return False
+        print("[home_auto] pengguna pamit: lampu dimatikan sampai kembali.")
+        return True
 
 
 def on_alarm(kind: str):
@@ -219,7 +278,8 @@ def start():
         return
     _started = True
     presence.on_return(on_return)
-    threading.Thread(target=_loop, daemon=True, name="home-auto").start()
+    import scheduler
+    scheduler.every("home-auto", CHECK_EVERY, check, initial_delay=0.5, async_io=True)
 
 
 AI_TOOLS = [sun_today]

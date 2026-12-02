@@ -43,22 +43,9 @@ else:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
 
-# a native crash (in a DLL) should leave a trace in the log instead of Digidaw silently disappearing
+# a native crash (in a C library) should leave a trace in the log instead of Digidaw silently disappearing
 import faulthandler
 faulthandler.enable(file=sys.stderr, all_threads=True)
-
-# The winrt package ships an old MSVCP140.dll (14.29). If it loads first, Whisper's ctranslate2 (built
-# with a newer compiler) crashes the whole process. Load Windows' own, newer runtime first so every
-# module shares it.
-if os.name == "nt":
-    import ctypes
-    for _dll in ("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
-        _path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", _dll)
-        if os.path.exists(_path):
-            try:
-                ctypes.WinDLL(_path)
-            except OSError:
-                pass
 
 import config
 import storage
@@ -109,7 +96,7 @@ def _wait_for_audio(limit: float = 25.0):
     (or hang). Wait for it a little."""
     import shutil
     import subprocess
-    if oscompat.IS_WINDOWS or not shutil.which("pactl"):
+    if not shutil.which("pactl"):
         return
     deadline = time.time() + limit
     while time.time() < deadline:
@@ -130,13 +117,12 @@ try:
 except Exception:
     pass
 import tts
-if not oscompat.IS_WINDOWS:
-    # `import tts` started pygame/SDL, which swallows SIGTERM. Until main() installs the real handler,
-    # a stop request during start-up must still end the process, even while it is stuck inside C code
-    # (an audio device that doesn't answer): the kernel's default action does that, a Python handler can't.
-    import signal
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+# `import tts` started pygame/SDL, which swallows SIGTERM. Until main() installs the real handler,
+# a stop request during start-up must still end the process, even while it is stuck inside C code
+# (an audio device that doesn't answer): the kernel's default action does that, a Python handler can't.
+import signal
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 import stt
 import brain
 import llm
@@ -153,6 +139,8 @@ import screen_context
 import generator
 import alarms
 import sysadmin
+import web_agent
+import morning_report
 import agenda
 import antigravity_analysis
 import presence
@@ -180,19 +168,14 @@ DEPENDENCIES = {
     "PIL": "Pillow", "pyperclip": "pyperclip", "edge_tts": "edge-tts", "gtts": "gTTS", "websockets": "websockets",
     "google.genai": "google-genai", "webrtcvad": "webrtcvad-wheels",
 }
-if oscompat.IS_WINDOWS:
-    DEPENDENCIES.update({"pyautogui": "pyautogui", "pycaw": "pycaw", "win32gui": "pywin32",
-                         "winrt.windows.media.control": "winrt-Windows.Media.Control"})
-SETUP_SCRIPT = "setup_digidaw.bat" if oscompat.IS_WINDOWS else "setup_digidaw.sh"
-# Linux desktop tools Digidaw drives (pacman package names)
+SETUP_SCRIPT = "setup_digidaw.sh"
+# Arch Linux desktop tools Digidaw drives (pacman package names)
 LINUX_TOOLS = {"hyprctl": "hyprland", "wpctl": "wireplumber", "pactl": "libpulse", "playerctl": "playerctl",
                "wl-copy": "wl-clipboard", "grim": "grim", "xdg-open": "xdg-utils", "notify-send": "libnotify",
                "brightnessctl": "brightnessctl", "gio": "glib2"}
 
 
 def missing_tools() -> list[str]:
-    if oscompat.IS_WINDOWS:
-        return []
     import shutil
     return sorted({package for tool, package in LINUX_TOOLS.items() if not shutil.which(tool)})
 
@@ -218,10 +201,13 @@ def print_dashboard(voice_enabled: bool, hud_ok: bool, hotkey_ok: bool, missing:
     table.add_column("Subsystem", style="cyan", width=26)
     table.add_column("Status", width=58)
 
-    voice_desc = {"edge": f"Edge Neural ({config.EDGE_VOICE_ID.split('-')[2].removesuffix('Neural')} / "
+    voice_desc = {"edge": f"Online — Edge Neural ({config.EDGE_VOICE_ID.split('-')[2].removesuffix('Neural')} / "
                           f"{config.EDGE_VOICE_EN.split('-')[2].removesuffix('Neural')})",
-                  "gtts": "Google TTS", "sapi": "Windows SAPI (offline)"}.get(config.TTS_ENGINE, config.TTS_ENGINE)
-    table.add_row("Voice Synthesis (TTS)", f"[green]Online — {voice_desc}[/green]")
+                  "piper": "Offline — Piper Neural (100% Lokal ID/EN)",
+                  "gtts": "Online — Google TTS",
+                  "sapi": "Offline — espeak-ng",
+                  "espeak": "Offline — espeak-ng"}.get(config.TTS_ENGINE, config.TTS_ENGINE)
+    table.add_row("Voice Synthesis (TTS)", f"[green]{voice_desc}[/green]")
 
     if voice_enabled:
         wake = "wake word \"Digidaw\"" if config.REQUIRE_WAKE_WORD else "selalu mendengar"
@@ -236,20 +222,19 @@ def print_dashboard(voice_enabled: bool, hud_ok: bool, hotkey_ok: bool, missing:
     if hotkey_ok:
         table.add_row("Hotkeys", f"[green]{config.PUSH_TO_TALK_HOTKEY.upper()} bicara · "
                                  f"{config.SHOW_HUD_HOTKEY.upper()} tampilkan HUD[/green]")
-    elif not oscompat.IS_WINDOWS:
+    else:
         table.add_row("Hotkeys", "[yellow]Tidak aktif (butuh Hyprland)[/yellow]")
     table.add_row("System Automation", f"[green]Full Access ({len(brain.TOOLS)} skills)[/green]")
     exe = "firefox (BiDi)" if media._firefox() else media.browser_exe()
-    sessions = "Windows Media Session" if oscompat.IS_WINDOWS else "MPRIS (playerctl)"
-    table.add_row("Media Engine", f"[green]YouTube autoplay via {os.path.basename(exe)} + {sessions}[/green]"
+    table.add_row("Media Engine", f"[green]YouTube autoplay via {os.path.basename(exe)} + MPRIS (playerctl)[/green]"
                   if exe else "[yellow]Chrome/Edge/Brave tidak ditemukan (YouTube dibuka biasa)[/yellow]")
     gemini_status = ("[green]Connected (Agent Mode · vision · web search)[/green]" if config.GEMINI_API_KEY
                      else "[yellow]Awaiting Key (Local Mode Active)[/yellow]")
     table.add_row("Neural Core (Gemini AI)", gemini_status)
     import local_llm
     if config.BRAIN_MODE != "gemini":
-        local_llm.warm_up(brain._local_system_prompt(offline=False), [lambda: brain.local_router.pick("halo"),
-                                                                     lambda: brain._local_talk("halo", False)])
+        local_llm.warm_up(brain._local_system_prompt(offline=False), [lambda: brain._local_talk("halo", False),
+                                                                     lambda: brain.local_router.pick("halo")])
         table.add_row("Local Brain (Ollama)", f"[green]{config.LOCAL_MODEL} · mode {config.BRAIN_MODE}[/green]"
                       if local_llm.available(refresh=True)
                       else f"[yellow]Tidak aktif: {local_llm.status_reason()} (semua lewat Gemini)[/yellow]")
@@ -340,7 +325,7 @@ def _first_start_today() -> bool:
         return False
     try:
         config.LOG_DIR.mkdir(exist_ok=True)
-        storage.save_json(state_file, {"last_briefing": today})
+        storage.save_json(state_file, {"last_briefing": today}, mode=storage.PRIVATE)
     except OSError:
         pass
     return True
@@ -361,11 +346,15 @@ def _speak_startup_briefing():
     tts.speak(text)
 
 
+_later_seq = 0
+
+
 def _later(seconds: float, fn):
-    """Run fn once after a while, on a daemon thread (a plain Timer would keep a stopping Digidaw waiting for it)."""
-    timer = threading.Timer(seconds, fn)
-    timer.daemon = True
-    timer.start()
+    """Run fn once after a while via the central monotonic scheduler."""
+    global _later_seq
+    _later_seq += 1
+    import scheduler
+    scheduler.once(f"later-{_later_seq}", seconds, fn, async_io=True)
 
 
 def _systemd_unit(cgroup: str | None = None) -> str:
@@ -387,18 +376,12 @@ def _systemd_unit(cgroup: str | None = None) -> str:
 def _relaunch():
     """Start a fresh copy of Digidaw (used by "Restart" in the Control Panel)."""
     exe = sys.executable
-    if NO_CONSOLE and exe.lower().endswith("python.exe"):
-        exe = exe[:-len("python.exe")] + "pythonw.exe"
     args = [a for a in sys.argv[1:] if a not in ("--restarted", "--background")] + ["--restarted"]
     # (the new copy sets its own OMP_NUM_THREADS / RES_OPTIONS again: inherited, it would take them for the user's
     # own and pass them on to every program it opens)
-    if oscompat.IS_WINDOWS:
-        subprocess.Popen([exe, os.path.join(BASE, "main.py"), *args], cwd=BASE, env=oscompat.user_env(),
-                         creationflags=subprocess.DETACHED_PROCESS if NO_CONSOLE else subprocess.CREATE_NEW_CONSOLE)
-        return
     unit = _systemd_unit()
-    if unit:                # started by systemd (autostart): let it restart the unit, so a later crash is restarted too
-        subprocess.Popen(["systemctl", "--user", "restart", unit], **oscompat.detached())
+    if unit:                # started by systemd (autostart): --no-block exits immediately so systemctl is never left in the cgroup
+        subprocess.Popen(["systemctl", "--user", "--no-block", "restart", unit], **oscompat.detached())
         return
     import shlex
     import linux_desktop
@@ -413,6 +396,15 @@ def _relaunch():
 
 def main(args=ARGS):
     dnscache.warm()         # the hosts every command needs (speech, voice, AI) looked up before the first one
+    if not args.text and not stt.is_mic_working():
+        # Right after login, PipeWire / WirePlumber may still be exposing the sound card for a few seconds:
+        # retry briefly so Digidaw never boots into microphone-off mode permanently.
+        for _ in range(12):
+            time.sleep(0.5)
+            with stt._device_scan_quiet():
+                stt.stt_engine._init_microphone()
+            if stt.is_mic_working():
+                break
     voice_enabled = not args.text and stt.is_mic_working()
     media.start_monitor()   # keeps the "what's playing" snapshot fresh without ever blocking
     core = DigidawCore(voice_enabled)
@@ -423,12 +415,15 @@ def main(args=ARGS):
     generator.ANNOUNCE = core.announce
     _later(15, generator.recover)       # a job cut off by the restart: said, not waited for forever
     alarms.ANNOUNCE = core.announce
+    web_agent.ANNOUNCE = core.announce
+    morning_report.start()
     sysadmin.ANNOUNCE = core.announce
     agenda.ANNOUNCE = core.announce
     antigravity_analysis.ANNOUNCE = core.announce
     notifications.ANNOUNCE = core.announce
     weather.ANNOUNCE = core.announce
     presence.on_return(core.welcome_back)
+    presence.on_return(__import__("local_llm").on_user_return)
     alarms.start()
     sysadmin.start()
     agenda.start()
@@ -455,20 +450,23 @@ def main(args=ARGS):
     threading.Thread(target=system_control._start_apps, daemon=True, name="start-apps").start()   # warm the app list
     if config.DUCK_MEDIA:
         tts.set_hooks(before=media.duck, after=media.unduck)
-    if not oscompat.IS_WINDOWS:
-        # pygame/SDL replaces the SIGTERM handler with its own (it only queues a quit event nobody reads), so
-        # Digidaw would ignore `kill`, log-out and `uwsm stop`. Stop the same way as Ctrl+C instead.
-        import signal
+    # pygame/SDL replaces the SIGTERM handler with its own (it only queues a quit event nobody reads), so
+    # Digidaw would ignore `kill`, log-out and `uwsm stop`. Stop the same way as Ctrl+C instead.
+    import signal
 
-        def _terminate(signum, frame):
-            if core.shutdown.is_set():
-                return              # already stopping: a second signal must not break off the clean-up half-way
-            core.shutdown.set()
-            raise KeyboardInterrupt
+    def _terminate(signum, frame):
+        if core.shutdown.is_set():
+            return              # already stopping: a second signal must not break off the clean-up half-way
+        core.shutdown.set()
+        raise KeyboardInterrupt
 
-        signal.signal(signal.SIGTERM, _terminate)
-        signal.signal(signal.SIGHUP, _terminate)
+    signal.signal(signal.SIGTERM, _terminate)
+    signal.signal(signal.SIGHUP, _terminate)
     core.start()
+    import sleep_assistant
+    sleep_assistant.restore()
+    if not core.restore_pause() and args.background and getattr(config, "BOOT_STANDBY", True):
+        core.enter_boot_standby_if_fresh_boot()
     import service
     threading.Thread(target=service.heartbeat, args=(core.alive,), daemon=True, name="systemd-heartbeat").start()
 
@@ -488,6 +486,10 @@ def main(args=ARGS):
     # Esc-to-talk is handled by the HUD page itself (only while the HUD window is focused)
     monitor.start(core.announce)
     notifications.start()
+    import agent_monitor
+    import automations
+    agent_monitor.start(core.announce)
+    automations.start(core.announce)
 
     print_dashboard(voice_enabled, hud_ok, hotkey_ok, missing := missing_dependencies())
     if missing:
@@ -496,16 +498,10 @@ def main(args=ARGS):
                     text=f"Modul belum terinstall: {', '.join(missing)}. Jalankan {SETUP_SCRIPT}.")
 
     if not args.text and not voice_enabled:
-        if oscompat.IS_WINDOWS:
-            console.print("[bold yellow][!] Mikrofon tidak terdeteksi atau akses diblokir oleh Windows.[/bold yellow]")
-            console.print("[dim]Pastikan izin mikrofon aktif di: Windows Settings > Privacy & security > Microphone[/dim]")
-        else:
-            console.print("[bold yellow][!] Mikrofon tidak terdeteksi.[/bold yellow]")
-            console.print("[dim]Periksa input default di pavucontrol / `wpctl status` (PipeWire), dan pastikan "
-                          "mikrofon tidak di-mute.[/dim]")
+        console.print("[bold yellow][!] Mikrofon tidak terdeteksi.[/bold yellow]")
+        console.print("[dim]Periksa input default di pavucontrol / `wpctl status` (PipeWire), dan pastikan "
+                      "mikrofon tidak di-mute.[/dim]")
 
-    # warm caches in the background: Start Menu app list (open apps, media app names)
-    threading.Thread(target=system_control._start_apps, daemon=True).start()
     tts.preload(FILLERS + [f"Media di-pause, {config.USER_TITLE}.", f"Melanjutkan pemutaran, {config.USER_TITLE}.",
                            f"Lagu berikutnya, {config.USER_TITLE}.", f"Lagu sebelumnya, {config.USER_TITLE}.",
                            f"Sama-sama, {config.USER_TITLE}.", f"Mengunci komputer sekarang, {config.USER_TITLE}."])
@@ -514,6 +510,7 @@ def main(args=ARGS):
     # frequent replies (favourite apps, workspaces, volume...) get their voice cached so they play instantly
     import persona
     persona.is_cached = tts.is_cached
+    persona.prepare_voice = tts.prepare_wordings     # the next wording of a reply, recorded after it is said
     _later(20, lambda: tts.warm_cache(persona.warm_phrases()))
     tts.preload_fallback()          # the local fallback voice ready before it is ever needed
     # the day's summary now comes with the first "Digidaw" (core._morning_briefing), not at boot
@@ -525,6 +522,8 @@ def main(args=ARGS):
         import events
         events.emit("digidaw", text=greeting)
         tts.speak(greeting)
+    # (started as the service, which is how it comes on with the laptop: otherwise the greeting above was already said)
+    _later(1, lambda: core.greet_after_boot(speak=bool(args.background), open_hud=bool(args.background and hud_ok)))
 
     try:
         if voice_enabled:
@@ -549,6 +548,14 @@ def main(args=ARGS):
         daily.save()            # today's screen time so far
         import metrics
         metrics.save()
+        try:
+            import voiceprint
+            voiceprint.flush()
+            import llm
+            llm.save_usage()
+        except Exception:
+            pass
+        storage.close_db()      # os._exit(0) below skips atexit: checkpoint & truncate digidaw.db-wal explicitly
         import aec
         aec.stop()              # the echo-cancel devices go away with Digidaw
         if core.restart_requested:
@@ -565,7 +572,6 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
         if NO_CONSOLE:
-            log_hint = "logs\\digidaw.log" if oscompat.IS_WINDOWS else "logs/digidaw.log"
-            oscompat.notify_error("Digidaw", f"Digidaw berhenti karena error:\n\n{e}\n\nDetail ada di {log_hint}")
+            oscompat.notify_error("Digidaw", f"Digidaw berhenti karena error:\n\n{e}\n\nDetail ada di logs/digidaw.log")
         raise
     os._exit(0)   # don't wait for background threads (mic, HUD) — they are daemons anyway

@@ -24,7 +24,7 @@ import events
 
 T = config.USER_TITLE
 ANNOUNCE = None                       # set by main (core.announce)
-STATE_FILE = Path(config.BASE_DIR) / "agenda.json"
+STATE_FILE = Path(config.STATE_DIR) / "agenda.json"
 SMALL_HOURS_UNTIL = 4                 # before this hour the night isn't over yet (tomorrow_offset)
 EVENING_BEFORE = (19, 0)              # "besok ada ..." the day before
 MORNING_OF = (7, 0)                   # "hari ini ..." on the day
@@ -146,16 +146,22 @@ def parse_date(text: str) -> tuple[datetime.date | None, str]:
             if kind == "dmy_words":
                 day, month = _num(m[1]), _month(m[2])
                 if not day or not month:
-                    continue
+                    return None, ""
                 year = int(m[3]) if m[3] else today.year
-                return _future(datetime.date(year, month, day), bool(m[3])), m[0]
+                try:
+                    return _future(datetime.date(year, month, day), bool(m[3])), m[0]
+                except ValueError:
+                    return None, ""          # explicit invalid calendar date ("30 Februari"): never fall through to day_only
             if kind == "dmy_digits":
                 day, month = int(m[1]), int(m[2])
                 if not 1 <= month <= 12 or not 1 <= day <= 31:
                     continue
                 year = int(m[3]) if m[3] else today.year
                 year += 2000 if year < 100 else 0
-                return _future(datetime.date(year, month, day), bool(m[3])), m[0]
+                try:
+                    return _future(datetime.date(year, month, day), bool(m[3])), m[0]
+                except ValueError:
+                    return None, ""          # explicit invalid calendar date ("31/02/2026")
             if kind == "day_only":
                 day = _num(m[1])
                 if not day or not 1 <= day <= 31:
@@ -163,7 +169,12 @@ def parse_date(text: str) -> tuple[datetime.date | None, str]:
                 month, year = today.month, today.year
                 if day < today.day:
                     month, year = (1, year + 1) if month == 12 else (month + 1, year)
-                return datetime.date(year, month, day), m[0]
+                for _ in range(12):          # skip months without this day (e.g. "tanggal 30" on 31 Jan -> 30 Mar)
+                    try:
+                        return datetime.date(year, month, day), m[0]
+                    except ValueError:
+                        month, year = (1, year + 1) if month == 12 else (month + 1, year)
+                return None, ""
             if kind == "relative":
                 tomorrow = tomorrow_offset()
                 offset = {"hari ini": 0, "nanti malam": 0, "malam ini": 0, "besok": tomorrow, "lusa": tomorrow + 1, "besok lusa": tomorrow + 1}[m[1].lower()]
@@ -175,7 +186,10 @@ def parse_date(text: str) -> tuple[datetime.date | None, str]:
                 if word == "bulan depan":
                     month, year = (1, today.year + 1) if today.month == 12 else (today.month + 1, today.year)
                     return datetime.date(year, month, min(today.day, 28)), m[0]
-                return today.replace(year=today.year + 1), m[0]
+                try:
+                    return today.replace(year=today.year + 1), m[0]
+                except ValueError:           # 29 February -> 28 February next year
+                    return today.replace(year=today.year + 1, day=28), m[0]
             if kind == "weekday":
                 name = {"jum'at": "jumat", "ahad": "minggu"}.get(m[1].lower(), m[1].lower())
                 ahead = (HARI.index(name) - today.weekday()) % 7 or (7 if tomorrow_offset() else 0)      # (at 00:50 on a Friday, "jumat" is the morning ahead)
@@ -254,6 +268,20 @@ def _still_ahead(date: datetime.date, hhmm: str, words: str) -> datetime.date:
     return date
 
 
+def _ahead_clock(hhmm: str, date: datetime.date | None, words: str, text: str) -> str:
+    """"hari ini jam 02" spoken at 11:53 (without "pagi"/"malam") means 14:00, not 02:00 ten hours ago."""
+    if not hhmm or date != _today() or "hari ini" not in (words or "").lower():
+        return hhmm
+    if re.search(r"\b(?:pagi|subuh|dini hari|siang|sore|petang|malam)\b", text, re.IGNORECASE):
+        return hhmm
+    hour, minute = (int(x) for x in hhmm.split(":")[:2])
+    if 1 <= hour <= 11:
+        pm = f"{hour + 12:02d}:{minute:02d}"
+        if hhmm <= _clock() < pm:
+            return pm
+    return hhmm
+
+
 def _clock() -> str:
     return datetime.datetime.now().strftime("%H:%M")
 
@@ -283,6 +311,10 @@ def _steps(event: dict, date: datetime.date) -> list[tuple[str, datetime.datetim
             steps.append(("morning", morning, f"Hari ini ada {title}, {T}, jam {event['time'].replace(':', '.')}.", False))
         steps.append(("soon", start - datetime.timedelta(minutes=HOUR_BEFORE),
                       f"Pengingat, {T}: {title} satu jam lagi, jam {event['time'].replace(':', '.')}.", True))
+        if 6 <= hh < 22:
+            rain = jadwal_kuliah._rain_hint_soon()
+            steps.append(("mins15", start - datetime.timedelta(minutes=15),
+                          f"{T}, 15 menit lagi {title}, jam {event['time'].replace(':', '.')}.{rain}", False))
     else:
         wish = " Jangan lupa ucapkan selamat." if re.search(r"ulang ?tahun|ultah|milad|anniversary|hari jadi", title, re.I) else ""
         steps.append(("morning", morning, f"Hari ini {title}, {T}.{wish}", True))
@@ -290,6 +322,14 @@ def _steps(event: dict, date: datetime.date) -> list[tuple[str, datetime.datetim
 
 
 def _say(text: str, ring: bool, event: dict):
+    try:
+        import core
+        active = core.get_active()
+        if active and (getattr(active, "_boot_dormant", False) or (not ring and active.is_paused())):
+            print(f"[agenda] ditahan (mode senyap/boot): {text}")
+            return
+    except Exception:
+        pass
     if ring:
         try:
             import alarms
@@ -319,10 +359,12 @@ def _due_now(catch_up: bool = False) -> list[tuple[str, str, bool, dict]]:
                 if key in _notified or when > now:
                     continue
                 late = (now - when).total_seconds()
-                event_over = date < _today()
-                if late <= 120 or (catch_up and late <= CATCH_UP_HOURS * 3600 and not event_over):
+                event_over = date < _today() or _past(date, event)
+                stale_before = step.startswith("before") and (when.date() < _today() or date <= _today())
+                allow_catch_up = catch_up and step not in ("mins15", "soon") and late <= CATCH_UP_HOURS * 3600 and not event_over
+                if not stale_before and (late <= 120 or allow_catch_up):
                     out.append((key, text, ring and late <= 120, event))
-                _notified.add(key)        # a reminder that is too old is dropped silently
+                _notified.add(key)        # a reminder that is too old or from an earlier day is dropped silently
         for key, text in jadwal_kuliah.due_reminders(_notified):
             out.append((key, text, False, {}))
             _notified.add(key)
@@ -338,21 +380,30 @@ def _cleanup():
         return len(_events) != before
 
 
+_loop_day = None
+
+
+def _tick():
+    global _loop_day
+    if _loop_day is None:
+        _loop_day = _today()
+    try:
+        due = _due_now()
+        changed = _cleanup()
+        if _today() != _loop_day:             # a new day: "BESOK" becomes "HARI INI" on the HUD
+            _loop_day, changed = _today(), True
+        if due or changed:
+            _save()
+        for _, text, ring, event in due:
+            _say(text, ring, event)
+    except Exception as e:
+        print(f"[agenda] {e}")
+
+
 def _loop():
-    day = _today()
     while True:
         time.sleep(20)
-        try:
-            due = _due_now()
-            changed = _cleanup()
-            if _today() != day:             # a new day: "BESOK" becomes "HARI INI" on the HUD
-                day, changed = _today(), True
-            if due or changed:
-                _save()
-            for _, text, ring, event in due:
-                _say(text, ring, event)
-        except Exception as e:
-            print(f"[agenda] {e}")
+        _tick()
 
 
 def _sync_google():
@@ -365,16 +416,19 @@ def _sync_google():
 
 
 def start():
+    global _loop_day
     _load()
     if _cleanup():
         _sync_google()
     _sync_google()                      # catch up with changes made while Google wasn't reachable
     missed = _due_now(catch_up=True)
     _save()
-    threading.Thread(target=_loop, daemon=True, name="agenda").start()
+    _loop_day = _today()
+    import scheduler
+    scheduler.every("agenda", 20.0, _tick, initial_delay=20.0)
     if missed:
         text = " ".join(t for _, t, _, _ in missed[:3])
-        threading.Timer(12, _say, args=(text, False, missed[0][3])).start()
+        scheduler.once("agenda-catchup", 12.0, lambda: _say(text, False, missed[0][3]))
 
 
 # ───────────────────────────── for the HUD / briefing ─────────────────────────────
@@ -442,12 +496,14 @@ def _event_parts(text: str) -> dict:
     date, date_words = parse_date(low)
     hhmm = parse_time(low)
     if date:
+        hhmm = _ahead_clock(hhmm, date, date_words, low)
         date = _still_ahead(date, hhmm, date_words)
     rest = re.sub(re.escape(date_words), " ", t, flags=re.I) if date_words else t
     if date and not hhmm:                 # "7 November 6 acaranya ...": Google dropped the word "jam"
         m = re.match(r"\s*(\d{1,2})\b(?![.:/-]\d)", rest)
         if m and int(m[1]) <= 23:
             hhmm, rest = f"{int(m[1]):02d}:00", rest[m.end():]
+            hhmm = _ahead_clock(hhmm, date, date_words, low)
     named = re.search(r"\b(?:acaranya|namanya|judulnya)\s+(.+)$", rest, re.I)
     title = _title_from(named[1] if named else rest)
     if title.lower() in GENERIC_TITLES or len(title) < 2:
@@ -457,9 +513,11 @@ def _event_parts(text: str) -> dict:
 
 GENERIC_TITLES = {"agenda", "acara", "jadwal", "kegiatan", "rencana", "event", "baru", "lagi", "dong", "ini", "itu",
                   "januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus", "september", "oktober", "november", "desember",
-                  "senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu", "tanggal", "bulan", "hari"}
+                  "senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu", "tanggal", "bulan", "hari",
+                  "jam", "pukul", "semua", "seluruh"}
 DRAFT_SECONDS = 45
 _draft: dict = {}                    # an event being dictated over a few sentences: title, date, time, at
+_delete_draft: dict = {}             # waiting for which event to delete after bare "hapus agenda"
 CANCEL_DRAFT = re.compile(r"(?:batal|batalkan|tidak jadi|nggak jadi|gak jadi|enggak jadi|ga jadi|tidak usah|nggak usah|gak usah)"
                           r"(?: (?:saja|aja|dulu|deh))?")
 OTHER_COMMAND = re.compile(r"(?:buka|tutup|pindah|putar|ubah|ganti|matikan|nyalakan|hidupkan|ketik|cari|setel|atur|jam berapa|"
@@ -667,38 +725,97 @@ def _several_days(key: str) -> list[str]:
     return parts if all(parse_date(p)[0] for p in parts) else []
 
 
+def _clear_all_events() -> str:
+    with _lock:
+        count = len(_events)
+        _events.clear()
+    _save()
+    _sync_google()
+    return f"Semua {count} acara di agenda sudah dihapus, {T}."
+
+
+def _delete_chosen_events(chosen: list[dict]) -> str:
+    removed = []
+    with _lock:
+        for e in chosen:
+            if e in _events:
+                _events.remove(e)
+                removed.append(e)
+    if not removed:
+        return f"Acara tersebut sudah tidak ada di agenda, {T}."
+    _save()
+    _sync_google()
+    more = f", dan {len(removed) - 3} lainnya" if len(removed) > 3 else ""
+    return f"{', '.join(_title(e) for e in removed[:3])}{more} dihapus dari agenda, {T}."
+
+
 def delete_event(keyword: str) -> str:
     """Remove an event from the agenda ('hapus acara wisuda', 'batalkan agenda rapat', 'hapus agenda besok', 'hapus agenda tanggal 6')."""
     _ensure_loaded()
-    key = keyword.lower().strip()
+    raw = keyword.lower().strip(" .,!?")
+    if re.fullmatch(r"(?:semua|seluruh|semuanya)(?: (?:acara|agenda|pengingat acara|jadwal)(?: (?:saya|ku|aku))?)?", raw):
+        with _lock:
+            total = len(_events)
+        if not total:
+            return f"Belum ada acara di agenda, {T}."
+        import safety
+        return safety.guard(f"menghapus semua {total} acara di agenda", _clear_all_events)
+    has_all = bool(re.search(r"\b(?:semua|seluruh|semuanya)\b", raw))
+    try:
+        import system_control as sc
+        if sc._command_has_all():
+            has_all = True
+    except Exception:
+        pass
+    key = re.sub(r"^(?:(?:semua|seluruh|semuanya|daftar)\s+)?(?:(?:acara|agenda|pengingat acara|jadwal)(?:\s+(?:saya|ku|aku))?\s+)?(?:(?:di|pada|untuk)\s+)?",
+                 "", raw).strip()
+    key = re.sub(r"^(?:semua|seluruh|semuanya)\s+(?:(?:di|pada|untuk)\s+)?", "", key).strip()
+    several = _several_days(key)
     hits: list[dict] = []
-    for one in _several_days(key) or [key]:
+    for one in several or [key]:
         day = parse_date(one)[0]
         with _lock:
             found = [e for e in _events if one and (one in e["title"].lower() or e["id"] == one)]
             if not found and day:        # by its day ("hapus agenda tanggal 6" found nothing while the event was there)
                 found = [e for e in _events if e["date"] == day.isoformat()]
+        if not several and not has_all and len(found) > 1:
+            _delete_draft.clear()
+            _delete_draft.update(at=time_module.time(), candidates=list(found))
+            choices = ", ".join(
+                f"{idx}. {_title(e)} ({e['date']}{' ' + e['time'].replace(':', '.') if e.get('time') else ''})"
+                for idx, e in enumerate(found[:5], 1)
+            )
+            return f"Ada {len(found)} acara yang cocok, {T}: {choices}. Mau hapus yang mana, atau semuanya?"
+        with _lock:
             for e in found:
-                _events.remove(e)
+                if e in _events:
+                    _events.remove(e)
         hits += found
     if not hits:
         return f"Tidak ada acara '{keyword}' di agenda, {T}."
     _save()
     _sync_google()
-    return f"{', '.join(_title(e) for e in hits[:3])} dihapus dari agenda, {T}."
+    more = f", dan {len(hits) - 3} lainnya" if len(hits) > 3 else ""
+    return f"{', '.join(_title(e) for e in hits[:3])}{more} dihapus dari agenda, {T}."
 
 
 # ───────────────────────────── understanding speech locally ─────────────────────────────
 
 # "apa saja jadwal saya", "jadwal saya apa aja", "besok ada acara apa", "lihat agenda", "jadwalku minggu ini"
 _AGENDA_NOUN = r"(?:jadwal|agenda|acara|kegiatan|rencana)(?:\s?(?:saya|ku|aku|gue|gua|nya))?"
+_EXPLICIT_LIST_RE = re.compile(
+    rf"\b(?:apa saja|apa aja|apa|ada apa|daftar|lihat|cek|tampilkan|sebutkan|bacakan|berapa)\b.*\b{_AGENDA_NOUN}\b|"
+    rf"\b{_AGENDA_NOUN}\b.*\b(?:apa saja|apa aja|apa|ada apa)\b|"
+    rf"^{_AGENDA_NOUN}$|^(?:ada )?{_AGENDA_NOUN} (?:hari ini|besok|lusa)$"
+)
 LIST_QUESTION = re.compile(
     rf"\b(?:apa saja|apa aja|apa|ada apa|daftar|lihat|cek|tampilkan|sebutkan|bacakan|berapa)\b.*\b{_AGENDA_NOUN}\b|"
     rf"\b{_AGENDA_NOUN}\b.*\b(?:apa saja|apa aja|apa|ada apa|minggu ini|bulan ini|hari ini|besok|lusa|mendatang|"
     rf"terdekat|ke depan|berikutnya|minggu depan|bulan depan)\b|^{_AGENDA_NOUN}$|^(?:ada )?{_AGENDA_NOUN} (?:hari ini|besok|lusa)$")
 # a sentence that ADDS ("ingatkan ... tanggal 15") is never a list question even if it says "jadwal"
 ADD_TRIGGER_ONLY = re.compile(r"\b(?:ingatkan|ingetin|ingatin|catat|catatkan|simpan|tambahkan|tambah|jadwalkan|"
-                              r"masukkan|hapus|batalkan|buang)\b")
+                              r"masukkan|hapus|hapuskan|batalkan|buang|kosongkan|bersihkan)\b")
+DELETE_WORD = re.compile(r"\b(?:hapus|hapuskan|batalkan|buang|hilangkan|kosongkan|bersihkan)\b", re.IGNORECASE)
 ADD_TRIGGER = re.compile(r"\b(?:ingatkan|ingetin|ingatin|catat|catatkan|simpan|tambahkan|tambah|jadwalkan|masukkan|"
                          r"pasang)\b|\b(?:ada|punya) (?:acara|agenda|janji|undangan)\b|\b(?:ulang ?tahun|ultah)\b",
                          re.IGNORECASE)
@@ -708,8 +825,9 @@ EVENT_WORD = re.compile(r"\b(?:acara|agenda|janji|undangan|ulang ?tahun|ultah|ra
                         r"kontrol|jadwal)\b", re.IGNORECASE)
 _TITLE_FILLER = re.compile(
     r"\b(?:tolong|coba|dong|ya|deh|saya|aku|gue|gua|nanti|ingatkan|ingetin|ingatin|catat|catatkan|simpan|tambahkan|"
-    r"tambah|tambahkan|buatkan|bikin|bikinkan|jadwal|kegiatan|jadwalkan|masukkan|pasang|pengingat|reminder|agenda|di agenda|"
-    r"ke agenda|kalau|bahwa|ada|punya|acara|acaranya|namanya|judulnya|baru|"
+    r"tambah|tambahkan|buatkan|bikin|bikinkan|jadwalku|jadwalnya|jadwal|agendaku|agendanya|agenda|acaraku|acaranya|acara|"
+    r"kegiatanku|kegiatannya|kegiatan|rencanaku|rencananya|rencana|jadwalkan|masukkan|pasang|pengingat|reminder|di agenda|"
+    r"ke agenda|kalau|bahwa|ada|punya|namanya|judulnya|baru|"
     r"pada|di|ke|untuk|buat|tentang|setiap tahun|tiap tahun|tahunan|yang|nya|tolongin|nih|sebelumnya|sebelum)\b",
     re.IGNORECASE)
 
@@ -740,15 +858,70 @@ def _title_from(text: str, *used: str) -> str:
     t = re.sub(r"\b(?:pagi|siang|sore|malam)\b", " ", t, flags=re.I)
     t = _TITLE_FILLER.sub(" ", t)
     t = re.sub(r"\b(?:tanggal|tgl)\b", " ", t, flags=re.I)
+    t = re.sub(r"(?:^|\s+)(?:jam|pukul)(?:\s+berapa)?(?=\s*$)", " ", t, flags=re.I)
     return re.sub(r"\s+", " ", t).strip(" .,:-")
 
 
 OPEN_PAGE = re.compile(rf"(?:tolong |coba )?(?:buka|bukakan|tampilkan|perlihatkan|lihat|liat|lihatkan)(?: halaman)? {_AGENDA_NOUN}|"
                        r"(?:tolong |coba )?(?:buka|tampilkan|lihat)(?: halaman)? kalender (?:saya|ku|aku|agenda)")
 # (a word after it is a scrap: "tutup agenda hijau" was "tutup agenda, Digidaw", and it closed the whole browser)
-CLOSE_PAGE = re.compile(rf"(?:tolong |coba )?(?:tutup|sembunyikan)(?: halaman)? {_AGENDA_NOUN}(?: \w{{1,10}})?")
+CLOSE_PAGE = re.compile(rf"(?:tolong |coba )?(?:tutup|sembunyikan)(?: halaman)? {_AGENDA_NOUN}(?: (?!(?:lanjut\w*|pause|paus|jeda|putar\w*|setel|buka|tutup|matikan|nyalakan|hidupkan|pindah)\b)\w{{1,10}})?")
 START_DRAFT = re.compile(r"(?:tolong |coba )?(?:tambah|tambahkan|buat|buatkan|bikin|bikinkan|catat|catatkan|masukkan|simpan)"
                          rf"(?: ke)? {_AGENDA_NOUN}(?: baru)?(?: (?:dong|ya|deh))?")
+START_DRAFT_PREFIX = re.compile(r"^(?:tolong |coba )?(?:tambah|tambahkan|buat|buatkan|bikin|bikinkan|catat|catatkan|masukkan|simpan)"
+                                rf"(?: ke)? {_AGENDA_NOUN}\b", re.IGNORECASE)
+START_DELETE = re.compile(rf"(?:tolong |coba )?(?:hapus|hapuskan|batalkan|buang)(?: dari)? {_AGENDA_NOUN}(?: (?:dong|ya|deh))?")
+
+
+def _ask_delete() -> str:
+    _ensure_loaded()
+    items = upcoming(366)
+    with _lock:
+        rest = list(_events)
+    if not items and not rest:
+        return f"Belum ada acara di agenda, {T}."
+    candidates = [e for _, e in items] if items else rest
+    _delete_draft.clear()
+    _delete_draft.update(at=time_module.time(), candidates=candidates)
+    shown = "; ".join(f"{_title(e)} {when_text(d)}" for d, e in items[:3]) if items else "; ".join(_title(e) for e in rest[:3])
+    return f"Acara mana yang mau dihapus, {T}? Ada {shown}."
+
+
+def _continue_delete_draft(t: str, low: str) -> str | None:
+    if time_module.time() - _delete_draft.get("at", 0) > DRAFT_SECONDS:
+        _delete_draft.clear()
+        return None
+    if CANCEL_DRAFT.fullmatch(low):
+        _delete_draft.clear()
+        return f"Baik, {T}, tidak jadi."
+    if OTHER_COMMAND.match(low) and not DELETE_WORD.match(low):
+        _delete_draft.clear()
+        return None
+    if re.search(r"\b(?:apa|apakah|kenapa|siapa|bagaimana|gimana)\b", low) and not parse_date(low)[0]:
+        _delete_draft.clear()
+        return None
+    candidates = list(_delete_draft.get("candidates") or [e for _, e in upcoming(366)])
+    _delete_draft.clear()
+    if re.fullmatch(r"(?:hapus |batalkan )?(?:semua|semuanya|keduanya|seluruhnya|semua saja|semuanya saja)", low) and candidates:
+        return _delete_chosen_events(candidates)
+    idx = None
+    try:
+        import window_manager
+        if hasattr(window_manager, "parse_choice_index"):
+            idx = window_manager.parse_choice_index(low, len(candidates))
+    except Exception:
+        pass
+    if idx is None and re.fullmatch(r"(?:yang )?(?:pertama|terdekat|kesatu|nomor 1|nomor satu)", low):
+        idx = 0
+    if idx is not None and 0 <= idx < len(candidates):
+        return delete_event(candidates[idx]["id"])
+    cleaned = re.sub(r"^(?:tolong |coba )?(?:hapus|hapuskan|batalkan|buang)?\s*(?:yang\s+)?", "", t, flags=re.I).strip()
+    if candidates and cleaned:
+        by_cand = [e for e in candidates if cleaned.lower() in e["title"].lower()
+                   or (e.get("time") and cleaned.replace(".", ":") in e["time"])]
+        if len(by_cand) == 1:
+            return delete_event(by_cand[0]["id"])
+    return delete_event(cleaned or t)
 
 
 _DAY_WORDS = r"hari ini|sekarang|besok|lusa|minggu ini|minggu depan|pekan ini|(?:hari )?(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu)|hari minggu"
@@ -782,6 +955,10 @@ def handle(text: str) -> str | None:
         answer = _continue_draft(t, low)
         if answer:
             return answer
+    if _delete_draft:
+        answer = _continue_delete_draft(t, low)
+        if answer:
+            return answer
     answer = jadwal_kuliah.answer(low)
     if answer:
         return answer
@@ -794,6 +971,8 @@ def handle(text: str) -> str | None:
         return close_agenda_page()
     if START_DRAFT.fullmatch(low):
         return add_from_sentence("")
+    if START_DELETE.fullmatch(low):
+        return _ask_delete()
     # list / ask
     m = re.search(r"\bkapan (?:acara |agenda )?((?:ulang ?tahun|ultah|hari jadi|anniversary|rapat|meeting|ujian|wisuda|"
                   r"pernikahan|kondangan|arisan|seminar|deadline|konser|acara)(?: .+)?)$", low)
@@ -806,20 +985,42 @@ def handle(text: str) -> str | None:
         if hit:
             return list_events(keyword=hit)
     if LIST_QUESTION.search(low) and not ADD_TRIGGER_ONLY.search(low):
-        if re.search(r"\bhari ini\b|\bsekarang\b", low):
-            return list_events(0)
-        if re.search(r"\bbesok\b", low):
-            return list_events(tomorrow_offset(), start=tomorrow_offset())
-        if re.search(r"\blusa\b", low):
-            return list_events(tomorrow_offset() + 1, start=tomorrow_offset() + 1)
-        days = 7 if re.search(r"minggu ini|pekan ini", low) else 31 if re.search(r"bulan ini", low) else \
-            14 if re.search(r"minggu depan|pekan depan", low) else 60 if re.search(r"bulan depan", low) else 30
-        return list_events(days)
-    # delete
-    m = re.search(r"\b(?:hapus|batalkan|buang|hilangkan)\b (?:acara|agenda|pengingat acara|jadwal) (.+)$", low)
+        if re.search(r"\b(?:(?:di )?indonesia|di dunia|nasional|internasional|hari libur|tanggal merah|hari besar|peringatan)\b", low):
+            return None
+        # "agenda besok olahraga jam 9 pagi" (26 Nov 22:17): has a day AND an actual event title (+ optional time),
+        # with no question/list word ("apa", "lihat", "cek") -> add the event instead of answering "Belum ada jadwal besok"!
+        is_explicit_list = bool(_EXPLICIT_LIST_RE.search(low)) or "?" in low
+        cand_date, cand_date_words = parse_date(low)
+        cand_title = _title_from(t, cand_date_words) if cand_date else ""
+        cand_title_clean = re.sub(r"\b(?:minggu|pekan|bulan|tahun|hari)\s+(?:ini|depan|berikutnya)\b|\b(?:mendatang|terdekat|ke depan|sekarang)\b",
+                                  " ", cand_title, flags=re.I).strip(" .,:-")
+        # Guard against STT mishearing "cek ada agenda besok" -> "pegada agenda besok" (29 Nov 01:13):
+        # only treat as adding an event when there is an explicit add verb, a clock time, or the event title comes AFTER "agenda/jadwal <date>".
+        after_agenda_date = bool(cand_date_words and re.search(rf"\b(?:agenda|jadwal|acara)\s+{re.escape(cand_date_words)}\s+\S{{3,}}", low))
+        looks_like_real_add = bool(ADD_TRIGGER.search(low) or parse_time(low) or after_agenda_date)
+        if is_explicit_list or not looks_like_real_add or len(cand_title_clean) < 3 or cand_title_clean.lower() in GENERIC_TITLES:
+            if re.search(r"\bhari ini\b|\bsekarang\b", low):
+                return list_events(0)
+            if re.search(r"\bbesok\b", low):
+                return list_events(tomorrow_offset(), start=tomorrow_offset())
+            if re.search(r"\blusa\b", low):
+                return list_events(tomorrow_offset() + 1, start=tomorrow_offset() + 1)
+            days = 7 if re.search(r"minggu ini|pekan ini", low) else 31 if re.search(r"bulan ini", low) else \
+                14 if re.search(r"minggu depan|pekan depan", low) else 60 if re.search(r"bulan depan", low) else 30
+            return list_events(days)
+    # delete ("hapus acara wisuda", "hapus semua agenda di tanggal 7", "hapus semua agenda")
+    m = re.search(r"\b(?:hapus|hapuskan|batalkan|buang|hilangkan|kosongkan|bersihkan)\b (?:(semua|seluruh) )?(?:acara|agenda|pengingat acara|jadwal)"
+                  r"(?: (?:saya|ku|aku))?(?: (?:di|pada|untuk))?(?: (.+))?$", low)
     if m:
-        return delete_event(m[1].strip())
+        target = (m[2] or "").strip()
+        if target:
+            return delete_event(f"semua {target}" if m[1] else target)
+        if m[1] or low.startswith(("kosongkan", "bersihkan")):
+            return delete_event("semua")
+        return _ask_delete()
     # add: "ingatkan / catat ..." or an event word with a real date ("ada rapat tanggal 15/11 jam 9")
+    if DELETE_WORD.search(low):
+        return None
     date, date_words = parse_date(low)
     if not date:
         return None
@@ -827,7 +1028,7 @@ def handle(text: str) -> str | None:
     # "ingatkan / catat ..." or a statement about an event on a day ("besok saya ada meeting jam 2")
     if not ADD_TRIGGER.search(low) and not (EVENT_WORD.search(low) and not asking):
         return None
-    hhmm = parse_time(low)
+    hhmm = _ahead_clock(parse_time(low), date, date_words, low)
     date = _still_ahead(date, hhmm, date_words)
     # "ingatkan saya besok jam 7 telepon ibu" (a clock reminder without an explicit date) stays with alarms.py
     if hhmm and not EXPLICIT_DATE.search(low) and not EVENT_WORD.search(low):
@@ -835,8 +1036,8 @@ def handle(text: str) -> str | None:
     if not EXPLICIT_DATE.search(low) and not EVENT_WORD.search(low) and not re.search(r"\b(?:minggu|bulan|tahun) depan\b", low):
         return None
     title = _title_from(t, date_words)          # the original text: names keep their capitals
-    if len(title) < 3:
-        return None
+    if len(title) < 3 or title.lower() in GENERIC_TITLES:
+        return add_from_sentence(t) if START_DRAFT_PREFIX.search(low) else None
     return add_event(title, date.isoformat(), hhmm, yearly=bool(YEARLY_RE.search(low)), remind_days_before=_remind_days(low))
 
 

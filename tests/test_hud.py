@@ -56,8 +56,10 @@ def test_every_address_is_answered_by_its_server():
 def test_the_pc_page_keeps_every_panel():
     have = ids(page("index.html"))
     for part in ("reactor", "stateLabel", "digidawLine", "cmdInput", "micBtn", "stopBtn", "log", "npToggle", "timers", "agendaList",
-                 "lampPower", "secScore", "locList", "gallery", "buildJobs", "projList", "cpOverlay", "alarmBanner", "alarmStop", "curtain", "pauseBtn"):
+                 "lampPower", "secScore", "locList", "gallery", "buildJobs", "projList", "cpOverlay", "alarmBanner", "alarmStop", "curtain", "pauseBtn",
+                 "aiDeck", "aiGrid", "agentGrid", "memGrid", "aiDetail"):
         assert part in have, part
+    assert "healthPanel" not in have, "healthPanel should be removed"
 
 
 def test_the_phone_page_keeps_every_control():

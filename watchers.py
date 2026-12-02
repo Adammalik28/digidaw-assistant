@@ -16,6 +16,7 @@ Watches are kept across a restart (logs/watchers.json) and give up after MAX_HOU
 even while they are away (level "reminder": the phone gets it too).
 """
 import datetime
+import os
 import re
 import socket
 import threading
@@ -30,16 +31,17 @@ import storage
 T = config.USER_TITLE
 ANNOUNCE = None                      # set by main (core.announce)
 STATE_FILE = config.LOG_DIR / "watchers.json"
+_DEFAULT_STATE_FILE = STATE_FILE
 CHECK_EVERY = 10                     # seconds; each kind also has its own pace (PACE)
 PACE = {"hujan_reda": 300, "hujan": 300, "situs": 60, "internet": 15, "baterai": 30, "program": 10, "unduhan": 10,
-        "cpu": 15, "update": 10}
+        "cpu": 15, "update": 10, "agen": 5}
 MAX_HOURS = {"unduhan": 6, "pesan": 24, "hujan_reda": 12, "hujan": 12, "baterai": 12, "program": 12, "internet": 12,
-             "situs": 12, "cpu": 6, "update": 6}
+             "situs": 12, "cpu": 6, "update": 6, "agen": 12}
 DOWNLOAD_WAIT = 180                  # "kabari kalau unduhan selesai" before the download started: wait this long for it
 PARTIAL = (".part", ".crdownload", ".download", ".partial", ".aria2", ".opdownload", ".tmp")
 KIND_WORDS = {"unduhan": "unduhan selesai", "pesan": "pesan masuk", "hujan_reda": "hujan reda", "hujan": "hujan turun",
               "baterai": "baterai", "program": "program selesai", "internet": "internet tersambung",
-              "situs": "situs bisa dibuka", "cpu": "CPU tenang", "update": "update selesai"}
+              "situs": "situs bisa dibuka", "cpu": "CPU tenang", "update": "update selesai", "agen": "agen koding selesai"}
 
 _lock = threading.Lock()
 _watches: list[dict] = []
@@ -77,14 +79,36 @@ _PATTERNS = [
      lambda m: ("cpu", "", f"<{m[1]}" if m[1] else "<25")),
     (r"(?:update|pembaruan|upgrade)(?: (?:sistem|arch|paket|aur))?(?:nya)? (?:sudah |udah )?(?:selesai|beres|kelar|rampung)",
      lambda m: ("update", "", "")),
+    (r"(?:(?:tugas|project|proyek|pekerjaan) (?:di |pada )?)?(?:agen |agent )?"
+     r"(antigravity|anti gravity|antifravity|agy|claude(?: code)?|cloud code|gemini(?: cli)?|codex|aider|open ?code|agen(?: koding)?)(?:nya)? "
+     r"(?:sudah |udah )?(?:selesai|beres|kelar|rampung)(?: (?:bekerja|mengerjakan(?: tugas(?:nya)?)?|jalan))?",
+     lambda m: ("agen", "" if "agen" in m[1] else m[1], "")),
     (r"(?:program |aplikasi |proses )?([\w.-]{2,30}) (?:sudah |udah )?(?:selesai|ditutup|berhenti|tertutup|beres|kelar)"
      r"(?: (?:jalan|berjalan|bekerja|diproses|memproses))?", lambda m: ("program", m[1], "")),
 ]
 _PATTERNS = [(re.compile(p), f) for p, f in _PATTERNS]
 ASK_RE = re.compile(r"^(?:tolong |coba |bisa |bisakah |mohon )?(?:kabari|kabarin|kabarkan|beri ?tahu|beritahu|kasih ?tahu|"
                     r"kasih ?tau|bilang(?:in)?|ingatkan|ingetin|panggil|info(?:kan|in)?)(?: (?:saya|aku|ku|gue|gw|tuan))?"
-                    r"(?: ya)? (?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika|pas|waktu|kapan|setelah|sesudah) (.+)$")
+                    r"(?: ya)? (?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika|pas|waktu|kapan|setelah|sesudah|"
+                    r"di(?=\s+(?:antigravity|anti gravity|antifravity|agy|claude|gemini|codex|aider|agen)\b)) (.+)$")
 STOP_WORDS = {"saya", "aku", "dia", "ada", "yang", "itu", "ini", "sudah", "udah", "lagi", "semua", "nya"}
+
+
+def _contextual_done_watch() -> tuple[str, str, str] | None:
+    """Resolve 'ingatkan saya jika sudah selesai' from what is actively running right now (coding agent, update, download)."""
+    try:
+        import agent_monitor
+        snap = agent_monitor.snapshot()
+        working = [s for s in snap if s.get("state") == "working"]
+        if working:
+            return "agen", working[0].get("slug", ""), ""
+    except Exception:
+        pass
+    if _updating_now():
+        return "update", "", ""
+    if _partials(_downloads_dir()):
+        return "unduhan", "", ""
+    return None
 
 
 def parse(text: str) -> tuple[str, str, str] | None:
@@ -96,6 +120,10 @@ def parse(text: str) -> tuple[str, str, str] | None:
     if not m:
         return None
     condition = re.sub(r"\s+(?:ya|dong|deh|nanti)$", "", m[1]).strip()
+    if re.fullmatch(r"(?:itu |tugasnya |pekerjaannya |proyeknya |projectnya )?(?:sudah |udah )?(?:selesai|beres|kelar|rampung)", condition):
+        ctx = _contextual_done_watch()
+        if ctx:
+            return ctx
     for pattern, make in _PATTERNS:
         hit = pattern.fullmatch(condition)
         if hit:
@@ -321,9 +349,29 @@ def _check_update(w: dict) -> str | None:
     return None
 
 
+def _check_agent(w: dict) -> str | None:
+    import agent_monitor
+    agent_monitor.scan_once()
+    sess = agent_monitor._pick_session(w.get("target") or "")
+    if sess is None:
+        if w["state"].get("seen_working"):
+            brand = w["state"].get("brand") or w.get("target") or "Agen koding"
+            return f"{T}, {brand} sudah selesai."
+        return None
+    w["state"]["brand"] = sess.get("brand", "Agen koding")
+    if sess.get("state") == "working":
+        w["state"]["seen_working"] = True
+        return None
+    if w["state"].get("seen_working") or sess.get("last_done_at", 0) >= w["created"]:
+        chg = f", {sess['changed_files']} file berubah" if sess.get("changed_files") else ""
+        where = agent_monitor._where_phrase(sess.get("project", ""), sess.get("workspace", ""))
+        return f"{T}, {sess.get('brand', 'Agen koding')}{where} sudah selesai mengerjakan tugasnya{chg}."
+    return None
+
+
 CHECKS = {"unduhan": _check_download, "hujan_reda": _check_rain_stop, "hujan": _check_rain_start,
           "baterai": _check_battery, "program": _check_program, "internet": _check_internet, "situs": _check_site,
-          "cpu": _check_cpu, "update": _check_update}
+          "cpu": _check_cpu, "update": _check_update, "agen": _check_agent}
 
 
 # ───────────────────────────── messages (from notifications.py) ─────────────────────────────
@@ -370,33 +418,41 @@ def _finish(w: dict, text: str, listen: bool = False):
         print(f"[watch] {text}")
 
 
+def _tick():
+    now = time.time()
+    with _lock:
+        if not _watches:
+            return
+        due = [w for w in _watches if w["kind"] in CHECKS and now - w["checked"] >= PACE.get(w["kind"], 30)]
+        expired = [w for w in _watches if now > w["expires"]]
+    for w in expired:
+        with _lock:
+            if w in _watches:
+                _watches.remove(w)
+        print(f"[watch] berhenti memantau ({KIND_WORDS.get(w['kind'], w['kind'])}): sudah {MAX_HOURS[w['kind']]} jam")
+        _publish()
+    for w in due:
+        if w in expired:
+            continue
+        w["checked"] = now
+        try:
+            text = CHECKS[w["kind"]](w)
+        except Exception as e:
+            print(f"[watch] {w['kind']}: {e}")
+            continue
+        if text:
+            _finish(w, text)
+
+
 def _loop():
     while True:
         time.sleep(CHECK_EVERY)
-        now = time.time()
-        with _lock:
-            due = [w for w in _watches if w["kind"] in CHECKS and now - w["checked"] >= PACE.get(w["kind"], 30)]
-            expired = [w for w in _watches if now > w["expires"]]
-        for w in expired:
-            with _lock:
-                if w in _watches:
-                    _watches.remove(w)
-            print(f"[watch] berhenti memantau ({KIND_WORDS.get(w['kind'], w['kind'])}): sudah {MAX_HOURS[w['kind']]} jam")
-            _publish()
-        for w in due:
-            if w in expired:
-                continue
-            w["checked"] = now
-            try:
-                text = CHECKS[w["kind"]](w)
-            except Exception as e:
-                print(f"[watch] {w['kind']}: {e}")
-                continue
-            if text:
-                _finish(w, text)
+        _tick()
 
 
 def _save():
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy" and STATE_FILE == _DEFAULT_STATE_FILE:
+        return
     try:
         with _lock:
             items = [dict(w) for w in _watches]
@@ -406,6 +462,8 @@ def _save():
 
 
 def _load_saved():
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy" and STATE_FILE == _DEFAULT_STATE_FILE:
+        return
     now = time.time()
     saved = storage.load_json(STATE_FILE, [])
     if not isinstance(saved, list):
@@ -452,6 +510,8 @@ def describe(w: dict) -> str:
         return f"beban CPU di bawah {pct} persen"
     if kind in ("program", "situs"):
         return f"{KIND_WORDS[kind].split()[0]} {target} {'selesai' if kind == 'program' else 'bisa dibuka'}"
+    if kind == "agen":
+        return f"agen {target} selesai" if target else "agen koding selesai"
     return KIND_WORDS.get(kind, kind)
 
 
@@ -468,7 +528,8 @@ def start():
         notifications.on_new(on_notification)
     except Exception as e:
         diag.warn_once("watchers.hook", "pantauan pesan tidak bisa dipasang", e)
-    threading.Thread(target=_loop, daemon=True, name="watchers").start()
+    import scheduler
+    scheduler.every("watchers", CHECK_EVERY, _tick, initial_delay=CHECK_EVERY, async_io=True)
 
 
 # ───────────────────────────── skills ─────────────────────────────
@@ -482,10 +543,20 @@ def watch_for(what: str, target: str = "", value: str = "") -> str:
     kind = (what or "").strip().lower().replace(" ", "_")
     kind = {"download": "unduhan", "message": "pesan", "chat": "pesan", "rain_stop": "hujan_reda", "reda": "hujan_reda",
             "rain": "hujan", "battery": "baterai", "process": "program", "aplikasi": "program", "wifi": "internet",
-            "website": "situs", "web": "situs", "prosesor": "cpu", "processor": "cpu", "pembaruan": "update"}.get(kind, kind)
+            "website": "situs", "web": "situs", "prosesor": "cpu", "processor": "cpu", "pembaruan": "update",
+            "agent": "agen", "antigravity": "agen", "claude": "agen"}.get(kind, kind)
     if kind not in MAX_HOURS:
         return f"Saya belum bisa memantau '{what}', {T}. Yang bisa: unduhan, pesan, hujan, baterai, program, internet, situs, cpu, update."
     target, value = (target or "").strip(), (value or "").strip().replace(" ", "")
+    if kind == "program" and target:
+        import agent_monitor
+        t_low = re.sub(r"^(?:project|proyek|agen|agent)\s+(?:di\s+)?", "", target.lower()).strip()
+        if t_low in agent_monitor.AGENT_ALIASES:
+            kind, target = "agen", agent_monitor.AGENT_ALIASES[t_low]
+    if kind == "program" and not target:
+        ctx = _contextual_done_watch()
+        if ctx:
+            kind, target, value = ctx
     if kind in ("program", "situs") and not target:
         return f"Program atau situs apa yang perlu saya pantau, {T}?"
     if kind == "hujan_reda" and _rain_now() is False:
@@ -499,7 +570,12 @@ def watch_for(what: str, target: str = "", value: str = "") -> str:
         if _check_site(w):
             return f"Situs {target} bisa dibuka sekarang, {T}."
     if kind == "baterai":
-        if value and not re.fullmatch(r"penuh|[<>]\d{1,3}", value):
+        bare = re.fullmatch(r"(\d{1,3})(?:%|persen)?", value)
+        if bare:                         # "kabari kalau baterai 20 persen": down to it while above it, up to it while below (20 Nov: "kabari kalau baterai penuh")
+            import psutil
+            battery = psutil.sensors_battery()
+            value = f"<{bare[1]}" if not battery or battery.percent > int(bare[1]) else f">{bare[1]}"
+        elif value and not re.fullmatch(r"penuh|[<>]\d{1,3}", value):
             value = "penuh"
         w = {"value": value, "state": {}}
         now_text = _check_battery(w)

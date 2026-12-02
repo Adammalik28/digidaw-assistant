@@ -85,10 +85,10 @@ def set_clipboard(text: str) -> str:
     if not shutil.which("wl-copy"):
         return "wl-copy belum terpasang (paket wl-clipboard)."
     try:
-        # wl-copy forks a helper that keeps serving the clipboard; waiting for the parent means the PC's
-        # clipboard really holds the text when this returns (an immediate "ambil clipboard" sees it)
-        subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode("utf-8"),
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, start_new_session=True)
+        import oscompat
+        # wl-copy forks a helper that keeps serving the clipboard; scope_cmd keeps it out of digidaw.service's cgroup
+        subprocess.run(oscompat.scope_cmd(["wl-copy", "--type", "text/plain;charset=utf-8"]), input=text.encode("utf-8"),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, start_new_session=True, check=True)
     except (OSError, subprocess.SubprocessError) as e:
         return f"Clipboard PC tidak bisa diisi ({e})."
     _tell_pc(f"Teks dari HP disalin ke clipboard ({len(text)} karakter).")
@@ -163,8 +163,8 @@ def open_received(name: str) -> str:
     path = inbox() / safe_name(name)
     if not path.is_file():
         return f"File itu tidak ada, {T}."
-    import linux_desktop
-    linux_desktop.spawn(["xdg-open", str(path)])
+    import oscompat
+    oscompat.open_path(path)
     return f"Membuka {path.name} di PC."
 
 

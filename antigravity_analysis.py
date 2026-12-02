@@ -51,7 +51,6 @@ def _render_markdown(text: str) -> str:
     import html
     return f"<pre>{html.escape(text)}</pre>"
 
-IS_WINDOWS = oscompat.IS_WINDOWS
 T = config.USER_TITLE
 ANNOUNCE = None   # set by main (core.announce)
 
@@ -69,8 +68,6 @@ def agent_exe() -> str | None:
     candidates = [
         shutil.which("agy"),
         str(local_bin / "agy"),
-        os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe"),
-        str(local_bin / "agy.exe")
     ]
     return next((c for c in candidates if c and os.path.isfile(c) and os.access(c, os.X_OK)), None)
 
@@ -113,8 +110,7 @@ def _gather_baseline() -> dict:
         data["swap_used_gb"] = round(sw.used / (1024**3), 1)
         data["swap_percent"] = sw.percent
         
-        root = "/" if not IS_WINDOWS else "C:\\"
-        du = psutil.disk_usage(root)
+        du = psutil.disk_usage("/")
         data["disk_total_gb"] = round(du.total / (1024**3), 1)
         data["disk_used_gb"] = round(du.used / (1024**3), 1)
         data["disk_free_gb"] = round(du.free / (1024**3), 1)
@@ -284,7 +280,6 @@ Tulis respons Anda dengan tepat memuat 2 bagian berikut:
             text=True,
             encoding="utf-8",
             errors="replace",
-            creationflags=oscompat.NO_WINDOW
         )
         
         last_step = ""
@@ -355,7 +350,7 @@ Tulis respons Anda dengan tepat memuat 2 bagian berikut:
     
     # Buka laporan di browser
     try:
-        webbrowser.open(html_path.as_uri())
+        oscompat.open_url(html_path.as_uri())
     except Exception:
         pass
         
@@ -409,12 +404,12 @@ def last_system_analysis() -> str:
         if not reports:
             return f"Belum ada laporan analisis sistem, {T}. Ucapkan 'analisis sistem' untuk memulainya."
         latest = reports[-1]
-        webbrowser.open(latest.as_uri())
+        oscompat.open_url(latest.as_uri())
         return f"Membuka laporan analisis sistem terakhir di peramban, {T}."
         
     report_path = Path(last["report"])
     if report_path.exists():
-        webbrowser.open(report_path.as_uri())
+        oscompat.open_url(report_path.as_uri())
     return f"Membuka laporan analisis sistem terakhir, {T}. Ringkasannya: {last['summary']}"
 
 

@@ -32,8 +32,12 @@ VOICES_EN = [("en-GB-RyanNeural", "Ryan (Inggris, pria)"), ("en-GB-ThomasNeural"
 FIELDS = [
     ("Umum", "USER_TITLE", "Sapaan untuk Anda", "text", {"help": "Contoh: Sir, Tuan, Bos, Kak.", "restart": True}),
     ("Umum", "DEFAULT_CITY", "Kota untuk cuaca", "text", {"help": "Kosongkan untuk mendeteksi otomatis dari internet."}),
-    ("Umum", "START_WITH_WINDOWS", "Jalankan otomatis saat " + ("Windows menyala" if os.name == "nt" else "login"), "bool",
+    ("Umum", "START_WITH_WINDOWS", "Jalankan otomatis saat login", "bool",
      {"help": "Digidaw mulai diam-diam di latar belakang; panggil namanya atau tekan hotkey HUD."}),
+    ("Umum", "BOOT_STANDBY", "Siaga senyap saat laptop baru menyala (tunggu \"Digidaw aktif\")", "bool",
+     {"help": "Saat laptop dinyalakan, Digidaw berjalan diam tanpa menyapa atau merespons perintah apa pun sampai Anda mengucapkan \"Digidaw aktif\"."}),
+    ("Umum", "MORNING_NEWS", "Laporan pagi disertai berita", "bool",
+     {"help": "Berita umum dan topik pilihan Anda. Ubah topiknya lewat suara: \"tambah topik berita bola\"."}),
     ("Umum", "STARTUP_BRIEFING", "Ringkasan harian saat pertama memanggil \"Digidaw\"", "bool",
      {"help": "Saat Digidaw pertama kali menyala hari itu (juga saat ikut menyala bersama Windows): tanggal, cuaca, "
               "pengingat, dan catatan keamanan."}),
@@ -118,7 +122,7 @@ FIELDS = [
       "restart": True}),
 
     ("Suara", "TTS_ENGINE", "Mesin suara", "choice",
-     {"options": [("edge", "Edge Neural (paling natural)"), ("gtts", "Google TTS"), ("sapi", "Windows (offline)")]}),
+     {"options": [("edge", "Edge Neural (online, paling natural)"), ("piper", "Piper Neural (100% lokal / offline, instan)"), ("gtts", "Google TTS (online)"), ("sapi", "espeak-ng (offline darurat)")]}),
     ("Suara", "EDGE_VOICE_ID", "Suara bahasa Indonesia", "choice", {"options": VOICES_ID}),
     ("Suara", "EDGE_VOICE_EN", "Suara bahasa Inggris", "choice", {"options": VOICES_EN}),
     ("Suara", "EDGE_RATE", "Kecepatan bicara", "choice",
@@ -143,11 +147,16 @@ FIELDS = [
               "key pertama penuh, Digidaw otomatis memakai key berikutnya, lalu kembali ke yang pertama."}),
     ("AI", "ADDRESS_STYLE", "Gaya bicara Digidaw", "choice",
      {"options": [("anda", "Sopan santai (saya / Anda)"), ("kamu", "Akrab (aku / kamu)")]}),
+    ("AI", "TITLE_AS_YOU", "Panggil dengan sapaan, bukan \"kamu\"", "bool",
+     {"help": "Pada gaya akrab, Digidaw tetap menyebut dirinya \"aku\" tetapi memanggil Anda dengan sapaan "
+              "(mis. \"Tuan\") di tempat \"kamu\", seperti asisten pribadi."}),
     ("AI", "BRAIN_MODE", "Otak utama", "choice",
      {"options": [("hybrid", "Gabungan: lokal (Ollama) + Gemini untuk hal online"), ("gemini", "Selalu Gemini"),
                   ("local", "Utamakan lokal (Gemini hanya untuk internet)")]}),
     ("AI", "LOCAL_MODEL", "Model lokal (Ollama)", "text",
      {"help": "Nama model di `ollama list`, mis. qwen3:4b-instruct. Hindari model thinking (lambat)."}),
+    ("AI", "LOCAL_VRAM_AUTO", "Hemat VRAM otomatis saat layar penuh / pergi lama", "bool",
+     {"help": "Melepas model lokal dari VRAM RTX saat Anda bermain game/layar penuh atau pergi lebih dari 20 menit, lalu memuatnya lagi saat Anda aktif."}),
     ("AI", "MODEL_PREFERENCE", "Prioritas model", "choice",
      {"options": [("fast", "Cepat (urutan model tercepat)"), ("smart", "Lebih pintar (Flash penuh dulu)")]}),
 
@@ -159,7 +168,7 @@ FIELDS = [
      {"help": "Siapa pun yang tahu PIN di Wi-Fi rumah bisa melihat layar dan mengetik di PC. PC memberi tanda setiap "
               "kali dipakai. Matikan bila tidak perlu."}),
     ("Keamanan & Sistem", "CONFIRM_DANGEROUS_ACTIONS", "Minta konfirmasi untuk aksi berbahaya", "bool",
-     {"help": "Shutdown, kosongkan Recycle Bin, jalankan perintah PowerShell, dll."}),
+     {"help": "Shutdown, kosongkan Tempat Sampah, jalankan perintah terminal, dll."}),
     ("Keamanan & Sistem", "PROACTIVE_ALERTS", "Peringatan otomatis (baterai, CPU, RAM, disk)", "bool", {}),
     ("Keamanan & Sistem", "FAN_SAFE_CELSIUS", "Kipas kembali otomatis kalau CPU sepanas ini (°C, 0 = mati)", "int",
      {"min": 0, "max": 95, "help": "Berlaku saat kipas diatur manual, karena mode manual tidak mengikuti suhu. Sesudah itu kipas tetap otomatis sampai diatur lagi."}),
@@ -171,12 +180,19 @@ FIELDS = [
       "help": "Hanya nama pengirim yang diucapkan (\"ada pesan WhatsApp dari Rina, mau saya bacakan?\"); isinya hanya "
               "kalau Anda jawab \"ya\". Diam saat Do Not Disturb, saat layar penuh (game/film), atau saat aplikasi "
               "chat-nya sedang Anda buka."}),
+    ("Asisten Proaktif", "PRIORITY_CONTACTS", "Kontak prioritas (selalu diumumkan lebih dulu)", "list",
+     {"help": "Nama kontak atau grup penting (pisahkan dengan koma, mis. Mama, Ayah, Dosen). Pesan dari mereka tetap diberitahukan walau dari grup."}),
     ("Asisten Proaktif", "AWAY_MINUTES", "Dianggap pergi setelah tidak ada aktivitas (menit, 0 = mati)", "int",
      {"min": 0, "max": 180, "help": "Tanpa keyboard, mouse, atau perintah selama ini: kabar kecil (pesan, gambar "
                                     "selesai, baterai penuh) disimpan dan diceritakan saat Anda kembali. Peringatan "
                                     "dan pengingat tetap diucapkan langsung."}),
+    ("Asisten Proaktif", "PERSONA_REMARKS", "Sesekali berkomentar saat pas waktunya", "bool",
+     {"help": "Misalnya \"sudah larut\" lewat tengah malam, atau warna lampu keempat dalam lima menit. Paling banyak sekali dalam 20 menit."}),
     ("Asisten Proaktif", "WELCOME_BACK", "Sapa & ceritakan yang terlewat saat Anda kembali", "bool",
-     {"help": "Pagi hari setelah semalaman pergi: langsung ringkasan hari ini (agenda, cuaca, pesan)."}),
+     {"help": "Saat laptop dinyalakan: sapaan singkat. Pagi hari setelah semalaman pergi: langsung ringkasan hari ini (agenda, cuaca, pesan)."}),
+    ("Asisten Proaktif", "WELCOME_AFTER_MINUTES", "Ucapkan \"selamat datang kembali\" setelah pergi (menit)", "int",
+     {"min": 1, "max": 600, "help": "Saat keyboard atau mouse kembali disentuh. Kalau ada musik atau video yang berputar selama Anda pergi: "
+                                    "baru setelah 1 jam, karena mungkin Anda sedang menontonnya. Harus lebih lama dari batas \"dianggap pergi\"."}),
     ("Asisten Proaktif", "WEEKLY_REMIND_MINUTES", "Ingatkan sebelum kuliah (menit, 0 = mati)", "int",
      {"min": 0, "max": 180, "help": "Dari jadwal di skrip pengingat_jadwal. Diucapkan dan dikirim ke HP, jam 06.00 sampai 22.00."}),
     ("Asisten Proaktif", "RAIN_ALERTS", "Peringatan sebelum hujan", "bool",
@@ -193,6 +209,8 @@ FIELDS = [
     ("Rumah (Lampu)", "LAMP_NIGHT_BRIGHTNESS", "Kecerahan lampu malam (%)", "int", {"min": 1, "max": 100}),
     ("Rumah (Lampu)", "LAMP_AWAY_MINUTES", "Redupkan lampu bila pergi lebih dari (menit, 0 = tidak)", "int",
      {"min": 0, "max": 240}),
+    ("Rumah (Lampu)", "LAMP_IDLE_OFF_MINUTES", "Matikan lampu bila tidak aktif lebih dari (menit, 0 = tidak)", "int",
+     {"min": 0, "max": 480, "help": "Bila laptop tidak disentuh selama waktu ini (default 120 menit / 2 jam), lampu otomatis dimatikan. Saat Anda kembali, lampu otomatis dinyalakan lagi."}),
     ("Rumah (Lampu)", "LAMP_ALARM_LIGHT", "Lampu ikut alarm & pengingat", "bool",
      {"help": "Alarm: lampu menyala perlahan seperti matahari terbit. Timer/pengingat: lampu berkedip (kalau menyala)."}),
 ]
@@ -315,27 +333,6 @@ def save(values: dict) -> dict:
 
 # ───────────────────────────── helpers ─────────────────────────────
 
-def _startup_shortcut() -> Path:
-    return Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Digidaw.lnk"
-
-
-def make_shortcut(path: Path, arguments: str = ""):
-    """Windows shortcut that starts Digidaw without a console window."""
-    launcher = config.BASE_DIR / "start_digidaw.vbs"
-    icon = config.BASE_DIR / "digidaw.ico"
-    script = (
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); "
-        "$s.TargetPath = \"$env:SystemRoot\\System32\\wscript.exe\"; "
-        "$s.Arguments = '\"' + $env:VBS + '\" ' + $env:ARGS; "
-        "$s.WorkingDirectory = $env:DIR; $s.IconLocation = $env:ICO; "
-        "$s.Description = 'Digidaw - Personal AI Assistant'; $s.Save()"
-    )
-    env = dict(os.environ, LNK=str(path), VBS=str(launcher), ARGS=arguments,
-               DIR=str(config.BASE_DIR), ICO=str(icon))
-    subprocess.run(["powershell", "-NoProfile", "-Command", script], env=env, check=True,
-                   capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-
-
 LINUX_AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / "digidaw.desktop"
 
 
@@ -362,7 +359,7 @@ RestartSec=3
 
 def ensure_keep_apps():
     """Make sure stopping / restarting Digidaw (autostart unit from uwsm) never kills the apps it opened."""
-    if os.name == "nt" or not LINUX_AUTOSTART.exists():
+    if not LINUX_AUTOSTART.exists():
         return
     try:
         if LINUX_KEEP_APPS.exists() and LINUX_KEEP_APPS.read_text(encoding="utf-8") == KEEP_APPS_CONF:
@@ -384,7 +381,7 @@ def service_unit() -> str:
     return f"""# Written by Digidaw (settings.install_service). Start / stop: systemctl --user start|stop digidaw
 [Unit]
 Description=Digidaw - asisten suara
-After=graphical-session.target pipewire.service
+After=graphical-session.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
 
 [Service]
@@ -413,7 +410,7 @@ def _temporary_copy() -> bool:
 
 def install_service() -> bool:
     """Write (or update) the user service. True when it is in place."""
-    if os.name == "nt" or not shutil.which("systemctl"):
+    if not shutil.which("systemctl"):
         return False
     if _temporary_copy():
         return False                     # (a working copy under /tmp pointed the real service at itself; gone after a reboot, Digidaw couldn't start: 6 Nov)
@@ -429,28 +426,20 @@ def install_service() -> bool:
 
 
 def set_autostart(enabled: bool):
-    if os.name != "nt":
-        # at login through the service (supervised), never also through the desktop autostart (a second copy)
-        LINUX_AUTOSTART.unlink(missing_ok=True)
-        if install_service():
-            subprocess.run(["systemctl", "--user", "enable" if enabled else "disable", "digidaw.service"],
-                           capture_output=True, timeout=10)
-        elif enabled:
-            LINUX_AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
-            LINUX_AUTOSTART.write_text(linux_desktop_entry("--background"), encoding="utf-8")
-            ensure_keep_apps()
-        return
-    link = _startup_shortcut()
-    if enabled:
-        make_shortcut(link, "--background")
-    else:
-        link.unlink(missing_ok=True)
+    # at login through the service (supervised), never also through the desktop autostart (a second copy)
+    LINUX_AUTOSTART.unlink(missing_ok=True)
+    if install_service():
+        subprocess.run(["systemctl", "--user", "enable" if enabled else "disable", "digidaw.service"],
+                       capture_output=True, timeout=10)
+    elif enabled:
+        LINUX_AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+        LINUX_AUTOSTART.write_text(linux_desktop_entry("--background"), encoding="utf-8")
+        ensure_keep_apps()
 
 
 def pick_folder(initial: str = "") -> str:
     """Native folder picker (runs in its own process so it can't disturb Digidaw's threads)."""
-    import shutil
-    if os.name != "nt" and shutil.which("zenity"):
+    if shutil.which("zenity"):
         result = subprocess.run(["zenity", "--file-selection", "--directory", "--title=Pilih folder",
                                  f"--filename={(initial or str(Path.home())).rstrip('/')}/"],
                                 capture_output=True, text=True, timeout=600)
@@ -461,9 +450,7 @@ def pick_folder(initial: str = "") -> str:
         "root = tk.Tk(); root.withdraw(); root.attributes('-topmost', True)\n"
         "print(filedialog.askdirectory(initialdir=sys.argv[1] or None, title='Pilih folder') or '')\n"
     )
-    exe = Path(sys.executable)
-    pythonw = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
-    result = subprocess.run([str(pythonw if pythonw.exists() else exe), "-c", code, initial or ""],
+    result = subprocess.run([sys.executable, "-c", code, initial or ""],
                             capture_output=True, text=True, timeout=600)
     return os.path.normpath(result.stdout.strip()) if result.stdout.strip() else ""
 

@@ -41,6 +41,8 @@ CATALOG = {
     "lamp_power": "nyalakan / matikan LAMPU", "lamp_brightness": "terang atau redup LAMPU",
     "lamp_color": "warna LAMPU", "lamp_scene": "suasana lampu: baca, kerja, santai, film, tidur, pesta",
     "lamp_status": "keadaan lampu sekarang", "take_screenshot": "ambil tangkapan layar",
+    "open_last_screenshot": "buka gambar hasil screenshot terakhir (bukan clipboard)",
+    "close_last_screenshot": "tutup gambar screenshot yang sedang dibuka",
     "type_text": "ketik teks ke jendela yang aktif", "press_keys": "tekan tombol / shortcut keyboard",
     "get_clipboard": "baca isi clipboard", "set_clipboard": "salin teks ke clipboard",
     "write_note": "catat sesuatu di catatan", "read_last_note": "bacakan catatan terakhir",
@@ -53,19 +55,23 @@ CATALOG = {
     "list_classes": "jadwal kuliah: hari ini, besok, atau per hari",
     "delete_event": "hapus acara dari agenda", "open_agenda_page": "buka halaman agenda / jadwal", "test_alarm": "coba bunyikan alarm",
     "sound_settings": "ganti suara alarm", "get_weather": "cuaca sekarang", "get_forecast": "perkiraan cuaca, hujan, besok",
-    "get_system_status": "CPU, RAM, disk, baterai", "get_temperature": "suhu laptop",
+    "get_system_status": "seluruh status sekaligus: CPU, RAM, disk, baterai (hanya kalau diminta semuanya)", "get_temperature": "suhu laptop, CPU, GPU, atau SSD",
+    "get_ram": "berapa RAM yang terpakai", "get_cpu": "berapa beban CPU", "get_gpu": "pemakaian GPU atau RTX dan VRAM",
     "get_network_info": "wifi yang dipakai, IP, jaringan", "open_folder": "buka folder", "open_file": "buka file",
     "find_files": "cari file", "create_folder": "buat folder baru", "create_file": "buat file baru berisi teks",
     "delete_file": "hapus file", "remember": "simpan fakta / kesukaan user untuk diingat",
-    "recall_memories": "sebutkan apa yang kamu ingat tentang user", "learned_habits": "kebiasaan user yang dipelajari",
+    "recall_memories": "sebutkan apa yang kamu ingat tentang user", "learned_habits": "kebiasaan user yang dipelajari", "learned_routines": "kebiasaan harian user dan apa yang dilakukan otomatis",
     "lock_workstation": "kunci laptop", "shutdown_pc": "matikan komputer sekarang", "restart_pc": "restart komputer",
+    "leaving": "user pamit pergi / keluar rumah / berangkat (lampu dan layar dimatikan, musik dijeda)",
+    "arriving": "user bilang sudah pulang / kembali ke rumah",
     "sleep_pc": "tidurkan laptop", "run_command": "jalankan perintah terminal yang disebut user", "run_as_root": "jalankan perintah yang butuh sudo atau root", "coin_price": "harga kripto", "gold_price": "harga emas", "exchange_rate": "kurs mata uang asing ke rupiah",
     "world_time": "jam di kota atau negara lain", "apps_open": "apakah aplikasi tertentu masih berjalan", "get_battery": "sisa baterai saja",
     "clean_temp_files": "bersihkan file sementara / sampah", "empty_recycle_bin": "kosongkan tempat sampah",
-    "read_notifications": "baca pesan / notifikasi masuk", "reply_message": "balas / kirim pesan WhatsApp atau WhatsApp bisnis",
+    "read_notifications": "baca pesan / notifikasi masuk", "reply_message": "balas / kirim pesan WhatsApp atau WhatsApp bisnis", "compose": "mulai susun pesan balasan WhatsApp",
+    "debug_screen": "analisis dan bantu perbaiki error di layar atau terminal", "analyze_screen": "lihat dan jelaskan apa yang ada di layar",
     "watch_for": "kabari user kalau sesuatu terjadi nanti", "list_watches": "apa yang sedang dipantau",
     "cancel_watch": "batalkan pantauan", "daily_recap": "rangkuman hari ini", "screen_time": "lama pakai laptop hari ini",
-    "performance_report": "laporan kinerja Digidaw", "sun_today": "jam matahari terbit / terbenam",
+    "performance_report": "laporan kinerja Digidaw", "quality_report": "laporan mutu Digidaw minggu ini dibanding minggu lalu", "sun_today": "jam matahari terbit / terbenam",
     "ai_status": "status / limit AI (Gemini)", "get_selected_text": "baca teks yang sedang dipilih",
     "wifi_power": "nyalakan / matikan Wi-Fi", "wifi_connect": "sambung ke jaringan Wi-Fi tertentu",
     "bluetooth": "nyalakan / matikan Bluetooth, sambung / putuskan perangkat", "power_mode": "mode daya: hemat, seimbang, performa",
@@ -78,6 +84,11 @@ CATALOG = {
     "screen_power": "matikan / nyalakan layar", "list_folder": "lihat isi sebuah folder",
     "read_text_file": "baca isi file teks", "move_file": "pindahkan file", "copy_file": "salin file ke folder lain",
     "rename_file": "ganti nama file", "click_on_screen": "klik satu benda yang terlihat di layar",
+    "research_web": "cari tahu sesuatu di internet dengan membaca beberapa halaman lalu melapor: riset, perbandingan, rekomendasi",
+    "daily_briefing": "bacakan laporan pagi: hari, agenda, cuaca, dan berita", "latest_news": "bacakan berita terbaru, boleh tentang satu topik", "ihsg": "nilai IHSG, indeks saham Indonesia", "news_details": "cari tahu lebih jauh satu berita dari laporan pagi",
+    "add_news_topic": "tambah topik berita laporan pagi", "remove_news_topic": "hapus topik berita laporan pagi", "list_news_topics": "topik berita laporan pagi apa saja",
+    "browse_web": "kerjakan tugas di situs web lewat browser sendiri tanpa akun pengguna: buka situs, cari di dalamnya, baca hasilnya",
+    "web_details": "bacakan rincian hasil riset internet terakhir", "open_web_source": "buka sumber hasil riset terakhir di browser",
     "do_on_screen": "kerjakan tugas beberapa langkah di layar: mencari di browser, mengisi formulir, mengubah pengaturan aplikasi",
     "stop_task": "hentikan tugas di layar yang sedang berjalan", "resume_task": "lanjutkan tugas di layar yang menunggu",
     "app_volume": "atur atau cek volume suara satu aplikasi tertentu (misal discord, spotify, firefox)",
@@ -89,14 +100,29 @@ CATALOG = {
     "open_ports": "daftar semua port jaringan yang sedang terbuka di komputer ini",
     "service_control": "cek status, jalankan, hentikan, atau restart service systemd",
     "explain_last_error": "jelaskan error yang sedang dipilih, di clipboard, atau di layar terminal",
+    "agent_status": "cek status agen koding di terminal (Antigravity, Claude Code, Gemini CLI, Codex, Aider)",
+    "focus_agent": "pindah fokus ke jendela terminal tempat agen koding berjalan",
+    "agent_changes": "ringkas file apa saja yang diubah oleh agen koding di proyek (git status)",
+    "send_to_agent": "ketik / kirim instruksi ke terminal agen koding",
+    "open_last_coding_project": "buka terminal di folder proyek koding terakhir yang dikerjakan",
+    "add_automation": "buat aturan otomatis kalau kondisi terjadi maka jalankan aksi",
+    "list_automations": "daftar aturan otomatis yang tersimpan",
+    "toggle_automation": "aktifkan atau matikan aturan otomatis",
+    "delete_automation": "hapus aturan otomatis",
+    "save_workspace_session": "simpan ruang kerja / layout jendela Hyprland saat ini dengan nama tertentu",
+    "restore_workspace_session": "buka atau pulihkan ruang kerja / sesi workspace yang pernah disimpan (termasuk 'sebelumnya')",
+    "list_workspace_sessions": "lihat daftar ruang kerja / sesi workspace yang tersimpan",
+    "describe_workspace_session": "lihat isi aplikasi dan workspace di dalam satu ruang kerja tersimpan",
+    "delete_workspace_session": "hapus ruang kerja / sesi workspace yang tersimpan",
+    "refresh_wake_model": "perbarui model suara panggilan Digidaw dari pemakaian harian",
 }
 
 EXAMPLES = [
     ("gedein suaranya", "volume_up"), ("musik jazz buat kerja dong", "play_youtube"), ("terangin layar", "set_brightness"),
     ("nyalain lampunya", "lamp_power"), ("lampu warna ungu", "lamp_color"), ("kamarnya terlalu terang, redupin", "lamp_brightness"),
     ("ingetin aku jemput adik jam 4 sore", "set_reminder_at"), ("bangunin aku jam 6", "set_alarm"),
-    ("timer 10 menit", "set_timer"), ("catat nomor rekening baru", "write_note"), ("sisa batre berapa", "get_system_status"),
-    ("jendela apa aja yang kebuka", "list_windows"), ("tangkap layar", "take_screenshot"), ("cuaca besok gimana", "get_forecast"),
+    ("timer 10 menit", "set_timer"), ("catat nomor rekening baru", "write_note"), ("sisa batre berapa", "get_battery"), ("ram kepakai berapa sih", "get_ram"), ("rtx lagi dipakai berapa persen", "get_gpu"),
+    ("jendela apa aja yang kebuka", "list_windows"), ("tangkap layar", "take_screenshot"), ("buka hasil screenshot", "open_last_screenshot"), ("cuaca besok gimana", "get_forecast"),
     ("ada pesan baru nggak", "read_notifications"), ("jadwalku minggu ini apa", "list_events"), ("tekan alt tab", "press_keys"),
     ("ketik selamat pagi", "type_text"), ("jalankan ls di terminal", "run_command"), ("bikin folder proyek", "create_folder"),
     ("copy kata selamat ke clipboard", "set_clipboard"), ("matikan laptop 10 menit lagi", "sleep_timer"),
@@ -104,9 +130,11 @@ EXAMPLES = [
     ("hidupkan wifi", "wifi_power"), ("konekin bluetooth ke speaker", "bluetooth"), ("pakai mode hemat baterai", "power_mode"),
     ("isi folder dokumen apa aja", "list_folder"), ("pindahin foto.jpg ke dokumen", "move_file"), ("klik tombol simpan", "click_on_screen"),
     ("buka chrome terus cari tiket kereta lalu buka hasil pertama", "do_on_screen"), ("ganti tema vs code jadi terang", "do_on_screen"),
+    ("kasih aku laporan pagi", "daily_briefing"), ("cari tahu hp terbaik 3 jutaan", "research_web"), ("masuk ke situs bmkg lihat cuaca besok", "browse_web"),
     ("kurs yen hari ini", AI), ("siapa menteri keuangan sekarang", AI), ("ringkas halaman ini", AI), ("nyalakan hotspot", AI),
     ("apa yang ada di layarku", AI), ("selamat pagi", CHAT), ("aku lagi sedih", CHAT), ("makasih banyak", CHAT), ("kamu siapa", CHAT),
-    ("kamu bisa apa aja", CHAT), ("kenapa air laut asin", KNOW), ("ibu kota jepang apa", KNOW), ("berapa 15 ditambah 8", KNOW),
+    ("kamu bisa apa aja", CHAT), ("hahaha", CHAT), ("hari ini enaknya ngapain ya", CHAT), ("menurutmu mending istirahat atau lanjut kerja", CHAT),
+    ("akhirnya tugasku kelar juga", CHAT), ("kenapa air laut asin", KNOW), ("ibu kota jepang apa", KNOW), ("berapa 15 ditambah 8", KNOW),
     ("buatkan puisi tentang hujan", KNOW), ("ceritain dongeng", KNOW), ("bikin lelucon", KNOW),
     ("apa yang kamu ingat tentang aku", "recall_memories"), ("buatkan aplikasi kasir", AI),
     ("kipasnya bikin 60 persen", "fan_speed"), ("tolong jalanin skripku yang cek cpu", "run_script"),
@@ -114,7 +142,12 @@ EXAMPLES = [
     ("kecilkan suara discord ke 30 persen", "app_volume"), ("bisukan mikrofon", "mic_control"),
     ("siapa yang pakai port 8080", "port_process"), ("port mana saja yang lagi kebuka", "open_ports"),
     ("restart service bluetooth", "service_control"),
+    ("kenapa kodenya error", "debug_screen"), ("bantu debug error di terminal", "debug_screen"),
     ("salin teks di layar", "copy_screen_text"), ("jelaskan error ini", "explain_last_error"),
+    ("simpan ruang kerja ini sebagai skripsi", "save_workspace_session"),
+    ("buka ruang kerja skripsi", "restore_workspace_session"),
+    ("jalankan sesi tes", "restore_workspace_session"),
+    ("kembalikan ruang kerja sebelumnya", "restore_workspace_session"),
     ("daun meja piring", ASK), ("gigi chord buku", ASK), ("itu dari sini kok", ASK),
     # what the real use taught (logs, Nov 2026; teaching.py has the rest)
     ("buka get up", "open_application"), ("buka warship lo", "open_application"), ("tutup semua tuner", "close_application"), ("pigi chord digi buka terminal", "open_application"),
@@ -137,13 +170,13 @@ Alat yang ada:
 {tools}
 
 Pilihan lain:
-- {AI}: butuh internet atau informasi terbaru (berita, harga, kurs, skor, siapa yang menjabat sekarang), melihat isi layar, merangkum halaman, tugas rumit, membuat program, beberapa perintah sekaligus, atau permintaan di komputer yang tidak ada alatnya.
-- {CHAT}: sapaan, terima kasih, obrolan, perasaan, pertanyaan tentang dirimu.
+- {AI}: butuh internet atau informasi terbaru (berita, harga, kurs, skor, siapa yang menjabat sekarang), melihat isi layar, merangkum halaman, tugas rumit, diskusi/analisis mendalam, membuat program, beberapa perintah sekaligus, atau permintaan di komputer yang tidak ada alatnya.
+- {CHAT}: sapaan, terima kasih, tawa/reaksi singkat, obrolan santai, cerita/kabar keseharian, perasaan, minta saran/pendapat ringan, atau pertanyaan tentang dirimu.
 - {KNOW}: pengetahuan umum yang tidak berubah, hitungan, minta dibuatkan pantun, puisi, cerita, atau lelucon.
-- {ASK}: kalimatnya kacau, terpotong, atau tidak jelas maksudnya. Jangan menebak. Satu atau dua kata yang bukan sapaan dan bukan perintah juga ini, walaupun terdengar seperti obrolan.
+- {ASK}: kalimatnya kacau, terpotong, atau tidak jelas maksudnya. Jangan menebak. Satu atau dua kata acak yang bukan sapaan/reaksi wajar dan bukan perintah juga ini.
 
 Hal yang sering keliru:
-- {CHAT} hanya untuk sapaan, terima kasih, perasaan, atau pertanyaan tentang dirimu yang jelas. Kata tak jelas bukan obrolan.
+- {CHAT} untuk sapaan, tawa/reaksi wajar ("hahaha", "mantap"), terima kasih, perasaan, obrolan/saran santai, atau pertanyaan tentang dirimu. Kata acak salah dengar bukan obrolan.
 - "buka X" dengan X nama yang asing tetap open_application: nama aplikasi sering terdengar aneh. Tapi "buka" tanpa nama yang jelas ("buka di", "buka dikit") itu {ASK}.
 - "tutup X" dengan X nama yang asing tetap close_application.
 - Kata seperti "gigi", "biji", "pigi chord", "7 daun" di awal kalimat adalah nama Digidaw yang salah dengar: abaikan, pilih menurut sisa kalimatnya.
@@ -160,6 +193,11 @@ Contoh:
 _LAMP_WORDS = r"lampu|warna|terang|redup|gelap|merah|hijau|biru|kuning|oranye|jingga|ungu|pink|toska|cyan|putih|hangat"
 MUST_SAY = {
     "reply_message": r"balas|bales|kirim|bilang|jawab|sampaikan",
+    # (18 Nov: "Saya ingin keluar" got the gold price, twice: a fact nobody asked for is no cheap mistake either)
+    "gold_price": r"emas|gold|antam|logam mulia", "coin_price": r"kripto|crypto|bitcoin|btc|eth|ethereum|koin|coin|doge|solana|usdt",
+    "exchange_rate": r"kurs|dolar|dollar|usd|euro|yen|ringgit|yuan|won\b|pound|riyal|rupiah|mata uang|nilai tukar|sgd|aud",
+    "leaving": r"pergi|keluar|berangkat|pamit|otw|cabut|jalan|tinggal|kampus|kuliah|kantor|kerja|jemput|antar|nganter",
+    "arriving": r"pulang|balik|kembali|datang|sampai|tiba",
     "open_application": r"buka|bukakan|open|jalankan|mulai|masuk|pindah|ke\b|pakai|butuh|mau",
     "close_application": r"tutup|close|matikan|keluar|hentikan|quit|kill|untuk|utuk", "close_many": r"tutup|close|matikan",
     "close_all_apps": r"tutup|close", "close_others": r"tutup|close", "close_tab": r"tutup|close", "close_current_tab": r"tutup|close",
@@ -177,8 +215,8 @@ MUST_SAY = {
     "window_action": r"jendela|window|perbesar|perkecil|kecilkan|besarkan|layar penuh|full ?screen|minimize|maximize|pulihkan|kiri|kanan|snap|desktop", "focus_window": r"pindah|beralih|fokus|ke\b|balik|kembali|tampilkan|menuju|lihat|buka",
     "switch_workspace": r"workspace|work|word|space|ws\b|sp\b|pindah|ke\b|geser|desktop", "move_to_workspace": r"workspace|work|word|space|ws\b|sp\b|pindah|kirim|lempar|geser|taruh|tindakan",
     "press_keys": r"tekan|klik|pencet|press|enter|ctrl|shift|alt|tombol|tab\b|escape|esc|spasi", "type_text": r"ketik|tulis|type|masukkan", "set_clipboard": r"salin|copy|kopi|clipboard",
-    "fan_speed": r"kipas|fan|van|pan\b|friend", "bluetooth": r"bluetooth|headset|earphone|earbuds|tws|speaker|keyboard|mouse|sambung", "wifi_power": r"wi ?fi", "wifi_connect": r"wi ?fi|sambung", "screen_power": r"layar|monitor",
-    "do_not_disturb": r"ganggu|notif|senyap", "take_screenshot": r"screenshot|tangkap|layar|foto", "audio_output": r"suara|audio|speaker|headset|keluaran", "cancel_watch": r"pantau|kabari", "remember": r"ingat|simpan|catat|nama|suka|tahu",
+    "fan_speed": r"kipas|fan|van|pan\b|friend", "bluetooth": r"bluetooth|headset|earphone|earbuds|tws|speaker|keyboard|mouse|sambung", "wifi_power": r"(?:matikan|nyalakan|nyolakan|naikkan|hidupkan|aktifkan|nonaktifkan|putuskan|matiin|nyalain|idupin|hidupin|buka|tutup|sambung|on\b|off\b).*wi ?fi|wi ?fi.*\b(?:(?:di)?matikan|(?:di)?nyalakan|(?:di)?hidupkan|aktifkan|nonaktifkan|(?:di)?matiin|(?:di)?nyalain|(?:di)?idupin|on|off)\b", "wifi_connect": r"wi ?fi|sambung", "screen_power": r"(?:matikan|nyalakan|hidupkan|padamkan|gelapkan|matiin|nyalain|on\b|off\b).*(?:layar|monitor)|(?:layar|monitor).*\b(?:matikan|nyalakan|hidupkan|padamkan|matiin|nyalain|mati|nyala|on|off|dimatikan|dinyalakan|dihidupkan|dipadamkan)\b",
+    "do_not_disturb": r"ganggu|notif|senyap", "take_screenshot": r"screenshot|screenshoot|tangkap|layar|foto", "open_last_screenshot": r"screenshot|screenshoot|tangkap|hasil|gambar|foto", "close_last_screenshot": r"tutup.*(?:screenshot|screenshoot|gambar|foto)", "audio_output": r"suara|audio|speaker|headset|keluaran", "cancel_watch": r"pantau|kabari", "remember": r"ingat|simpan|catat|nama|suka|tahu",
     "list_timers": r"timer|alarm|pengingat|sisa|reminder", "run_script": r"jalankan|jalanin|skrip|script|scrip|run|eksekusi|sc\b|terangkan",
     "app_volume": r"volume|suara|audio|bisu|mute|kecil|besar|naik|turun",
     "mic_control": r"mikrofon|mic\b|mike\b",
@@ -187,24 +225,105 @@ MUST_SAY = {
     "copy_screen_text": r"salin|copy|ocr|teks|tulisan",
     "port_process": r"port\b",
     "open_ports": r"port\b",
+    "research_web": r"cari|riset|internet|banding|rekomendasi|informasi|info|browsing|telusur",
+    "get_selected_text": r"blok|pilih|seleksi|sorot|tandai|selected", "latest_news": r"berita", "ihsg": r"ihsg|indeks|saham", "get_ram": r"ram\b|memori|memory", "get_cpu": r"cpu|prosesor|processor", "get_gpu": r"gpu|vga|grafis|rtx|nvidia|vram",
+    "daily_briefing": r"laporan|briefing|berita pagi", "news_details": r"berita", "add_news_topic": r"topik", "remove_news_topic": r"topik", "list_news_topics": r"topik",
+    "browse_web": r"situs|website|web\b|browsing|jelajah|\.com|\.id|tokopedia|shopee",
+    "web_details": r"rincian|detail|hasil",
+    "open_web_source": r"sumber",
     "service_control": r"service|servis|layanan|daemon|systemctl",
     "explain_last_error": r"error|gagal|kenapa|salah|exception|traceback",
+    "agent_status": r"agen|agent|antigravity|antifravity|agy|claude|codex|aider|opencode",
+    "focus_agent": r"agen|agent|antigravity|antifravity|agy|claude|codex|aider|opencode",
+    "agent_changes": r"agen|agent|antigravity|claude|codex|aider|diubah|perubahan|git",
+    "send_to_agent": r"ketik|kirim|instruksi|antigravity|agy|claude|codex|aider|agen",
+    "open_last_coding_project": r"proyek|project|ngoding|koding|coding",
+    "add_automation": r"kalau|jika|bila|setiap|jadwalkan|aturan|otomasi",
+    "list_automations": r"aturan|otomasi",
+    "toggle_automation": r"aturan|otomasi",
+    "delete_automation": r"hapus.*(?:aturan|otomasi)",
+    "save_workspace_session": r"(?:simpan|simpen|save|rekam|snapshot).*(?:ruang|sesi|workspace|layout|setup)",
+    "restore_workspace_session": r"(?:buka|pulihkan|kembalikan|balikin|muat|pindah|ganti|pakai|jalankan|jalanin|eksekusi|run|aktifkan|aktifin|mulai).*(?:ruang|sesi|workspace|layout|setup)",
+    "list_workspace_sessions": r"(?:ruang kerja|sesi kerja|sesi workspace|snapshot workspace|daftar sesi)",
+    "describe_workspace_session": r"(?:isi|detail|rincian|cek).*(?:ruang|sesi|workspace)",
+    "delete_workspace_session": r"hapus.*(?:ruang|sesi|workspace|layout|snapshot)",
+    "refresh_wake_model": r"perbarui|adaptasi|panggilan",
 }
-MUST_NOT_SAY = {"take_screenshot": r"rekam", "set_timer": r"\b(?:maju|mundur|lompat)\b", "lamp_brightness": r"\b(?:layar|monitor)\b", "lamp_power": r"\b(?:layar|monitor)\b"}
+MUST_NOT_SAY = {"media_control": r"\b(?:resolusi|kualitas|quality|\d{3,4} ?p)\b",    # ("atur resolusi musik 720" played the music, 18 Nov)
+                "open_last_screenshot": r"\b(?:tutup|close|hapus|buang|untuk|utuk|untung)\b",
+                "take_screenshot": r"rekam", "set_timer": r"\b(?:maju|mundur|lompat)\b", "lamp_brightness": r"\b(?:layar|monitor|rgb|keyboard|laptop|backlight)\b",
+                "lamp_power": r"\b(?:layar|monitor|rgb|keyboard|laptop|backlight)\b",
+                "lamp_color": r"\b(?:rgb|keyboard|laptop|backlight)\b", "lamp_scene": r"\b(?:rgb|keyboard|laptop|backlight)\b"}
+# Everything else that changes something needs a word for it too (20 Nov: "wifi nyala gak" switched the Wi-Fi off and a bare "layarnya" the
+# screen; the same holds for a song started, an alarm rung, a click made or a file renamed on a sentence that never asked for it)
+MUST_SAY.update({
+    "media_control": r"musik|lagu|video|youtube|putar|play|pause|paus|jeda|stop|setop|berhenti|hentikan|lanjut|resume|next|skip|lewati|"
+                     r"sebelum|ganti|ulang|maju|mundur|lompat|full ?screen|layar penuh|iklan|tutup|matikan|loop|menit|detik",
+    "play_youtube": r"putar|setel|mainkan|play|dengar|denger|nonton|lagu|musik|youtube|video|playlist",
+    "play_spotify": r"spotify|putar|setel|mainkan|play|lagu|musik",
+    "test_alarm": r"tes|test|coba|uji|bunyi|dengar",
+    "open_website": r"buka|bukakan|open|ke\b|masuk|tampilkan|lihat|situs|website|web\b",
+    "open_many": r"buka|bukakan|open|jalankan|nyalakan",
+    "open_folder": r"buka|bukakan|open|tampilkan|lihat|folder|direktori",
+    "open_file": r"buka|bukakan|open|tampilkan|lihat|putar|file|berkas",
+    "open_terminal_in": r"terminal|buka|open",
+    "open_script_manager": r"skrip|script|scrip|sc\b|screen|buka|tampilkan",
+    "close_script_window": r"tutup|close",
+    "create_folder": r"buat|bikin|create|tambah|baru",
+    "create_file": r"buat|bikin|create|tambah|baru|tulis",
+    "move_file": r"pindah|move|geser|taruh|masukkan",
+    "copy_file": r"salin|copy|kopi|duplikat|gandakan",
+    "rename_file": r"nama|rename|namai",
+    "side_by_side": r"kiri|kanan|bagi|sebelah|samping|berdampingan|split|dan\b",
+    "place_window": r"kiri|kanan|atas|bawah|tengah|taruh|geser|pindah|letak",
+    "tidy_windows": r"rapi|susun|atur|tata|tile|grid",
+    "switch_tab": r"tab",
+    "focus_previous": r"kembali|balik|sebelum|tadi|previous|lagi",
+    "click_on_screen": r"klik|tekan|pencet|ketuk|pilih|centang|tap",
+    "do_on_screen": r"klik|tekan|pencet|isi|pilih|kerjakan|lakukan|centang|ketik|tulis|cari|daftar|login|masuk|scroll|gulir",
+    "run_command": r"jalankan|run|perintah|command|terminal|eksekusi|ketik",
+    "run_as_root": r"sudo|root|admin|jalankan|perintah|install|pasang|hapus|update",
+    "compose": r"tulis|buat|bikin|kirim|pesan|email|surel|surat|chat|balas",
+    "watch_for": r"kabari|kabarin|beritahu|beri tahu|kasih tahu|pantau|awasi|ingatkan|kalau|jika|bilang",
+    "keyboard_backlight": r"keyboard|rgb|papan ketik|backlight|lampu laptop",
+    "stop_task": r"stop|setop|berhenti|hentikan|hentiin|udahan|batal|cukup|sudah|udah|jangan",
+    "resume_task": r"lanjut|terus|sudah|selesai|isi|kuisi|beres",
+    "cancel_shutdown": r"batal|jangan|cancel|tidak jadi|nggak jadi|gak jadi",
+})
 _MUST_SAY = {tool: re.compile(words, re.IGNORECASE) for tool, words in MUST_SAY.items()}
 _MUST_NOT_SAY = {tool: re.compile(words, re.IGNORECASE) for tool, words in MUST_NOT_SAY.items()}
 
 
 # two words or less, called small talk by the model: only with a word that really is small talk. "rawr", "oh", "do you" got an answer about them.
-TALK_WORDS = re.compile(r"\b(?:halo+|hallo+|hai+|hi|hei|hey|pagi|siang|sore|malam|selamat|makasih|terima kasih|thanks|thank you|oke|ok|okay|sip|siap|keren|mantap|bagus|hebat|"
-                        r"maaf|sorry|capek|cape|lelah|sedih|senang|bosan|ngantuk|lapar|kamu|anda|siapa|apa kabar|kabar\w*|wah|hebat|pintar|pinter|bodoh|tolol)\b", re.IGNORECASE)
+TALK_WORDS = re.compile(
+    r"\b(?:halo+|hallo+|hai+|hi|hei|hey|pagi|siang|sore|malam|selamat|assalamualaikum\w*|permisi|punten|"
+    r"makasih|terima kasih|thanks|thank you|sama-sama|kembali|"
+    r"oke|ok|okay|sip|siap|keren|mantap|mantul|jos|gokil|asik|asyik|bagus|hebat|pintar|pinter|bodoh|tolol|"
+    r"(?:ha){2,}\w*|(?:he){2,}\w*|(?:hi){2,}\w*|(?:wk){2,}\w*|lucu|kocak|ngakak|"
+    r"betul|benar|bener|setuju|boleh|bisa|lanjut|gas|ayo|yuk|santai|aman|lumayan|biasa|serius|beneran|masa|"
+    r"iya+|yap|yup|enggak|nggak|tidak|bukan|astaga|waduh|anjay|anjir|syukurlah|alhamdulillah|"
+    r"maaf|sorry|capek|cape|lelah|sedih|senang|bahagia|bosan|bosen|gabut|mager|malas|ngantuk|lapar|haus|kenyang|"
+    r"pusing|bingung|kesal|bete|marah|galau|stres|stress|sibuk|semangat|kangen|rindu|"
+    r"kamu|anda|siapa|apa kabar|kabar\w*|wah|tes|cek|hadir|bro|bang|bos|cuy)\b",
+    re.IGNORECASE,
+)
 
 
-def settle(choice: str, text: str, recent: str = "", online: bool = True) -> str:
+NOISE_SYLLABLE_RE = re.compile(r"^(?:p+u+h+|f+u+h+|h+u+f+t*|u+h+|e+h+|a+h+|o+h+|h+m+|m+h+|n+e+|n+a+)$", re.IGNORECASE)
+
+
+def _pure_sigh(text: str) -> bool:
+    tokens = re.findall(r"[a-zA-Z0-9]+", text)
+    return not tokens or all(NOISE_SYLLABLE_RE.fullmatch(t) for t in tokens)
+
+
+def settle(choice: str, text: str, recent: str = "", online: bool = True, asked: bool = False) -> str:
     """The model's choice, after what it can't be trusted with. A choice that doesn't fit the sentence: the online AI reads a longer one, a short one is asked back."""
+    if _pure_sigh(text):
+        return ASK
     if not believable(choice, text, recent):
         return AI if online and len(text.split()) >= 3 else ASK
-    if choice == CHAT and len(text.split()) <= 2 and not TALK_WORDS.search(text):
+    if choice == CHAT and len(text.split()) <= 2 and not asked and not TALK_WORDS.search(text):
         return ASK
     return choice
 
@@ -243,10 +362,13 @@ def _expand_turn(before: str, follow_up: str) -> str:
     return f"Sebelumnya: {before}\nLanjutan: {follow_up}"
 
 
-def expand(text: str, last_user: str) -> str:
+def expand(text: str, last_user: str, last_reply: str = "") -> str:
     """"kalau besok" after "cuaca hari ini": "cuaca besok". A whole sentence is something the rules and the choice can read.
     '' when it answered or echoed instead of rewriting."""
-    answer = local_llm.generate(EXPAND_SYSTEM, _expand_turn(last_user[:120], text), max_tokens=30, temperature=0.0, stop=["\n"],
+    context = last_user[:120]
+    if last_reply and any(w in text.lower() for w in ("yang", "pertama", "kedua", "ketiga", "keempat", "kelima", "terakhir", "tadi", "itu", "film", "lagu")):
+        context = f"{last_user[:80]} | asisten: {last_reply[:140]}"
+    answer = local_llm.generate(EXPAND_SYSTEM, _expand_turn(context, text), max_tokens=30, temperature=0.0, stop=["\n"],
                                 history=[(_expand_turn(before, then), whole) for before, then, whole in _EXPAND_SHOTS])
     answer = (answer or "").strip().strip('".')
     if ":" in answer or (STATES_RE.search(answer) and not STATES_RE.search(last_user + " " + text)):
@@ -381,12 +503,66 @@ def _tool_candidates(tool_name: str) -> str:
     return ""
 
 
+FAST_NAME_RE = re.compile(
+    r"(?:tolong |coba )?(?:buka|bukakan|jalankan|tutup|matikan|keluar dari|fokus(?:kan)?(?: ke)?|pindah ke|beralih ke)\s+"
+    r"(?:(situs|web|website)\s+|(?:aplikasi|jendela|program)\s+)?([a-zA-Z0-9._+-]{2,30})",
+    re.IGNORECASE,
+)
+FAST_BAD_NAMES = NOT_A_NAME | {
+    "semua", "ini", "itu", "tab", "layar", "musik", "lagu", "agenda", "skrip", "script", "paksa", "baru", "otomatis",
+}
+
+
+def _fast_fill_args(fn, text: str) -> dict | None:
+    """Instant regex extraction for unambiguous 1-arg commands, skipping the 2nd local LLM round-trip (~180-450 ms)."""
+    tname = fn.__name__
+    low = text.strip().lower()
+    digits = re.findall(r"\d+", text)
+    if tname in ("set_volume", "set_brightness"):
+        if len(digits) == 1 and not re.search(r"\b(?:naik|turun|tambah|kurang|lebih|kecil|besar|keras|pelan)", low):
+            n = int(digits[0])
+            if 0 <= n <= 100:
+                return {"level": n}
+    elif tname == "fan_speed":
+        if not digits and re.search(r"\b(?:auto|otomatis|normal)\b", low):
+            return {"auto": True}
+        if len(digits) == 1 and not re.search(r"\b(?:auto|otomatis)\b", low):
+            n = int(digits[0])
+            if 0 <= n <= 100:
+                return {"percent": n}
+    elif tname == "switch_workspace":
+        if len(digits) == 1 and not re.search(r"\b(?:berikut|lanjut|sebelum|next|prev)\b", low):
+            n = int(digits[0])
+            if 1 <= n <= 10:
+                return {"workspace": str(n)}
+    elif tname == "port_process":
+        if len(digits) == 1 and "port" in low and not re.search(r"\b(?:hentikan|matikan|kill|tutup|stop|bunuh)\b", low):
+            n = int(digits[0])
+            if 1 <= n <= 65535:
+                return {"port": n}
+    elif tname in ("open_application", "close_application", "focus_window", "open_website"):
+        m = FAST_NAME_RE.fullmatch(text.strip(" .,!?"))
+        if m:
+            web_kw, target = m.group(1), m.group(2)
+            if target.lower() not in FAST_BAD_NAMES:
+                if tname == "open_website":
+                    if "." in target or web_kw:
+                        return {"site": target}
+                else:
+                    return {"name": target}
+    return None
+
+
 def fill_args(fn, text: str, context: str = "", examples: list[tuple[str, dict]] | None = None) -> dict | None:
     """The arguments for this one skill from the sentence; None when a required one is missing or makes no sense (the
     online AI takes over). Optional ones only count when actually said; otherwise the skill's own default is right."""
     schema, required = args_schema(fn)
     if not schema["properties"]:
         return {}
+    if local_llm.generate is local_llm._REAL_GENERATE:
+        fast = _fast_fill_args(fn, text)
+        if fast is not None:
+            return fast
     doc = re.sub(r"\s+", " ", inspect.getdoc(fn) or "")[:500]
     shots = "".join(f'\n"{t}" -> {json.dumps(a, ensure_ascii=False)}' for t, a in examples or [])
     extra_ctx = _tool_candidates(fn.__name__)

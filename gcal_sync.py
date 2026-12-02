@@ -27,6 +27,7 @@ SCOPES = ["https://www.googleapis.com/auth/calendar.app.created"]
 API = "https://www.googleapis.com/calendar/v3"
 CALENDAR_NAME = "Digidaw"
 TIMEZONE = "Asia/Jakarta"
+HTTP_TIMEOUT = 15
 
 _lock = threading.Lock()
 _timer: threading.Timer | None = None
@@ -92,12 +93,13 @@ def _save_state(state: dict):
 def _calendar_id(session, state: dict) -> str:
     """The "Digidaw" calendar (created on first use; created again if the user deleted it)."""
     if state.get("calendar_id"):
-        r = session.get(f"{API}/calendars/{state['calendar_id']}")
+        r = session.get(f"{API}/calendars/{state['calendar_id']}", timeout=HTTP_TIMEOUT)
         if r.status_code == 200:
             return state["calendar_id"]
         state["events"] = {}                      # the calendar is gone: every event must be created again
     r = session.post(f"{API}/calendars", json={"summary": CALENDAR_NAME, "timeZone": TIMEZONE,
-                                               "description": "Agenda dari asisten Digidaw (disinkronkan otomatis)."})
+                                               "description": "Agenda dari asisten Digidaw (disinkronkan otomatis)."},
+                     timeout=HTTP_TIMEOUT)
     r.raise_for_status()
     state["calendar_id"] = r.json()["id"]
     return state["calendar_id"]
@@ -155,21 +157,21 @@ def sync_now() -> str:
                 if google_id and signatures.get(event["id"]) == signature:
                     continue
                 if google_id:
-                    r = session.put(f"{API}/calendars/{calendar}/events/{google_id}", json=body)
+                    r = session.put(f"{API}/calendars/{calendar}/events/{google_id}", json=body, timeout=HTTP_TIMEOUT)
                     if r.status_code in (404, 410):
                         google_id = None
                     else:
                         r.raise_for_status()
                         updated += 1
                 if not google_id:
-                    r = session.post(f"{API}/calendars/{calendar}/events", json=body)
+                    r = session.post(f"{API}/calendars/{calendar}/events", json=body, timeout=HTTP_TIMEOUT)
                     r.raise_for_status()
                     known[event["id"]] = r.json()["id"]
                     created += 1
                 signatures[event["id"]] = signature
             alive = {e["id"] for e in events}
             for agenda_id in [k for k in known if k not in alive]:
-                r = session.delete(f"{API}/calendars/{calendar}/events/{known[agenda_id]}")
+                r = session.delete(f"{API}/calendars/{calendar}/events/{known[agenda_id]}", timeout=HTTP_TIMEOUT)
                 if r.status_code not in (200, 204, 404, 410):
                     r.raise_for_status()
                 known.pop(agenda_id, None)

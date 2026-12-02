@@ -228,15 +228,33 @@ def _ok(result) -> bool:
 def _do_wifi(on: bool) -> str:
     if not _ok(ld.run(["nmcli", "radio", "wifi", "on" if on else "off"], timeout=10)):
         return f"Wi-Fi tidak bisa di{'nyalakan' if on else 'matikan'}, {T}."
+    try:
+        import stt
+        import local_stt
+        if not on:
+            # Switch STT immediately to offline Whisper instead of waiting for a failed Google timeout
+            if stt.stt_engine.online and not local_stt.internet_ok(timeout=0.4):
+                stt.stt_engine._set_online(False, "Wi-Fi dimatikan")
+        elif not stt.stt_engine.online:
+            def _recheck():
+                for delay in (2.5, 3.0, 4.0):
+                    time.sleep(delay)
+                    if stt.stt_engine.online:
+                        return
+                    if local_stt.internet_ok(timeout=1.5):
+                        stt.stt_engine._set_online(True)
+                        return
+            threading.Thread(target=_recheck, daemon=True, name="wifi-online-recheck").start()
+    except Exception:
+        pass
     return f"Wi-Fi {'menyala' if on else 'dimatikan'}, {T}."
 
 
 def wifi_power(on: bool = True) -> str:
-    """Turn Wi-Fi on or off ("matikan wifi", "nyalakan wifi"). Off asks first: Digidaw's hearing and voice need the
-    internet."""
+    """Turn Wi-Fi on or off ("matikan wifi", "nyalakan wifi"). Off asks first."""
     if on:
         return _do_wifi(True)
-    return safety.guard("mematikan Wi-Fi (pendengaran dan suara Digidaw ikut butuh internet)", _do_wifi, on=False)
+    return safety.guard("mematikan Wi-Fi (fitur online sementara nonaktif, mode offline tetap jalan)", _do_wifi, on=False)
 
 
 def wifi_connect(name: str) -> str:
@@ -261,10 +279,75 @@ def _closest(said: str, names: list[str]) -> str:
     return next((n for n in names if close and n.lower() == close[0]), "")
 
 
+MUSIC_SETTLES = 1.5            # seconds after the sound moved to or from a headset before looking whether the music stopped
+
+
+def _live() -> bool:
+    """Not while the tests run (they would see, and resume, the real player of this machine)."""
+    import os
+    return os.environ.get("SDL_AUDIODRIVER") != "dummy"
+
+
 def bluetooth(action: str, device: str = "") -> str:
     """Bluetooth. action: "on", "off", "connect" or "disconnect"; device: part of its name ("sambungkan bluetooth ke
     headset", "matikan bluetooth")."""
+    # Music that was playing goes on where the sound now comes out. A player pauses when its headset leaves, and the user then had to
+    # say "lanjutkan musik" (after 5 of 19 disconnects and 7 of 20 connects in the log of 5-16 Nov).
+    moving = str(action).lower().strip() in ("connect", "disconnect") and _live()
+    try:
+        import media
+        was_playing = moving and media.is_playing()
+    except Exception:
+        was_playing = False
+    result = _bluetooth(action, device)
+    if was_playing and re.search(r" (?:tersambung|terputus), ", result) and "sudah" not in result:
+        try:
+            deadline = time.time() + MUSIC_SETTLES
+            while media.is_playing() and time.time() < deadline:
+                time.sleep(min(0.25, max(0.0, deadline - time.time())))
+            if not media.is_playing():
+                media.media_control("play")
+                where = "di speaker laptop" if str(action).lower().strip() == "disconnect" else "di sana"
+                result = f"{result} Musiknya saya lanjutkan {where}."
+        except Exception as e:
+            diag.warn_once("pc.bluetooth_music", "musik tidak bisa dilanjutkan setelah bluetooth berganti", e)
+    return result
+
+
+BT_ASK_SECONDS = 30
+_bt_asked: dict = {}           # {"action", "names", "at"} while "Disambungkan ke yang mana?" waits for its answer
+
+
+def bluetooth_asked() -> dict | None:
+    return dict(_bt_asked) if _bt_asked and time.time() - _bt_asked["at"] < BT_ASK_SECONDS else None
+
+
+def bluetooth_answer(said: str) -> str | None:
+    """The device named by the answer to "Disambungkan ke yang mana?": "yang kedua", "realme", or misheard "realme Boots" for realme
+    Buds Air8 (22.30 on 17 Nov: the local brain asked the same question again). None when nothing is asked or the answer names none."""
+    asked = bluetooth_asked()
+    if not asked:
+        return None
+    names = asked["names"]
+    low = re.sub(r"[.,!?]", "", (said or "").lower()).strip()
+    import window_manager
+    index = window_manager.parse_choice_index(low, len(names))
+    if index is not None:
+        return names[index]
+    low = re.sub(r"^(?:(?:yang|ke|sambungkan|sambung|connect|pakai|pilih|itu)\s+)+|(?:\s+(?:aja|saja|dong|ya|itu|deh))+$", "", low).strip()
+    if len(low) < 3 or len(low.split()) > 4 or re.fullmatch(r"(?:tidak|nggak|enggak|gak|ga|batal|jangan|iya|oke|ok|sudah|udah)\b.*", low):
+        return None
+    match = _closest(low, names)
+    if not match:                            # one word in common, with one name only
+        words = {w for w in low.split() if len(w) >= 3}
+        hits = [n for n in names if words & set(n.lower().split())]
+        match = hits[0] if len(hits) == 1 else ""
+    return match or None
+
+
+def _bluetooth(action: str, device: str = "") -> str:
     action = action.lower().strip()
+    _bt_asked.clear()
     if action == "status":
         powered = re.search(r"Powered:\s*yes", ld.out(["bluetoothctl", "show"], timeout=5) or "")
         if not powered:
@@ -273,11 +356,26 @@ def bluetooth(action: str, device: str = "") -> str:
                   if line.startswith("Device ") and len(line.split(" ", 2)) == 3]
         return f"Bluetooth menyala, {T}, " + (f"tersambung ke {', '.join(joined)}." if joined else "belum tersambung ke perangkat apa pun.")
     if action in ("on", "off"):
-        if not _ok(ld.run(["bluetoothctl", "power", action], timeout=8)):
-            return f"Bluetooth tidak bisa di{'nyalakan' if action == 'on' else 'matikan'}, {T}."
-        return f"Bluetooth {'menyala' if action == 'on' else 'dimatikan'}, {T}."
+        if action == "on":
+            if re.search(r"Powered:\s*yes", ld.out(["bluetoothctl", "show"], timeout=4) or ""):
+                return f"Bluetooth menyala, {T}."
+            if shutil.which("rfkill"):
+                ld.run(["rfkill", "unblock", "bluetooth"], timeout=4)
+                time.sleep(0.25)
+            ok = _ok(ld.run(["bluetoothctl", "power", "on"], timeout=8))
+            if not ok:
+                time.sleep(0.35)
+                ok = _ok(ld.run(["bluetoothctl", "power", "on"], timeout=8))
+            if ok or re.search(r"Powered:\s*yes", ld.out(["bluetoothctl", "show"], timeout=4) or ""):
+                return f"Bluetooth menyala, {T}."
+            return f"Bluetooth tidak bisa dinyalakan, {T}."
+        if not _ok(ld.run(["bluetoothctl", "power", "off"], timeout=8)):
+            return f"Bluetooth tidak bisa dimatikan, {T}."
+        return f"Bluetooth dimatikan, {T}."
     if action not in ("connect", "disconnect"):
         return f"Perintah Bluetooth {action} belum saya kenal, {T}."
+    device = re.sub(r"^(?:(?:ke|dari|dengan|sama|perangkat|bluetooth)\s+)+", "", (device or "").strip(), flags=re.IGNORECASE)
+    device = re.sub(r"\s*\bbluetooth\b\s*", " ", device, flags=re.IGNORECASE).strip()
     devices = dict(reversed(line.split(" ", 2)[1:]) for line in ld.out(["bluetoothctl", "devices"], timeout=5).splitlines()
                    if line.startswith("Device ") and len(line.split(" ", 2)) == 3)
     if action == "disconnect" and not device:
@@ -285,14 +383,29 @@ def bluetooth(action: str, device: str = "") -> str:
             else f"Tidak ada perangkat Bluetooth yang tersambung, {T}."
     if action == "connect" and not device and len(devices) != 1:     # one known device needs no name
         names = ", ".join(devices)
+        if names:
+            _bt_asked.update(action="connect", names=list(devices), at=time.time())
         return f"Disambungkan ke yang mana, {T}? Yang dikenal: {names}." if names else f"Belum ada perangkat Bluetooth yang dikenal, {T}."
     match = next(iter(devices)) if action == "connect" and not device else _closest(device, list(devices))
     if not match:
         names = ", ".join(devices) or "belum ada"
         return f"Perangkat {device} tidak ada di daftar Bluetooth, {T}. Yang dikenal: {names}."
-    ld.run(["bluetoothctl", "power", "on"], timeout=8)
-    if _ok(ld.run(["bluetoothctl", action, devices[match]], timeout=15)):
-        return f"{match} {'tersambung' if action == 'connect' else 'terputus'}, {T}."
+    mac = devices[match]
+    # Fast check current connection status (prevents 15s hang if already connected/disconnected)
+    info = ld.out(["bluetoothctl", "info", mac], timeout=3)
+    is_connected = "Connected: yes" in info
+    if action == "connect" and is_connected:
+        return f"{match} sudah tersambung, {T}."
+    if action == "disconnect" and not is_connected and "Connected: no" in info:
+        return f"{match} memang sudah terputus, {T}."
+
+    ld.run(["bluetoothctl", "power", "on"], timeout=5)
+    worked = _ok(ld.run(["bluetoothctl", action, mac], timeout=7))
+    wanted = "Connected: yes" if action == "connect" else "Connected: no"
+    for _ in range(6):                   # (it disconnected at once on 7 Nov, the speakers changed, but bluetoothctl answered late: "tidak bisa diputuskan" after 15 s)
+        if worked or wanted in (ld.out(["bluetoothctl", "info", mac], timeout=3) or ""):
+            return f"{match} {'tersambung' if action == 'connect' else 'terputus'}, {T}."
+        time.sleep(0.5)
     return f"{match} tidak bisa di{'sambungkan' if action == 'connect' else 'putuskan'}. Pastikan perangkatnya menyala, {T}."
 
 
@@ -324,14 +437,88 @@ def answer_about_power(said: str, last_reply: str) -> str | None:
     return power_mode(words[0]) if known and len(words) <= 2 else None
 
 
-def do_not_disturb(on: bool = True) -> str:
-    """Do Not Disturb: notifications stay quiet ("aktifkan jangan ganggu"); Digidaw keeps small news to itself too."""
+DND_FILE = config.LOG_DIR / "dnd_since.json"
+DND_REMIND_HOURS = 6                 # on for this long: Digidaw asks once whether it should still be on
+
+
+def _dnd_state() -> dict:
+    try:
+        with open(DND_FILE, encoding="utf-8") as f:
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _dnd_save(state: dict | None):
+    import storage
+    try:
+        if state is None:
+            DND_FILE.unlink(missing_ok=True)
+        else:
+            storage.save_json(DND_FILE, state, mode=storage.PRIVATE)
+    except OSError as e:
+        diag.warn_once("pc.dnd", "catatan mode jangan ganggu tidak bisa disimpan", e)
+
+
+def _held_back(since: float) -> str:
+    """The messages nobody was told about while Do Not Disturb was on, and the offer to read them."""
+    if not since:
+        return ""
+    try:
+        import notifications
+        missed = notifications.unread_summary(since=since)
+        if not missed:
+            return ""
+        notifications.mark_told(since=since)
+        notifications.offer_reading()
+        return f" Selama itu {missed} Mau saya bacakan?"
+    except Exception as e:
+        diag.warn_once("pc.dnd_missed", "pesan selama mode jangan ganggu tidak bisa dirangkum", e)
+        return ""
+
+
+def do_not_disturb(on: bool = True, status: bool = False) -> str:
+    """Do Not Disturb: notifications stay quiet ("aktifkan jangan ganggu"); Digidaw keeps small news to itself too.
+    Switching it off says what was held back meanwhile. status=True reports whether it is active without changing it."""
+    if status:
+        import notifications
+        return f"Mode jangan ganggu sedang {'aktif' if notifications._do_not_disturb() else 'tidak aktif'}, {T}."
     for tool, args in (("swaync-client", ["-dn" if on else "-df"]),
                        ("makoctl", ["mode", "-a" if on else "-r", "do-not-disturb"]),
                        ("dunstctl", ["set-paused", "true" if on else "false"])):
         if shutil.which(tool) and _ok(ld.run([tool, *args], timeout=5)):
-            return f"Mode jangan ganggu {'aktif' if on else 'dimatikan'}, {T}."
+            if on:
+                _dnd_save({"since": time.time(), "reminded": False})
+                return f"Mode jangan ganggu aktif, {T}."
+            since = float(_dnd_state().get("since") or 0)
+            _dnd_save(None)
+            return f"Mode jangan ganggu dimatikan, {T}." + _held_back(since)
     return f"Mode jangan ganggu tidak bisa diubah di sini, {T}."
+
+
+def dnd_overdue(now: float | None = None) -> float:
+    """When Do Not Disturb was switched on, if that is long ago enough to ask about and nobody was asked yet; 0 otherwise.
+    (10 Nov: on from 21:08 until the next day, the morning report and every message held back, and nothing said why.)"""
+    import notifications
+    now = now or time.time()
+    state = _dnd_state()
+    if not notifications._do_not_disturb():
+        if state:
+            _dnd_save(None)              # (switched off somewhere else)
+        return 0.0
+    if not state.get("since"):
+        _dnd_save({"since": now, "reminded": False})     # switched on somewhere else: counted from now
+        return 0.0
+    if state.get("reminded") or now - float(state["since"]) < DND_REMIND_HOURS * 3600:
+        return 0.0
+    return float(state["since"])
+
+
+def dnd_reminded():
+    state = _dnd_state()
+    if state:
+        _dnd_save({**state, "reminded": True})
 
 
 def _sinks() -> list[dict]:
@@ -362,6 +549,23 @@ def screen_power(on: bool = False) -> str:
     return f"Layar saya {'nyalakan' if on else 'matikan'}, {T}."
 
 
+def screen_is_on() -> bool | None:
+    """Whether the laptop's screen shows anything (Hyprland's DPMS state); None when that can't be told."""
+    if not shutil.which("hyprctl"):
+        return None
+    monitors = [m for m in (ld._hypr_json("monitors") or []) if isinstance(m, dict) and not m.get("disabled")]
+    return any(m.get("dpmsStatus", True) for m in monitors) if monitors else None
+
+
+def set_screen(on: bool) -> bool:
+    """The screen dark, or lit again, quietly (for the automations: "aku pergi" and the return). In Hyprland only the mouse wakes
+    a dark screen (mouse_move_enables_dpms), a key doesn't: whoever darkens it must light it again. Never while the tests run:
+    they would switch off the real screen."""
+    if not _live() or not shutil.which("hyprctl"):
+        return False
+    return ld.dispatch("dpms", "on" if on else "off")
+
+
 def fan_speed(percent: int = -1, auto: bool = False) -> str:
     """The laptop's fan (NoteBook FanControl, what the user's "fanset 50" does): percent 0-100 ("kipas 50 persen",
     "fanset 70"), auto=True gives it back to the laptop ("kipas otomatis"), no arguments says how it is now."""
@@ -377,12 +581,27 @@ def fan_speed(percent: int = -1, auto: bool = False) -> str:
         mode = "otomatis" if re.search(r"Auto Control Enabled\s*:\s*true", status) else "manual"
         if not speed:
             return f"Status kipas tidak terbaca, {T}."
+        target = re.search(r"Target Fan Speed\s*:\s*([\d.]+)", status)
+        if target and mode == "manual" and abs(float(speed[1]) - float(target[1])) >= 5:    # (it was asked for 10, and said 48: it moves slowly)
+            return (f"Kipas sekarang {round(float(speed[1]))} persen, sedang menuju {round(float(target[1]))} persen" +
+                    (f", suhu {round(float(heat[1]))} derajat" if heat else "") + f", {T}.")
         return f"Kipas {round(float(speed[1]))} persen, mode {mode}" + (f", suhu {round(float(heat[1]))} derajat" if heat else "") + f", {T}."
     if percent > 100:
         return f"Kecepatan kipas hanya 0 sampai 100 persen, {T}."
     if percent == 0:
         return safety.guard("mengatur kipas laptop ke paling pelan", _set_fan, percent=0)
     return _set_fan(percent)
+
+
+def fan_target() -> float | None:
+    """The speed the fan was set to by hand, None when it follows the temperature (or can't be read)."""
+    if not shutil.which("nbfc"):
+        return None
+    status = ld.out(["nbfc", "status"], timeout=8) or ""
+    if not re.search(r"Auto Control Enabled\s*:\s*false", status):
+        return None
+    target = re.search(r"Target Fan Speed\s*:\s*([\d.]+)", status)
+    return float(target[1]) if target else None
 
 
 def fan_is_manual() -> bool:
@@ -508,13 +727,16 @@ def run_script(name: str, unsure: bool = False) -> str:
     if file and not unsure:
         return _start_script(file)
     if file:
-        return safety.guard(f"menjalankan skrip {file}", _start_script, asking=f"Jalankan skrip {_spoken(file)}, {T}?", file=file)
+        return safety.guard(f"menjalankan skrip {file}", _start_script, asking=f"Jalankan skrip {_spoken(file)}, {T}?",
+                            on_cancel=lambda: f"Oke, skripnya tidak jadi dijalankan, {T}.", file=file)
     close = difflib.get_close_matches(said, scripts, n=1, cutoff=0.7) if said else []
     if close:      # a misheard name must not start a script by itself: the user says which
         file = scripts[close[0]]
-        return safety.guard(f"menjalankan skrip {file}", _start_script, asking=f"Maksudnya skrip {_spoken(file)}?", file=file)
+        return safety.guard(f"menjalankan skrip {file}", _start_script, asking=f"Maksudnya skrip {_spoken(file)}?",
+                            on_cancel=lambda: f"Oke, maaf salah tangkap, {T}.", file=file)
     return safety.guard("membuka daftar skrip", open_script_manager,
-                        asking=f"Skrip {name} tidak ada, {T}. Mau saya bukakan daftarnya?")
+                        asking=f"Skrip {name} tidak ada, {T}. Mau saya bukakan daftarnya?",
+                        on_cancel=lambda: f"Baik, belum aku buka dulu daftarnya, {T}.")
 
 
 WINDOW_APPEARS_SECONDS = 8
@@ -699,6 +921,10 @@ def open_on_workspace(name: str, workspace: str) -> str:
     workspace = str(workspace)
     if not workspace.isdigit():
         return f"Workspace '{workspace}' tidak dikenal, {T}."
+    several = [part.strip() for part in re.split(r"\s+(?:dan|sama|serta)\s+|\s*,\s*", name) if part.strip()]
+    if len(several) > 1 and all(len(part.split()) <= 3 for part in several):
+        # "buka WhatsApp dan WhatsApp bisnis di workspace 1" opened only the second (13 Nov)
+        return " ".join(open_on_workspace(part, workspace) for part in several)
     in_routine = ld.opening_quietly()
     if not in_routine:
         ld.switch_workspace(workspace)
@@ -769,7 +995,7 @@ def _terminal_folder(folder: str) -> str | None:
     import system_control as sc
     said = re.sub(r"^(?:folder|direktori|dir)\s+", "", folder.strip().lower())
     target = sc._resolve_folder(said)
-    if os.path.isdir(target):
+    if os.path.isabs(target) and os.path.isdir(target):
         return target
     home = os.path.expanduser("~")
     wanted = said.replace(" ", "")
@@ -785,13 +1011,13 @@ def _terminal_folder(folder: str) -> str | None:
 
 
 def open_terminal_in(folder: str) -> str:
-    """Open a terminal in a folder ('buka terminal di folder project', 'buka terminal di downloads')."""
+    """Open a floating terminal in a folder ('buka terminal di folder project', 'buka terminal di downloads')."""
     path = _terminal_folder(folder)
     if not path:
         return f"Folder {folder} tidak ditemukan, {T}."
     # (its title lower-case: a window with "DIGIDAW" in its title counts as Digidaw's own, which nothing closes)
-    argv = ld.terminal_argv(path, title=(os.path.basename(path.rstrip("/")) or path).lower())
-    if not argv or not ld.spawn(argv, cwd=path):
+    title = (os.path.basename(path.rstrip("/")) or path).lower()
+    if not ld.open_terminal(path, title=title, floating=True):
         return f"Terminal tidak bisa dibuka, {T}."
     return f"Terminal terbuka di {os.path.basename(path.rstrip('/')) or path}, {T}."
 
@@ -802,6 +1028,7 @@ APP_AUDIO_ALIASES = {
     "wa": ("whatsapp", "whatsie"),
     "bisnis": ("wasistlos",),
     "browser": ("firefox", "chrome", "chromium", "brave", "vivaldi", "zen"),
+    "krom": ("chrome", "chromium"), "crom": ("chrome", "chromium"), "chrom": ("chrome", "chromium"), "grup": ("chrome", "chromium"),   # how Google writes "Chrome" (13 Nov)
     "youtube": ("firefox", "chrome", "chromium", "brave", "mpv"),
     "musik": ("spotify", "mpv", "vlc", "rhythmbox", "amberol"),
     "lagu": ("spotify", "mpv", "vlc", "rhythmbox", "amberol"),
@@ -832,22 +1059,64 @@ def playing_audio_apps() -> list[str]:
     return names
 
 
-def app_volume(app: str, level: int = -1, action: str = "") -> str:
+_pending_audio_app: dict = {}
+MEDIA_SAID = frozenset({"musik", "musiknya", "lagu", "lagunya", "video", "videonya", "film", "filmnya", "pemutar"})   # no app's name: what is playing
+AUDIO_CHOICE_SECONDS = 35
+
+
+def app_volume(app: str, level: int = -1, action: str = "", _force_all: bool = False) -> str:
     """Control or check the sound volume of one specific app ('kecilkan suara discord ke 20%', 'bisukan suara firefox',
     'naikkan volume spotify', 'nyalakan suara discord'). app: app name. level: 0-150 (or -1 when using action).
     action: 'mute', 'unmute', 'up', 'down', or '' (set to level, or check current volume when level is -1)."""
     import media
     import persona
-    wanted = re.sub(r"^(?:aplikasi|app|suara|volume|audio)\s+", "", (app or "").strip().lower())
+    raw_wanted = (app or "").strip().lower()
+    has_all = _force_all or bool(re.search(r"\b(?:semua|semuanya|seluruh)\b", raw_wanted))
+    try:
+        import system_control as sc
+        if sc._command_has_all():
+            has_all = True
+    except Exception:
+        pass
+    wanted = re.sub(r"\b(?:semua|semuanya|seluruh|aplikasi|app|suara|volume|audio|ini|itu)\b", "", raw_wanted).strip()
     if not wanted:
-        return f"Aplikasi mana yang ingin diatur suaranya, {T}?"
-    inputs = [i for i in ld._sink_inputs() if not ld._own_stream(i)]
-    matched = [i for i in inputs if _stream_Matches(i, wanted)]
-    if not matched:
         playing = playing_audio_apps()
-        extra = f" Yang sedang bersuara: {', '.join(playing)}." if playing else " Belum ada aplikasi yang sedang memutar suara."
-        return f"Tidak ada aliran suara dari {persona.brand(wanted)} saat ini, {T}.{extra}"
-    label = persona.brand(ld._app_of(matched[0]) or wanted)
+        if not playing:
+            return f"Aplikasi mana yang ingin diatur suaranya, {T}? Belum ada aplikasi yang sedang memutar suara."
+        if len(playing) == 1 and not has_all:
+            _pending_audio_app.clear()
+            _pending_audio_app.update(apps=list(playing), level=level, action=action, at=time.time())
+            return f"Aplikasi mana yang ingin diatur suaranya, {T}? Saat ini yang sedang bersuara adalah {playing[0]}. Mau atur {playing[0]}?"
+        if len(playing) > 1 and not has_all:
+            _pending_audio_app.clear()
+            _pending_audio_app.update(apps=list(playing), level=level, action=action, at=time.time())
+            choices = ", ".join(f"{idx}. {p}" for idx, p in enumerate(playing[:5], 1))
+            return f"Ada {len(playing)} aplikasi yang sedang bersuara, {T}: {choices}. Mau atur suara yang mana, atau semuanya?"
+        inputs = [i for i in ld._sink_inputs() if not ld._own_stream(i)]
+        matched = inputs
+        label = ", ".join(playing)
+    else:
+        inputs = [i for i in ld._sink_inputs() if not ld._own_stream(i)]
+        matched = [i for i in inputs if _stream_Matches(i, wanted)]
+        if not matched and wanted in MEDIA_SAID and len(playing_audio_apps()) == 1:
+            # "atur volume musik 50" with the music in Chrome: "Tidak ada aliran suara dari Musik. Yang sedang bersuara: Google Chrome" (13 Nov)
+            matched = [i for i in inputs if ld._app_of(i)]
+            wanted = ld._app_of(matched[0]) if matched else wanted
+        if not matched:
+            playing = playing_audio_apps()
+            extra = f" Yang sedang bersuara: {', '.join(playing)}." if playing else " Belum ada aplikasi yang sedang memutar suara."
+            return f"Tidak ada aliran suara dari {persona.brand(wanted)} saat ini, {T}.{extra}"
+        distinct_apps = []
+        for item in matched:
+            lbl = persona.brand(ld._app_of(item) or wanted)
+            if lbl not in distinct_apps:
+                distinct_apps.append(lbl)
+        if len(distinct_apps) > 1 and not has_all:
+            _pending_audio_app.clear()
+            _pending_audio_app.update(apps=distinct_apps, level=level, action=action, at=time.time())
+            choices = ", ".join(f"{idx}. {p}" for idx, p in enumerate(distinct_apps[:5], 1))
+            return f"Ada {len(distinct_apps)} aplikasi {wanted} yang sedang bersuara, {T}: {choices}. Mau atur suara yang mana, atau semuanya?"
+        label = ", ".join(distinct_apps) if len(distinct_apps) > 1 else distinct_apps[0]
     act = (action or "").strip().lower()
     if act in ("mute", "bisu", "bisukan", "off", "mati", "matikan"):
         for item in matched:
@@ -864,7 +1133,8 @@ def app_volume(app: str, level: int = -1, action: str = "") -> str:
         pct = cur if cur is not None else 100
         return f"Volume {label} {pct} persen{', sedang dibisukan' if muted else ''}, {T}."
     if level >= 0:
-        target = max(0, min(150, int(level)))
+        import system_control as sc
+        target = max(0, min(150, sc.raised_level(int(level), cur)))
     else:
         step = 20 if act in ("up", "naik") else -20
         target = max(0, min(150, (cur if cur is not None else 50) + step))
@@ -878,6 +1148,48 @@ def app_volume(app: str, level: int = -1, action: str = "") -> str:
     if media._ducked:
         media._keep_ducked()
     return f"Volume {label} diatur ke {target} persen, {T}."
+
+
+def answer_which_audio_app(cmd: str) -> str | None:
+    """Handle user's reply to 'Ada N aplikasi yang sedang bersuara... Mau atur suara yang mana, atau semuanya?'."""
+    if not _pending_audio_app:
+        return None
+    if time.time() - _pending_audio_app.get("at", 0) > AUDIO_CHOICE_SECONDS:
+        _pending_audio_app.clear()
+        return None
+    t = cmd.lower().strip(" .,!?")
+    apps = list(_pending_audio_app.get("apps") or [])
+    level = _pending_audio_app.get("level", -1)
+    action = _pending_audio_app.get("action", "")
+    if not apps:
+        _pending_audio_app.clear()
+        return None
+    if re.fullmatch(r"(?:batal|gak jadi|nggak jadi|tidak jadi|jangan|tidak|nggak|gak)", t):
+        _pending_audio_app.clear()
+        return f"Baik, {T}, tidak jadi."
+    if len(apps) == 1 and re.fullmatch(r"(?:ya|iya|yap|yes|boleh|oke|ok|silakan|betul|benar)(?: .*)?", t):
+        _pending_audio_app.clear()
+        return app_volume(apps[0], level=level, action=action, _force_all=True)
+    if re.fullmatch(r"(?:atur )?(?:semua|semuanya|keduanya|seluruhnya|semua saja|semuanya saja)", t):
+        _pending_audio_app.clear()
+        return app_volume("semua aplikasi", level=level, action=action, _force_all=True)
+    idx = None
+    try:
+        import window_manager
+        if hasattr(window_manager, "parse_choice_index"):
+            idx = window_manager.parse_choice_index(t, len(apps))
+    except Exception:
+        pass
+    if idx is not None and 0 <= idx < len(apps):
+        _pending_audio_app.clear()
+        return app_volume(apps[idx], level=level, action=action, _force_all=True)
+    cleaned = re.sub(r"^(?:yang|suara|volume|aplikasi|atur)\s+", "", t).strip()
+    for a in apps:
+        if cleaned and (a.lower() in cleaned or cleaned in a.lower()):
+            _pending_audio_app.clear()
+            return app_volume(a, level=level, action=action, _force_all=True)
+    _pending_audio_app.clear()
+    return None
 
 
 def _set_mic_mute(muted: bool) -> bool:
@@ -922,7 +1234,8 @@ def mic_control(action: str = "status", level: int = -1) -> str:
         # always asked: Digidaw hears through this microphone, so a misheard "matikan mic" would leave it deaf with no
         # way back by voice
         return safety.guard("membisukan mikrofon", _mute_mic, always=True,
-                            asking=f"Kalau mikrofon dibisukan saya tidak bisa mendengar sampai {config.PUSH_TO_TALK_HOTKEY.upper()} ditekan. Bisukan, {T}?")
+                            asking=f"Kalau mikrofon dibisukan saya tidak bisa mendengar sampai {config.PUSH_TO_TALK_HOTKEY.upper()} ditekan. Bisukan, {T}?",
+                            on_cancel=lambda: f"Oke, mikrofon tetap aktif, {T}.")
     if act in ("unmute", "on", "nyala", "nyalakan", "hidupkan"):
         if not _set_mic_mute(False):
             return f"Mikrofon tidak bisa dinyalakan, {T}."

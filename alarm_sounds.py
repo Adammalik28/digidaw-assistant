@@ -126,7 +126,7 @@ def custom_file(kind: str = "alarm") -> str | None:
     if kind != "alarm" and not config.ALARM_SOUND_FOR_ALL:
         return None
     path = _path(config.ALARM_SOUND)
-    if not path or (oscompat.IS_WINDOWS and path.suffix.lower() != ".wav"):    # (winsound only plays WAV)
+    if not path:
         return None
     return str(path)
 
@@ -221,8 +221,6 @@ def song_as_alarm(title: str = "") -> str:
 
 def preview(sound_id: str = "") -> bool:
     """Play a sound once so the user can hear it. "" = the built-in alarm sound."""
-    if oscompat.IS_WINDOWS:
-        return False
     import linux_desktop as ld
     path = _path(sound_id)
     file = str(path) if path else ld.sound_for("alarm")

@@ -435,7 +435,7 @@ def test_everyday_requests_go_where_they_should():
         "tempel": "edit_action", "undo": "edit_action", "simpan": "edit_action", "pilih semua": "edit_action", "hapus teks": "edit_action", "ctrl s": "press_keys",
         "baca clipboard": "get_clipboard", "kamu bisa apa": "what_i_can_do", "bantuan": "what_i_can_do", "hari apa besok": "get_date", "tanggal berapa besok": "get_date",
         "sekarang bulan apa": "get_date", "berapa hari lagi tanggal 10 desember": "days_until", "ingat nama kucing saya mochi": "remember",
-        "tadi kamu bilang apa": "repeat_reply", "ulangi": "repeat_reply", "apa perintah terakhir": "last_command", "batal": "say", "buka firefox baru": "open_application",
+        "tadi kamu bilang apa": "repeat_reply", "ulangi": "repeat_reply", "apa perintah terakhir": "last_command", "batal": "never_mind", "buka firefox baru": "open_application",
     }
     wrong = {said: golden.decide(said) for said, tool in expected.items() if (golden.decide(said) or [None])[0] != tool}
     assert not wrong, wrong
@@ -797,6 +797,8 @@ def test_ignored_words_only_when_asked():
     import core as core_module
     said = core_module.DigidawCore._overheard
     real = config.LOG_OVERHEARD
+    real_file = config.OVERHEARD_UNTIL_FILE
+    config.OVERHEARD_UNTIL_FILE = "logs/tidak-ada-batas-waktu.json"     # (not a real day of listening, if one is on)
     try:
         config.LOG_OVERHEARD = False
         assert said("halo apa kabar", 1.0, 2.5) == "3 kata"
@@ -804,6 +806,7 @@ def test_ignored_words_only_when_asked():
         assert said("halo apa kabar", 1.0, 2.5) == '"halo apa kabar" [1.5 dtk]'
     finally:
         config.LOG_OVERHEARD = real
+        config.OVERHEARD_UNTIL_FILE = real_file
 
 
 def test_lone_word_after_an_answer():

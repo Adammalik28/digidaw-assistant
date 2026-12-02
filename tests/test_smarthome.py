@@ -245,6 +245,28 @@ def test_automations():
     home_auto.on_return(1800, "input", False, 0, now=datetime.datetime.combine(day, datetime.time(19, 0)))
     assert not sets()
 
+    # away > 2 hours (120 minutes): lamp automatically turned off, and turns back on when user returns
+    real_media = presence._media_playing
+    presence._media_playing = lambda: False
+    try:
+        setup(dps={**WHITE, "20": True, "22": smarthome._raw(80)})
+        presence._away_since = time.time() - 130 * 60
+        presence._voice_at = time.time() - 130 * 60
+        home_auto.config.LAMP_IDLE_OFF_MINUTES = 120
+        home_auto._away["idle_turned_off"] = False
+        home_auto._away["looked_at"] = 0.0
+        home_auto.check(datetime.datetime.combine(day, datetime.time(21, 0)))
+        assert sets()[-1]["20"] is False, "lamp turned off after 2 hours idle"
+        assert home_auto._away["idle_turned_off"] is True
+        # User returns: lamp is turned back on and lamp_was_restored() is True
+        presence._away_since = 0.0
+        home_auto.on_return(130 * 60, "input", False, time.time() - 130 * 60, now=datetime.datetime.combine(day, datetime.time(21, 10)))
+        assert sets()[-1]["20"] is True, "lamp turned back on upon return"
+        assert home_auto.lamp_was_restored() is True
+        assert home_auto.lamp_was_restored() is False  # resets flag
+    finally:
+        presence._media_playing = real_media
+
 
 def test_protocol_lamp_steps():
     import protocols
@@ -253,7 +275,7 @@ def test_protocol_lamp_steps():
         p["steps"] = [s for s in p["steps"] if not s["tool"].startswith("lamp_")]
     assert protocols._add_lamp_steps(old)
     tidur = [s["tool"] for s in old["tidur"]["steps"]]
-    assert tidur.index("lamp_power") == tidur.index("sleep_pc") - 1      # the lamp goes off before the PC sleeps
+    assert tidur == ["go_to_sleep"], "the smart sleep switches the lamp off itself (20 Nov: no more sleep_pc at the end)"
     assert old["fokus"]["steps"][-1]["tool"] == "set_timer"
     assert not protocols._add_lamp_steps(old)                    # only once
     old["kerja"]["steps"] = [s for s in old["kerja"]["steps"] if s["tool"] != "lamp_scene"]

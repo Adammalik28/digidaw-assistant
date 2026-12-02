@@ -3,6 +3,7 @@ No sound, no network, nothing opened; files are temporary."""
 import contextlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -12,6 +13,7 @@ import brain
 import core
 import metrics
 import notifications
+import persona
 import quick_facts as q
 import safety
 import screen_agent
@@ -204,7 +206,7 @@ def test_the_lamps_question_goes_forward():
         c._pending_lamp = time.time()
         c._run_with_deadline = lambda text: ("ok", False)
         c._handle("lahan", "voice")
-        assert "Belum saya tangkap" in said[-1] and not c._pending_lamp, "the same question doesn't come back"
+        assert re.search(r"Belum (?:saya|aku) tangkap", said[-1]) and not c._pending_lamp, "the same question doesn't come back"
     finally:
         tts.speak = kept[0]
         smarthome.has_lamps = keep_lamps
@@ -440,7 +442,7 @@ def test_saying_no_to_the_offer_is_heard():
     try:
         assert c._question_open()                                                # a lone word can be the answer
         c._handle("tidak", "voice")
-        assert len(said) == 1 and said[0].startswith("Baik") and notifications.offered() is None, said
+        assert len(said) == 1 and said[0].startswith(("Baik", "Oke", "Siap")) and notifications.offered() is None, said
         for no in ("nggak usah", "tidak usah dibacakan", "nanti saja", "jangan dulu"):
             assert core.OFFER_DECLINED_RE.fullmatch(no), no
         for other in ("tidak tahu", "nanti malam ke rumah", "jangan matikan lampu"):
@@ -797,6 +799,168 @@ def test_each_whatsapp_starts_with_its_control_port():
     assert started[0][1]["WEBKIT_INSPECTOR_HTTP_SERVER"] == "127.0.0.1:9231"
     assert started[1][1]["QTWEBENGINE_REMOTE_DEBUGGING"] == "127.0.0.1:9230"
     assert "WEBKIT_INSPECTOR_HTTP_SERVER" not in started[2][1] and "QTWEBENGINE_REMOTE_DEBUGGING" not in started[2][1]
+
+
+def _welcomed(seconds, media=False, how="input", command_after=False):
+    import presence
+    c = core.DigidawCore(voice_enabled=False)
+    said = []
+    c.announce = lambda text, level="info", **k: said.append(text) or True
+    c._quiet = lambda: True
+    if command_after:
+        c._last_command_at = time.time() + 5
+    kept = core._quiet_hours, presence.busy_reason, presence.take_held, notifications.unread_summary
+    core._quiet_hours = lambda h=None: False
+    presence.busy_reason = lambda: ""
+    presence.take_held = lambda: []
+    notifications.unread_summary = lambda since=0: ""
+    try:
+        c.welcome_back(seconds, how, media, time.time() - seconds)
+    finally:
+        core._quiet_hours, presence.busy_reason, presence.take_held, notifications.unread_summary = kept
+    return said
+
+
+def test_welcome_back_when_a_hand_returns_after_a_while():
+    assert any(s in persona.WELCOME for s in _welcomed(16 * 60)), "15 minutes away is enough now (it was 30)"
+    assert not _welcomed(11 * 60), "a short pause isn't leaving"
+    assert not _welcomed(30 * 60, media=True), "something played: maybe watched"
+    assert _welcomed(2 * 3600, media=True), "music left on, gone for two hours: still a welcome"
+    assert not _welcomed(2 * 3600, how="command"), "back by talking: the answer is the greeting"
+    assert not _welcomed(2 * 3600, command_after=True), "already gave a command while waiting to say it"
+
+
+def test_greeted_once_each_time_the_laptop_comes_on():
+    import ai_skills
+    import presence
+    folder = Path(tempfile.mkdtemp())
+    (folder / "boot").write_text("boot-1\n")
+    real = core.BRIEFING_STATE, core.BOOT_ID_FILE, presence._locked, presence.is_away, core.time.sleep
+    real_due = core._briefing_due
+    core._briefing_due = lambda: False       # (the report after the greeting, in the morning: test_morning_report; this test also runs in the morning)
+    core.BRIEFING_STATE, core.BOOT_ID_FILE = folder / "state.json", str(folder / "boot")
+    (folder / "state.json").write_text('{"last_morning": "2026-11-06"}')
+    said = []
+    c = core.DigidawCore(voice_enabled=False)
+    c.announce = lambda text, level="info", **k: said.append((text, level)) or True
+    locked = iter([True, True, False])
+    presence._locked = lambda: next(locked, False)
+    presence.is_away = lambda: False
+    core.time.sleep = lambda s: None
+    try:
+        c.greet_after_boot()
+        assert said == [(f"{ai_skills.greeting()}, {config_title()}. Selamat datang kembali.", "info")], said   # after the lock screen
+        c.greet_after_boot()
+        assert len(said) == 1, "a restart of Digidaw isn't the laptop coming on"
+        assert json.loads((folder / "state.json").read_text())["last_morning"] == "2026-11-06"          # the rest of the state stays
+        (folder / "boot").write_text("boot-2\n")
+        c.greet_after_boot(speak=False)                                          # started by hand: it already greeted its own way
+        assert len(said) == 1
+        c.greet_after_boot()
+        assert len(said) == 1
+        (folder / "boot").write_text("boot-3\n")
+        presence.is_away = lambda: True                                          # locked for long: the welcome back will say it
+        c.greet_after_boot()
+        assert len(said) == 1
+    finally:
+        core.BRIEFING_STATE, core.BOOT_ID_FILE, presence._locked, presence.is_away, core.time.sleep = real
+        core._briefing_due = real_due
+
+
+def config_title():
+    import config
+    return config.USER_TITLE
+
+
+def test_the_key_that_wakes_the_laptop_counts_as_coming_back():
+    import presence
+    returned = []
+    real = presence._last_active, presence._away_since, presence._watching, presence._notify, presence._locked, presence._media_playing, presence._last_input
+    now = time.time()
+    presence._last_active, presence._away_since, presence._watching = now - 3 * 3600, 0.0, True      # idle for a minute, then 3 hours of sleep
+    presence._notify = lambda info: returned.append(info)
+    presence._locked = lambda: False
+    presence._media_playing = lambda: False
+    try:
+        presence._step(now, True)
+        assert returned and returned[0] and returned[0][0] >= 3 * 3600 - 5 and returned[0][1] == "input", returned
+    finally:
+        (presence._last_active, presence._away_since, presence._watching, presence._notify, presence._locked,
+         presence._media_playing, presence._last_input) = real
+
+
+def test_yes_to_reading_them_again():
+    # (6 Nov 19:50: "Mau aku bacakan ulang 2 yang tadi?" "iya" got "kurang jelas", twice)
+    with fresh_messages(), recorded_actions() as calls:
+        real = notifications.read_notifications
+        notifications._add("wasistlos", "Rina", "halo dari toko")
+        notifications.clear_offer()
+        real(app="whatsapp bisnis", messages_only=True)                          # read once: nothing new now
+        asked_at = time.time()
+        said = real(app="whatsapp bisnis", messages_only=True)
+        assert "bacakan ulang 1" in said and notifications.offered() is not None, said
+        notifications.clear_offer(older_than=asked_at - 1)                       # the command that asked is over: its own offer stays
+        wanted = ("read_notifications", {"messages_only": True, "app": "whatsapp bisnis", "include_read": True})
+        assert brain._route("iya") == wanted, brain._route("iya")
+        assert brain.fast_route("iya") and calls[-1] == (wanted[0], wanted[1]), calls
+        assert brain._route("iya") is None                                       # answered
+        assert "halo dari toko" in real(**wanted[1])
+        notifications.offer_reading("Rina")
+        notifications.clear_offer(older_than=time.time() + 1)                    # older than the moment: gone
+        assert notifications.offered() is None
+
+
+def test_an_offer_made_by_the_reply_outlives_its_command():
+    c = core.DigidawCore(voice_enabled=False)
+    c._briefing_after_command = lambda source: None
+    notifications.offer_reading("Rina")
+    time.sleep(0.01)
+    c._handle = lambda text, source: None
+    c._process("buka terminal", "voice")
+    assert notifications.offered() is None, "another command: the old question is over"
+    c._handle = lambda text, source: notifications.offer_reading("", again=True)
+    c._process("cek pesan", "voice")
+    assert notifications.offered() is not None, "its own reply asked: the next word is the answer"
+    notifications.clear_offer()
+
+
+def test_a_chat_app_talking_about_itself_is_no_message():
+    with fresh_messages():
+        notifications._add("WhatSie", "WhatSie", "Restore already running instance")
+        assert not notifications._items
+        notifications._add("WhatSie", "Rina", "WhatSie jalan")
+        assert len(notifications._items) == 1
+        path = Path(tempfile.mkdtemp()) / "kept.json"
+        path.write_text(json.dumps([{"app": "wasistlos", "summary": "WasIstLos", "body": "status", "read": False, "at": time.time()}]))
+        real_file = notifications._kept_file
+        try:
+            notifications._load_kept(path)
+        finally:
+            notifications._kept_file = real_file
+        assert len(notifications._items) == 1
+
+
+def test_a_wrapped_message_stays_out_of_the_log():
+    import io
+    import logfile
+    out = io.StringIO()
+    log = logfile.TimestampedLog(out)
+    private = "semangat ya besok kita ketemu di tempat biasa jam tujuh malam"
+    notifications.PRIVATE_TEXTS.append(private)
+    try:
+        log.write("DIGIDAW: Dari Rina: semangat ya besok kita ketemu di\ntempat biasa jam tujuh malam. Selesai.\n")
+    finally:
+        notifications.PRIVATE_TEXTS.remove(private)
+    assert "semangat" not in out.getvalue() and "tempat biasa" not in out.getvalue() and "‹isi pesan›" in out.getvalue() and "Selesai" in out.getvalue(), out.getvalue()
+
+
+def test_a_page_is_called_by_its_short_name():
+    import persona
+    assert persona.page_name("GitHub · Change is constant. GitHub keeps you ahead. · GitHub") == "GitHub"
+    assert persona.page_name("(3) WhatsApp") == "WhatsApp"
+    long = persona.page_name("sebuah judul halaman yang sangat panjang sekali dan terus berlanjut tanpa pemisah")
+    assert len(long) <= 50 and "sebuah judul halaman yang sangat panjang sekali dan terus".startswith(long), long
+    assert persona.warm_phrases()[0].endswith("Selamat datang kembali.")         # ready before the network is, after switching on
 
 
 def test_a_long_sentence_keeps_every_word():

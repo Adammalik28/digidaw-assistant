@@ -83,43 +83,19 @@
   "tidur": {
     "aliases": [
       "sleep",
-      "malam",
       "good night",
       "mode tidur",
       "selamat tidur"
     ],
-    "description": "Hentikan musik, redupkan layar, pelankan suara, lalu sleep",
+    "description": "Tidur cerdas: alarm & jadwal besok, lampu dan layar mati, musik berhenti sendiri setelah 1 jam",
     "steps": [
       {
-        "tool": "media_control",
-        "args": {
-          "action": "pause"
-        }
-      },
-      {
-        "tool": "set_brightness",
-        "args": {
-          "level": 10
-        }
-      },
-      {
-        "tool": "set_volume",
-        "args": {
-          "level": 10
-        }
-      },
-      {
-        "tool": "lamp_power",
-        "args": {
-          "on": false
-        }
-      },
-      {
-        "tool": "sleep_pc",
+        "tool": "go_to_sleep",
         "args": {}
       }
     ],
-    "lamp_added": true
+    "lamp_added": true,
+    "smart_sleep": true
   },
   "bersih": {
     "aliases": [
@@ -171,30 +147,58 @@
       "mode jam terbang",
       "rutinitas jam terbang"
     ],
-    "description": "buka WhatsApp, buka wasistlos, buka discord, buka telegram, buka Firefox, Cari YouTube Tik Tok dan Instagram, cari medanpedia dan uneedpanel",
+    "description": "buka whatsapp di workspace 1, buka whatsapp bisnis di workspace 1, buka discord di workspace 1, buka telegram di workspace 1, buka firefox di workspace 2, Buka Instagram dan tiktok, Buka Facebook dan X, buka Script",
     "custom": true,
     "lamp_added": true,
     "steps": [
       {
-        "say": "buka WhatsApp"
+        "say": "buka whatsapp di workspace 1",
+        "tool": "open_on_workspace",
+        "args": {
+          "name": "whatsapp",
+          "workspace": "1"
+        }
       },
       {
-        "say": "buka wasistlos"
+        "say": "buka whatsapp bisnis di workspace 1",
+        "tool": "open_on_workspace",
+        "args": {
+          "name": "wasistlos",
+          "workspace": "1"
+        }
       },
       {
-        "say": "buka discord"
+        "say": "buka discord di workspace 1",
+        "tool": "open_on_workspace",
+        "args": {
+          "name": "discord",
+          "workspace": "1"
+        }
       },
       {
-        "say": "buka telegram"
+        "say": "buka telegram di workspace 1",
+        "tool": "open_on_workspace",
+        "args": {
+          "name": "telegram",
+          "workspace": "1"
+        }
       },
       {
-        "say": "buka Firefox"
+        "say": "buka firefox di workspace 2",
+        "tool": "open_on_workspace",
+        "args": {
+          "name": "firefox",
+          "workspace": "2"
+        }
       },
       {
-        "say": "Cari YouTube Tik Tok dan Instagram"
+        "say": "Buka Instagram dan tiktok"
       },
       {
-        "say": "cari medanpedia dan uneedpanel"
+        "say": "Buka Facebook dan X"
+      },
+      {
+        "say": "buka Script"
       }
     ]
   },

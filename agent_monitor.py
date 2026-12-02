@@ -1,0 +1,985 @@
+"""
+Terminal AI Coding Agent & Long-Running Build Companion for Digidaw.
+
+Observes CLI coding agents (Antigravity / agy, Claude Code, Gemini CLI, Codex, Aider, OpenCode, Goose)
+and long-running developer builds running inside terminal windows (kitty, alacritty, foot, wezterm, tmux).
+
+Key behaviors:
+- Zero-config process-tree + CPU/child-tool activity detection mapped to Hyprland workspaces & project CWDs.
+- Smart focus awareness: stays quiet when the user is actively looking at that exact terminal window; speaks up
+  (and offers 1-word "ya" workspace jump, or sends Web Push to the phone when away) when an agent finishes on
+  another workspace or while the user is away from the desk.
+- Strictly obeys boot_dormant, silent mode (is_paused), and sleep_assistant.quiet_now().
+- Developer companion skills: agent_status, focus_agent, agent_changes (spoken git diff summary),
+  send_to_agent (safe voice/mobile bridge to an agent terminal), and open_last_coding_project.
+"""
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import psutil
+
+import config
+import diag
+import events
+import oscompat
+import storage
+
+T = config.USER_TITLE
+ANNOUNCE = None
+
+PROJECTS_HISTORY_FILE = Path(config.BASE_DIR) / "data" / "last_projects.json"
+_REAL_PROJECTS_FILE = PROJECTS_HISTORY_FILE
+
+CHECK_INTERVAL = 2.5
+MIN_WORK_ANNOUNCE_SECONDS = 12.0   # short <12s quick Q&A turns don't trigger proactive chatter
+QUIET_SETTLE_SECONDS = 5.0         # 5s of 0 tool-children & <1.5% CPU confirms the turn truly finished
+LONG_BUILD_MIN_SECONDS = 35.0      # non-agent builds (cargo, npm build, pytest, yay...) announced after >=35s
+ANNOUNCE_COOLDOWN = 20.0
+
+TERMINAL_CLASSES = frozenset({
+    "kitty", "alacritty", "foot", "wezterm", "org.wezfurlong.wezterm", "konsole",
+    "org.gnome.terminal", "gnome-terminal-server", "xfce4-terminal", "tilix", "ghostty", " Rio",
+})
+TERMINAL_PROCS = frozenset({
+    "kitty", "alacritty", "foot", "wezterm-gui", "konsole", "gnome-terminal-server",
+    "xfce4-terminal", "tilix", "ghostty", "tmux", "tmux: server",
+})
+
+# Ordered matchers: (slug, spoken_brand, binary/cmdline regex)
+AGENT_SPECS = [
+    ("antigravity", "Antigravity", re.compile(r"(?:^|/)(?:agy|antigravity)(?:\s|$)", re.I)),
+    ("claude", "Claude Code", re.compile(r"(?:^|/)(?:claude|claude-code)(?:\s|$)", re.I)),
+    ("gemini", "Gemini CLI", re.compile(r"(?:^|/)gemini(?:\s|$)", re.I)),
+    ("codex", "Codex", re.compile(r"(?:^|/)codex(?:\s|$)", re.I)),
+    ("aider", "Aider", re.compile(r"(?:^|/)aider(?:\s|$)", re.I)),
+    ("opencode", "OpenCode", re.compile(r"(?:^|/)opencode(?:\s|$)", re.I)),
+    ("goose", "Goose", re.compile(r"(?:^|/)goose(?:\s|$)", re.I)),
+]
+
+AGENT_BINARIES = {
+    "agy": ("antigravity", "Antigravity"),
+    "antigravity": ("antigravity", "Antigravity"),
+    "claude": ("claude", "Claude Code"),
+    "claude-code": ("claude", "Claude Code"),
+    "gemini": ("gemini", "Gemini CLI"),
+    "codex": ("codex", "Codex"),
+    "aider": ("aider", "Aider"),
+    "opencode": ("opencode", "OpenCode"),
+    "goose": ("goose", "Goose"),
+}
+
+SCRIPT_LAUNCHERS = frozenset({
+    "node", "nodejs", "bun", "deno", "python", "python3", "npx", "uvx",
+})
+
+SCRIPT_PACKAGE_SPECS = [
+    ("antigravity", "Antigravity", re.compile(r"(?:^|/|@)(?:agy|antigravity)(?:[/.@-]|$)", re.I)),
+    ("claude", "Claude Code", re.compile(r"(?:^|/|@)(?:claude-code|anthropic-ai/claude)", re.I)),
+    ("gemini", "Gemini CLI", re.compile(r"(?:^|/|@)(?:gemini-cli|google/gemini-cli)", re.I)),
+    ("codex", "Codex", re.compile(r"(?:^|/|@)(?:openai/codex|codex-cli)", re.I)),
+    ("aider", "Aider", re.compile(r"(?:^|/)(?:aider|aider-chat)(?:[/.@-]|$)", re.I)),
+    ("opencode", "OpenCode", re.compile(r"(?:^|/|@)opencode(?:[/.@-]|$)", re.I)),
+    ("goose", "Goose", re.compile(r"(?:^|/)goose(?:[/.@-]|$)", re.I)),
+]
+
+AGENT_ALIASES = {
+    "antigravity": "antigravity", "anti gravity": "antigravity", "antifravity": "antigravity", "agy": "antigravity",
+    "claude": "claude", "claude code": "claude", "cloud code": "claude", "klod": "claude",
+    "gemini": "gemini", "gemini cli": "gemini",
+    "codex": "codex", "kodeks": "codex",
+    "aider": "aider", "opencode": "opencode", "open code": "opencode", "goose": "goose",
+}
+
+# Background daemons spawned by agents that stay alive while idle (not counted as active per-step tool calls)
+IDLE_DAEMON_NAMES = frozenset({
+    "language_server", "antigravity-ls", "node", "esbuild", "tsserver", "pyright", "ruff", "rust-analyzer", "gopls",
+    "mcp-server", "npx", "uvx",
+})
+ACTIVE_TOOL_NAMES = frozenset({
+    "bash", "sh", "zsh", "fish", "python", "python3", "pytest", "npm", "pnpm", "yarn", "bun", "cargo", "rustc",
+    "go", "make", "cmake", "ninja", "gcc", "clang", "git", "rg", "grep", "find", "curl", "docker", "kubectl",
+})
+LONG_BUILD_CMDS = {
+    "cargo": "Cargo build", "pytest": "Pytest", "npm": "NPM", "pnpm": "PNPM", "yarn": "Yarn", "bun": "Bun",
+    "gradle": "Gradle", "mvn": "Maven", "docker": "Docker", "yay": "Update AUR", "paru": "Update AUR",
+    "pacman": "Pacman", "ffmpeg": "FFmpeg", "make": "Build Make", "ninja": "Build Ninja",
+}
+
+_lock = threading.RLock()
+_sessions: dict[str, dict] = {}      # key (str pid or ext:slug:proj) -> session dict
+_builds: dict[int, dict] = {}        # pid -> long-running build dict
+_build_last_announced: dict[tuple[str, str], float] = {}   # (label, project.lower()) -> last announce ts
+LONG_BUILD_COOLDOWN_SECONDS = 90.0   # suppress repetitive child-build announcements for the same (label, project)
+_cpu_prev: dict[int, tuple[float, float]] = {}   # pid -> (cpu_time_sum, wall_ts)
+_done_hooks: list = []               # fn(session_dict) called whenever an agent finishes a task
+_started = False
+_last_announce_at = 0.0
+
+
+def _under_test() -> bool:
+    return PROJECTS_HISTORY_FILE == _REAL_PROJECTS_FILE and os.environ.get("SDL_AUDIODRIVER") == "dummy"
+
+
+def on_done(fn):
+    """Register callback fn(session_dict) invoked when an agent finishes a work turn."""
+    if fn not in _done_hooks:
+        _done_hooks.append(fn)
+
+
+def _quiet_voice_blocked() -> bool:
+    """True when Digidaw must NOT speak out loud (fresh boot dormant, silent mode, or user sleeping)."""
+    try:
+        import core
+        active = core.get_active()
+        if active and (getattr(active, "_boot_dormant", False) or active.is_paused()):
+            return True
+    except Exception:
+        pass
+    try:
+        import sleep_assistant
+        if sleep_assistant.quiet_now():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _match_agent_spec(name: str, cmdline: list[str]) -> tuple[str, str] | None:
+    exe = (name or "").strip()
+    args = [a for a in (cmdline or []) if a]
+    joined = " ".join(args)
+    if not exe and not args:
+        return None
+    # Ignore transient --version / --help checks, inline -c shell/python one-liners, or Digidaw's own helper script
+    if re.search(r"(?:^|\s)(?:--version|-v|--help|-h)\b|digidaw_agent_event\.py", joined):
+        return None
+    exe_base = Path(exe).name.lower() if exe else ""
+    if any(b in exe_base for b in ("chrome", "firefox", "brave", "chromium")):
+        return None
+    if exe_base in AGENT_BINARIES:
+        return AGENT_BINARIES[exe_base]
+    if not args:
+        return None
+    arg0_base = Path(args[0]).name.lower()
+    if arg0_base in ("bash", "sh", "zsh", "fish", "dash", "ksh", "rg", "grep", "pgrep", "pkill"):
+        return None
+    if arg0_base in AGENT_BINARIES:
+        return AGENT_BINARIES[arg0_base]
+    # Interpreter / package-runner wrapper (e.g. `node .../claude-code/cli.js`, `python3 ~/.local/bin/aider`, `npx @google/gemini-cli`)
+    if arg0_base in SCRIPT_LAUNCHERS or re.match(r"^python3\.\d+$", arg0_base):
+        if "-c" in args[1:3] or "-m" in args[1:2] and len(args) > 2 and args[2] in ("pytest", "unittest", "pip", "uv"):
+            return None
+        script_tok = next((t for t in args[1:5] if not t.startswith("-")), "")
+        if not script_tok:
+            return None
+        stem = re.sub(r"\.(?:js|mjs|cjs|py|sh)$", "", Path(script_tok).name.lower())
+        if stem in AGENT_BINARIES:
+            return AGENT_BINARIES[stem]
+        for slug, brand, pat in SCRIPT_PACKAGE_SPECS:
+            if pat.search(script_tok):
+                return slug, brand
+    return None
+
+
+def _terminal_windows() -> list[dict]:
+    try:
+        import window_manager as wm
+        wins = wm._windows()
+    except Exception:
+        return []
+    out = []
+    for w in wins:
+        cls = (w.get("class") or "").lower()
+        proc = (w.get("process") or "").lower()
+        if cls in TERMINAL_CLASSES or proc in TERMINAL_PROCS or "terminal" in cls:
+            out.append(w)
+    return out
+
+
+def _find_terminal_for_proc(proc: psutil.Process, term_by_pid: dict[int, dict]) -> dict | None:
+    """Walk parent chain up to root to find which Hyprland terminal window owns `proc`."""
+    try:
+        cur = proc
+        for _ in range(10):
+            if cur.pid in term_by_pid:
+                return term_by_pid[cur.pid]
+            parent = cur.parent()
+            if parent is None or parent.pid <= 1 or parent.pid == cur.pid:
+                break
+            cur = parent
+    except psutil.Error:
+        pass
+    return None
+
+
+def _is_generic_cwd(cwd: str) -> bool:
+    if not cwd:
+        return True
+    try:
+        p = Path(cwd).resolve()
+    except OSError:
+        p = Path(cwd)
+    home = Path.home()
+    if p in (Path("/"), home, Path("/tmp")):
+        return True
+    # Ignore hidden runtime/config directories like ~/.gemini, ~/.cache, ~/.local, ~/.config
+    try:
+        rel = p.relative_to(home)
+        if rel.parts and rel.parts[0].startswith("."):
+            return True
+    except ValueError:
+        if str(p).startswith(("/tmp/", "/proc/", "/run/", "/var/tmp/")):
+            return True
+    return False
+
+
+def _resolve_agent_cwd(proc: psutil.Process) -> str:
+    """Resolve the active project directory for `proc`, looking into workspace flags and child tool CWDs if started in `~`."""
+    try:
+        cwd = proc.cwd()
+    except psutil.Error:
+        cwd = ""
+    if cwd and not _is_generic_cwd(cwd):
+        return cwd
+    # Check cmdline for explicit workspace/project path flags or directory arguments
+    try:
+        args = proc.cmdline()
+    except psutil.Error:
+        args = []
+    for idx, tok in enumerate(args[1:], start=1):
+        val = ""
+        if tok.startswith(("--workspace=", "--cwd=", "--project=", "--dir=")):
+            val = tok.split("=", 1)[1]
+        elif tok in ("--workspace", "--cwd", "--project", "-C") and idx + 1 < len(args):
+            val = args[idx + 1]
+        elif not tok.startswith("-") and ("/" in tok or tok.startswith("~")):
+            val = os.path.expanduser(tok)
+        if val and os.path.isdir(val) and not _is_generic_cwd(val):
+            return val
+    # Inspect child processes (tool shells, git, language servers) for a real project directory
+    try:
+        for ch in proc.children(recursive=True):
+            try:
+                ccwd = ch.cwd()
+            except psutil.Error:
+                continue
+            if ccwd and not _is_generic_cwd(ccwd):
+                return ccwd
+    except psutil.Error:
+        pass
+    return cwd
+
+
+def _project_info(cwd: str) -> tuple[str, str]:
+    """Return (project_name, repo_or_dir_path) from CWD."""
+    if not cwd:
+        return "terminal", ""
+    p = Path(cwd)
+    if p == Path.home():
+        return "home", str(p)
+    cur = p
+    for _ in range(5):
+        if (cur / ".git").exists():
+            return cur.name, str(cur)
+        if cur.parent == cur or str(cur.parent) in ("/", str(Path.home())):
+            break
+        cur = cur.parent
+    return p.name or "terminal", str(p)
+
+
+def _real_project(proj: str) -> str:
+    """Return `proj` only when it names an actual project folder (not `~` / `home` / generic `terminal`)."""
+    low = (proj or "").strip().lower()
+    if not low or low in ("home", "terminal", "proyek", Path.home().name.lower()):
+        return ""
+    return proj.strip()
+
+
+def _where_phrase(proj: str, ws: str = "") -> str:
+    """Natural Indonesian location phrase: ' di proyek digidaw di workspace 3', or ' di workspace 5' when running in `~`."""
+    rp = _real_project(proj)
+    ws_part = f" di workspace {ws}" if ws and str(ws).isdigit() else ""
+    if rp:
+        return f" di proyek {rp}{ws_part}"
+    if ws_part:
+        return ws_part
+    return " di terminal"
+
+
+def git_summary(folder: str) -> dict:
+    """Read-only git status & diff summary for `folder`. Fast (<150 ms) and safe."""
+    if not folder or not os.path.isdir(folder) or not shutil.which("git"):
+        return {"changed": 0, "files": [], "stat": ""}
+    try:
+        st = subprocess.run(
+            ["git", "-C", folder, "status", "--porcelain", "-uno"],
+            capture_output=True, text=True, timeout=1.5,
+        )
+        if st.returncode != 0:
+            return {"changed": 0, "files": [], "stat": ""}
+        files = []
+        for line in st.stdout.splitlines():
+            if len(line) > 3:
+                fname = line[3:].strip().strip('"')
+                if " -> " in fname:
+                    fname = fname.split(" -> ", 1)[1]
+                files.append(fname)
+        diff = subprocess.run(
+            ["git", "-C", folder, "diff", "--shortstat"],
+            capture_output=True, text=True, timeout=1.5,
+        )
+        return {"changed": len(files), "files": files[:10], "stat": (diff.stdout or "").strip()}
+    except (OSError, subprocess.SubprocessError):
+        return {"changed": 0, "files": [], "stat": ""}
+
+
+def remember_project(folder: str, agent_brand: str = ""):
+    """Persist recently worked coding project directories so 'lanjutkan proyek terakhir' works across days."""
+    if not folder or _under_test() or folder == str(Path.home()):
+        return
+    try:
+        name, root = _project_info(folder)
+        target = root or folder
+        items = storage.load_json(PROJECTS_HISTORY_FILE, [])
+        if not isinstance(items, list):
+            items = []
+        items = [x for x in items if isinstance(x, dict) and x.get("path") != target]
+        items.insert(0, {"name": name, "path": target, "agent": agent_brand, "at": round(time.time(), 1)})
+        del items[15:]
+        PROJECTS_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        storage.save_json(PROJECTS_HISTORY_FILE, items, mode=storage.PRIVATE)
+    except OSError:
+        pass
+
+
+def _tree_activity(proc: psutil.Process, now: float) -> tuple[bool, int]:
+    """Return (is_actively_working, active_tool_child_count) for an agent process tree."""
+    total_cpu = 0.0
+    tool_children = 0
+    try:
+        ct = proc.cpu_times()
+        total_cpu += ct.user + ct.system
+        children = proc.children(recursive=True)
+    except psutil.Error:
+        return False, 0
+
+    for ch in children:
+        try:
+            cname = (ch.name() or "").lower()
+            cct = ch.cpu_times()
+            total_cpu += cct.user + cct.system
+            age = max(0.0, now - ch.create_time())
+            if cname in ACTIVE_TOOL_NAMES and age < 600:
+                tool_children += 1
+            elif cname not in IDLE_DAEMON_NAMES and age < 45:
+                tool_children += 1
+        except psutil.Error:
+            continue
+
+    prev_cpu, prev_ts = _cpu_prev.get(proc.pid, (total_cpu, now))
+    _cpu_prev[proc.pid] = (total_cpu, now)
+    dt = max(0.2, now - prev_ts)
+    cpu_pct = ((total_cpu - prev_cpu) / dt) * 100.0 if now > prev_ts else 0.0
+    return (tool_children > 0 or cpu_pct >= 1.5), tool_children
+
+
+def _user_looking_at_terminal(hwnd: str) -> bool:
+    """True when the user is actively at the keyboard/mouse AND that exact terminal window is focused in front."""
+    if not hwnd:
+        return False
+    try:
+        import presence
+        if presence.is_away() or presence.idle_for() >= 20:
+            return False
+    except Exception:
+        pass
+    try:
+        import linux_desktop as ld
+        return bool(hwnd and ld.active_address() == hwnd)
+    except Exception:
+        return False
+
+
+def _publish():
+    snap = snapshot()
+    events.state["coding_agents"] = snap
+    events.emit("coding_agents", items=snap)
+
+
+def _wait_until_turn_quiet(timeout: float = 18.0) -> bool:
+    """If the user is mid-command (armed on PC or Mobile HUD, speaking, or in follow-up), wait briefly before speaking."""
+    if _under_test():
+        return True
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        busy = False
+        try:
+            import core
+            active = core.get_active()
+            if active is not None and not active._quiet():
+                busy = True
+        except Exception:
+            pass
+        try:
+            import mobile_server
+            if mobile_server.is_armed():
+                busy = True
+        except Exception:
+            pass
+        if not busy:
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def _focus_session(sess: dict) -> str:
+    """Switch directly to `sess`'s exact workspace and terminal window."""
+    if not sess or not sess.get("hwnd"):
+        return f"Tidak ada jendela terminal agen yang ditemukan, {T}."
+    import linux_desktop as ld
+    ws = str(sess.get("workspace") or "")
+    if ws.isdigit():
+        ld.switch_workspace(ws)
+    ld.focus(sess["hwnd"])
+    rp = _real_project(sess.get("project", ""))
+    proj_part = f" ({rp})" if rp else ""
+    ws_part = f" di workspace {ws}" if ws.isdigit() else ""
+    return f"Menampilkan terminal {sess['brand']}{proj_part}{ws_part}, {T}."
+
+
+def _fire_done(sess: dict):
+    global _last_announce_at
+    info = dict(sess)
+    cwd = info.get("cwd", "")
+    g = git_summary(cwd if not _is_generic_cwd(cwd) else "")
+    info["changed_files"] = g["changed"]
+    info["files"] = g["files"]
+    info["git_stat"] = g["stat"]
+    sess["changed_files"] = g["changed"]
+    _publish()
+
+    for fn in list(_done_hooks):
+        try:
+            fn(info)
+        except Exception as e:
+            diag.warn_once("agent.hook", "hook agen selesai gagal", e)
+
+    worked = float(info.get("last_duration") or 0.0)
+    if worked < MIN_WORK_ANNOUNCE_SECONDS and not info.get("external"):
+        return
+    now = time.time()
+    if now - _last_announce_at < ANNOUNCE_COOLDOWN:
+        return
+
+    brand = info["brand"]
+    proj = info["project"]
+    ws = info.get("workspace") or ""
+    where = _where_phrase(proj, ws)
+    chg = f", {g['changed']} file berubah" if g["changed"] else ""
+    summary_tail = f" ({info['summary']})" if info.get("summary") else ""
+
+    # Away from laptop -> push notification to phone + subtle lamp blink if lamp is on
+    try:
+        import presence
+        away = presence.is_away()
+    except Exception:
+        away = False
+
+    if away:
+        if not _quiet_voice_blocked():
+            _last_announce_at = now
+            events.emit(
+                "alert",
+                text=f"{brand}{where} sudah selesai mengerjakan tugasnya{chg}{summary_tail}.",
+                level="info",
+                push=True,
+            )
+            try:
+                import home_auto
+                if worked >= 45:
+                    home_auto.on_alarm("reminder")
+            except Exception:
+                pass
+        return
+
+    # User is staring directly at that terminal right now -> don't interrupt with chatter
+    if _user_looking_at_terminal(info.get("hwnd", "")):
+        print(f"[agen] {brand} ({_real_project(proj) or f'ws {ws}'}) selesai — pengguna sedang melihat jendelanya langsung")
+        return
+
+    if _quiet_voice_blocked() or ANNOUNCE is None:
+        return
+
+    try:
+        import tts
+        tts.prewarm()
+    except Exception:
+        pass
+
+    # Defer if Digidaw is currently armed / listening to a user command (e.g., Mobile HUD or Desktop wake window)
+    if not _wait_until_turn_quiet(timeout=18.0):
+        return
+    if _quiet_voice_blocked() or _user_looking_at_terminal(info.get("hwnd", "")):
+        return
+    now = time.time()
+    if now - _last_announce_at < ANNOUNCE_COOLDOWN:
+        return
+
+    _last_announce_at = now
+    if info.get("hwnd"):
+        import persona
+        import safety
+        rp = _real_project(proj)
+        target_desc = f"pindah ke terminal {brand}" + (f" ({rp})" if rp else (f" di workspace {ws}" if str(ws).isdigit() else ""))
+        asking = persona._pronouns(
+            f"{T}, {brand}{where} sudah selesai mengerjakan tugasnya{chg}. Mau langsung pindah ke sana?"
+        )
+        decline = lambda: persona._pick([f"Baik, {T}.", f"Oke, lanjut dulu, {T}."])
+        safety.guard(
+            target_desc,
+            lambda target=dict(info): _focus_session(target),
+            always=True,
+            asking=asking,
+            on_cancel=decline,
+        )
+        ANNOUNCE(asking, "info", listen=config.FOLLOWUP_SECONDS, push=False)
+    else:
+        ANNOUNCE(f"{T}, {brand}{where} sudah selesai mengerjakan tugasnya{chg}.", "info", push=False)
+
+
+def _has_agent_ancestor(proc: psutil.Process, candidate_pids: set[int]) -> bool:
+    """True when `proc` is a child/descendant of another matched coding agent process (wrapper or subagent)."""
+    try:
+        cur = proc.parent()
+        for _ in range(10):
+            if cur is None or cur.pid <= 1:
+                break
+            if cur.pid in candidate_pids:
+                return True
+            cur = cur.parent()
+    except psutil.Error:
+        pass
+    return False
+
+
+def scan_once(now: float | None = None):
+    """Single poll iteration across OS processes and terminal windows."""
+    now = now or time.time()
+    own_pid = os.getpid()
+    terms = _terminal_windows()
+    term_by_pid = {int(w["pid"]): w for w in terms if w.get("pid")}
+    seen_keys: set[str] = set()
+    changed_ui = False
+
+    raw_candidates: list[tuple[int, psutil.Process, str, str]] = []
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        info = proc.info or {}
+        pid = int(info.get("pid") or 0)
+        if pid <= 1 or pid == own_pid:
+            continue
+        spec = _match_agent_spec(info.get("name") or "", info.get("cmdline") or [])
+        if spec:
+            raw_candidates.append((pid, proc, spec[0], spec[1]))
+
+    candidate_pids = {pid for pid, _, _, _ in raw_candidates}
+    seen_hwnd_slug: set[tuple[str, str]] = set()
+
+    for pid, proc, slug, brand in raw_candidates:
+        if _has_agent_ancestor(proc, candidate_pids):
+            continue
+        term = _find_terminal_for_proc(proc, term_by_pid)
+        hwnd = (term or {}).get("hwnd", "")
+        if hwnd:
+            sig = (hwnd, slug)
+            if sig in seen_hwnd_slug:
+                continue
+            seen_hwnd_slug.add(sig)
+        cwd = _resolve_agent_cwd(proc)
+        proj_name, proj_root = _project_info(cwd)
+        working, tool_kids = _tree_activity(proc, now)
+        key = str(pid)
+        seen_keys.add(key)
+
+        with _lock:
+            sess = _sessions.get(key)
+            if sess is None:
+                sess = {
+                    "key": key, "pid": pid, "slug": slug, "brand": brand,
+                    "project": proj_name, "cwd": proj_root or cwd,
+                    "hwnd": hwnd, "workspace": str((term or {}).get("workspace", "")),
+                    "state": "working" if working else "idle",
+                    "started_at": now, "work_started": now if working else 0.0,
+                    "idle_since": 0.0, "last_done_at": 0.0, "last_duration": 0.0,
+                    "changed_files": 0, "tool_children": tool_kids, "summary": "",
+                }
+                _sessions[key] = sess
+                if (proj_root or cwd) and not _is_generic_cwd(proj_root or cwd):
+                    remember_project(proj_root or cwd, brand)
+                changed_ui = True
+                continue
+
+            sess["hwnd"] = hwnd or sess.get("hwnd", "")
+            sess["workspace"] = str((term or {}).get("workspace", sess.get("workspace", "")))
+            sess["tool_children"] = tool_kids
+            # Keep a previously discovered real project directory if `proc.cwd()` falls back to `~` when child tools exit
+            if cwd and (not _is_generic_cwd(cwd) or _is_generic_cwd(sess.get("cwd", ""))):
+                sess["project"], sess["cwd"] = proj_name, proj_root or cwd
+
+            if working:
+                sess["idle_since"] = 0.0
+                if sess["state"] != "working":
+                    sess["state"] = "working"
+                    sess["work_started"] = now
+                    remember_project(sess["cwd"], brand)
+                    changed_ui = True
+            elif sess["state"] == "working":
+                if not sess["idle_since"]:
+                    sess["idle_since"] = now
+                elif now - sess["idle_since"] >= QUIET_SETTLE_SECONDS:
+                    sess["state"] = "done"
+                    sess["last_done_at"] = now
+                    sess["last_duration"] = max(0.0, sess["idle_since"] - (sess["work_started"] or sess["started_at"]))
+                    sess["idle_since"] = 0.0
+                    changed_ui = True
+                    threading.Thread(target=_fire_done, args=(dict(sess),), daemon=True, name="agent-done").start()
+
+    # Clean up exited processes (if one exited right after working >= MIN_WORK_ANNOUNCE_SECONDS, report done!)
+    with _lock:
+        stale_keys = [k for k, s in _sessions.items() if not k.startswith("ext:") and k not in seen_keys]
+        for k in stale_keys:
+            old = _sessions.pop(k, None)
+            _cpu_prev.pop(int(k), None) if k.isdigit() else None
+            changed_ui = True
+            if old and old.get("state") == "working":
+                worked = now - (old.get("work_started") or old.get("started_at") or now)
+                if worked >= MIN_WORK_ANNOUNCE_SECONDS:
+                    old["state"] = "done"
+                    old["last_done_at"] = now
+                    old["last_duration"] = worked
+                    threading.Thread(target=_fire_done, args=(old,), daemon=True, name="agent-exit-done").start()
+        # Expire external webhook entries older than 30 min
+        for k in [k for k, s in _sessions.items() if k.startswith("ext:") and now - s.get("updated_at", now) > 1800]:
+            _sessions.pop(k, None)
+            changed_ui = True
+
+    _scan_long_builds(now, term_by_pid)
+    if changed_ui:
+        _publish()
+
+
+def _scan_long_builds(now: float, term_by_pid: dict[int, dict]):
+    """Detect long-running (>35s) non-agent terminal commands (cargo/npm/pytest/yay/docker) finishing on background workspaces."""
+    if not term_by_pid:
+        return
+    with _lock:
+        agent_pids = {int(s.get("pid") or 0) for s in _sessions.values() if s.get("pid")}
+    # First pass: gather candidate build processes and their ancestors so recursive child builds
+    # (e.g. make/ninja spawned under yay/paru/make) are never tracked or announced separately.
+    candidates: dict[int, tuple[object, str, dict, set[int], str, float]] = {}
+    for proc in psutil.process_iter(["pid", "name", "create_time"]):
+        info = proc.info or {}
+        pid = int(info.get("pid") or 0)
+        pname = (info.get("name") or "").lower()
+        if pname not in LONG_BUILD_CMDS or pid in agent_pids:
+            continue
+        term = _find_terminal_for_proc(proc, term_by_pid)
+        if not term:
+            continue
+        try:
+            anc_pids = {a.pid for a in proc.parents()}
+            if anc_pids & agent_pids:
+                continue
+            cwd = proc.cwd()
+        except psutil.Error:
+            anc_pids = set()
+            cwd = ""
+        candidates[pid] = (proc, pname, term, anc_pids, cwd, float(info.get("create_time") or now))
+
+    all_build_pids = set(candidates) | set(_builds)
+    seen_builds: set[int] = set()
+    nested_pids: set[int] = set()
+    for pid, (_proc, pname, term, anc_pids, cwd, started) in candidates.items():
+        if anc_pids & (all_build_pids - {pid}):
+            nested_pids.add(pid)
+            continue
+        seen_builds.add(pid)
+        if pid not in _builds:
+            proj, _ = _project_info(cwd)
+            _builds[pid] = {
+                "pid": pid, "label": LONG_BUILD_CMDS[pname], "project": proj,
+                "started": started,
+                "hwnd": term.get("hwnd", ""), "workspace": str(term.get("workspace", "")),
+            }
+
+    # Drop any previously tracked child build once we know a parent build owns it (never announce it)
+    for pid in nested_pids:
+        _builds.pop(pid, None)
+
+    finished = [pid for pid in list(_builds) if pid not in seen_builds]
+    for pid in finished:
+        b = _builds.pop(pid, None)
+        if not b:
+            continue
+        dur = now - b["started"]
+        key = (b["label"], (b.get("project") or "").lower())
+        if (dur >= LONG_BUILD_MIN_SECONDS
+                and (now - _build_last_announced.get(key, 0.0) >= LONG_BUILD_COOLDOWN_SECONDS)
+                and not _quiet_voice_blocked()
+                and not _user_looking_at_terminal(b.get("hwnd", ""))):
+            _build_last_announced[key] = now
+            ws = f" di workspace {b['workspace']}" if b.get("workspace", "").isdigit() else ""
+            msg = f"{T}, proses {b['label']} pada {b['project']}{ws} sudah selesai ({int(dur)} detik)."
+            if ANNOUNCE:
+                ANNOUNCE(msg, "info", push=False)
+
+
+def on_external_event(data: dict) -> dict:
+    """Receive instant lifecycle event from POST /api/agent-event or scripts/digidaw_agent_event.py."""
+    now = time.time()
+    raw_agent = str(data.get("agent") or "antigravity").strip()
+    slug = AGENT_ALIASES.get(raw_agent.lower(), raw_agent.lower())
+    brand = next((b for s, b, _ in AGENT_SPECS if s == slug), raw_agent[:1].upper() + raw_agent[1:])
+    cwd = str(data.get("cwd") or "").strip()
+    proj = str(data.get("project") or "").strip() or _project_info(cwd)[0]
+    status = str(data.get("status") or data.get("event") or "done").lower()
+    summary = str(data.get("summary") or "").strip()[:160]
+    key = f"ext:{slug}:{proj}"
+
+    with _lock:
+        sess = _sessions.get(key) or {
+            "key": key, "pid": 0, "slug": slug, "brand": brand,
+            "project": proj, "cwd": cwd, "hwnd": "", "workspace": str(data.get("workspace") or ""),
+            "started_at": now, "work_started": now, "idle_since": 0.0,
+            "last_done_at": 0.0, "last_duration": float(data.get("duration") or 15.0),
+            "changed_files": 0, "tool_children": 0,
+        }
+        sess.update(summary=summary, updated_at=now, external=True)
+        if cwd:
+            sess["cwd"] = cwd
+            remember_project(cwd, brand)
+        if status in ("working", "start", "running"):
+            sess["state"] = "working"
+            sess["work_started"] = now
+            _sessions[key] = sess
+            _publish()
+            return {"ok": True, "state": "working"}
+        sess["state"] = "done"
+        sess["last_done_at"] = now
+        sess["last_duration"] = float(data.get("duration") or max(15.0, now - sess.get("work_started", now - 15.0)))
+        _sessions[key] = sess
+
+    _publish()
+    threading.Thread(target=_fire_done, args=(dict(sess),), daemon=True, name="agent-webhook-done").start()
+    return {"ok": True, "state": "done", "agent": brand, "project": proj}
+
+
+def snapshot() -> list[dict]:
+    now = time.time()
+    with _lock:
+        rows = []
+        for s in _sessions.values():
+            dur = int(now - s["work_started"]) if s["state"] == "working" and s.get("work_started") else int(s.get("last_duration") or 0)
+            rows.append({
+                "key": s["key"], "slug": s["slug"], "brand": s["brand"],
+                "project": _real_project(s["project"]) or "terminal", "cwd": s.get("cwd", ""),
+                "workspace": s.get("workspace", ""), "hwnd": s.get("hwnd", ""),
+                "state": s["state"], "duration": dur, "last_done_at": float(s.get("last_done_at") or 0.0),
+                "changed_files": s.get("changed_files", 0), "summary": s.get("summary", ""),
+            })
+        return sorted(rows, key=lambda r: (r["state"] != "working", -r["last_done_at"], r["brand"]))
+
+
+_WS_EXTRACT_RE = re.compile(r"\b(?:di\s+)?(?:workspace|work space|ws)\s*(\d+)\b", re.I)
+
+
+def _pick_session(agent: str = "", workspace: str = "") -> dict | None:
+    raw = (agent or "").strip().lower()
+    ws = str(workspace or "").strip()
+    m_ws = _WS_EXTRACT_RE.search(raw)
+    if m_ws:
+        ws = ws or m_ws.group(1)
+        raw = _WS_EXTRACT_RE.sub(" ", raw).strip()
+    raw = re.sub(r"\b(?:proyek|project|di)\b", " ", raw).strip()
+    raw = re.sub(r"\s+", " ", raw)
+    wanted = AGENT_ALIASES.get(raw, raw)
+    items = snapshot()
+    if not items:
+        return None
+    if ws:
+        ws_items = [it for it in items if str(it.get("workspace", "")) == ws]
+        if ws_items and (not wanted or wanted in ("agen", "agent", "coding", "terminal", "semua")):
+            return ws_items[0]
+        if ws_items:
+            items = ws_items
+    if not wanted or wanted in ("agen", "agent", "coding", "terminal", "semua"):
+        return items[0]
+    for it in items:
+        if wanted in (it["slug"], it["brand"].lower(), it["project"].lower()) or wanted in it["brand"].lower():
+            return it
+    # Support combined "<agent> <project>" like "antigravity digidaw"
+    tokens = wanted.split()
+    if len(tokens) >= 2:
+        for it in items:
+            hay = f"{it['slug']} {it['brand'].lower()} {it['project'].lower()}"
+            if all(tok in hay for tok in tokens):
+                return it
+    return items[0] if ws else None
+
+
+# ───────────────────────────── Spoken & HUD Skills ─────────────────────────────
+
+def agent_status(agent: str = "") -> str:
+    """Report running or recently finished terminal coding agents ('status agen', 'apakah Antigravity sudah selesai', 'Claude lagi ngapain')."""
+    if not _sessions:
+        try:
+            scan_once()
+        except Exception:
+            pass
+    items = snapshot()
+    if not items:
+        return f"Saat ini tidak ada agen koding yang terdeteksi berjalan di terminal, {T}."
+    wanted = AGENT_ALIASES.get((agent or "").strip().lower(), (agent or "").strip().lower())
+    if wanted and wanted not in ("agen", "agent", "semua"):
+        items = [i for i in items if wanted in (i["slug"], i["brand"].lower(), i["project"].lower())]
+        if not items:
+            return f"Saya tidak melihat {agent} berjalan di terminal saat ini, {T}."
+    parts = []
+    for i in items[:4]:
+        where = _where_phrase(i["project"], i.get("workspace", ""))
+        if i["state"] == "working":
+            mins, secs = divmod(max(1, i["duration"]), 60)
+            span = f"{mins} menit {secs} detik" if mins else f"{secs} detik"
+            parts.append(f"{i['brand']} sedang bekerja{where} ({span})")
+        else:
+            chg = f", {i['changed_files']} file berubah" if i.get("changed_files") else ""
+            parts.append(f"{i['brand']}{where} sudah selesai dan menunggu instruksi{chg}")
+    return "; ".join(parts) + f", {T}."
+
+
+def focus_agent(agent: str = "", workspace: str = "") -> str:
+    """Switch to the workspace and terminal window where a coding agent is running ('pindah ke Antigravity', 'buka terminal Claude')."""
+    if not _sessions:
+        try:
+            scan_once()
+        except Exception:
+            pass
+    sess = _pick_session(agent, workspace=workspace)
+    if not sess:
+        return f"Tidak ada jendela terminal agen yang ditemukan, {T}."
+    if not sess.get("hwnd"):
+        where = _where_phrase(sess["project"], sess.get("workspace", ""))
+        return f"{sess['brand']} berjalan{where}, namun jendela terminalnya tidak terdeteksi, {T}."
+    return _focus_session(sess)
+
+
+def agent_changes(project: str = "") -> str:
+    """Summarize git file changes in the active coding agent's project ('apa saja yang diubah agen', 'ringkas perubahan proyek')."""
+    if not _sessions:
+        try:
+            scan_once()
+        except Exception:
+            pass
+    cwd = ""
+    label = ""
+    sess = _pick_session(project)
+    if sess and sess.get("cwd") and not _is_generic_cwd(sess.get("cwd", "")):
+        rp = _real_project(sess["project"])
+        cwd, label = sess["cwd"], f"{sess['brand']}" + (f" di proyek {rp}" if rp else "")
+    else:
+        items = storage.load_json(PROJECTS_HISTORY_FILE, [])
+        if isinstance(items, list) and items:
+            hit = next((x for x in items if not project or project.lower() in x.get("name", "").lower()), items[0])
+            cwd, label = hit.get("path", ""), f"proyek {hit.get('name', '')}"
+    if not cwd:
+        return f"Belum ada folder proyek agen yang tercatat, {T}."
+    g = git_summary(cwd)
+    if not g["changed"]:
+        return f"Belum ada perubahan file yang belum di-commit pada {label}, {T}."
+    names = ", ".join(Path(f).name for f in g["files"][:4])
+    more = f", dan {g['changed'] - 4} file lainnya" if g["changed"] > 4 else ""
+    return f"Pada {label} ada {g['changed']} file yang berubah: {names}{more}, {T}."
+
+
+def send_to_agent(instruction: str, agent: str = "", press_enter: bool = False) -> str:
+    """Type an instruction into a coding agent's terminal window ('ketik ke Antigravity: jalankan tes'). Confirms before pressing Enter."""
+    text = (instruction or "").strip()
+    if not text:
+        return f"Instruksi apa yang ingin dikirim ke agen, {T}?"
+    if not _sessions:
+        try:
+            scan_once()
+        except Exception:
+            pass
+    sess = _pick_session(agent)
+    if not sess or not sess.get("hwnd"):
+        return f"Jendela terminal agen {agent or ''} belum ditemukan, {T}.".replace("  ", " ")
+
+    def _deliver(send_ret: bool) -> str:
+        import linux_desktop as ld
+        if sess.get("workspace") and str(sess["workspace"]).isdigit():
+            ld.switch_workspace(str(sess["workspace"]))
+        ld.focus(sess["hwnd"])
+        time.sleep(0.15)
+        old_clip = ld.clipboard_get()
+        ld.clipboard_set(text)
+        ld.send_keys(["ctrl", "shift", "v"], address=sess["hwnd"])
+        if send_ret:
+            time.sleep(0.1)
+            ld.send_keys(["enter"], address=sess["hwnd"])
+        if old_clip:
+            threading.Timer(1.0, lambda: ld.clipboard_set(old_clip)).start()
+        rp = _real_project(sess.get("project", ""))
+        proj_part = f" ({rp})" if rp else ""
+        return f"Instruksi sudah dikirim ke terminal {sess['brand']}{proj_part}, {T}."
+
+    if press_enter:
+        import safety
+        return safety.guard(
+            f"mengirim dan menjalankan instruksi '{text[:50]}' di {sess['brand']}",
+            lambda: _deliver(True),
+            always=True,
+        )
+    return _deliver(False) + " Silakan cek lalu tekan Enter, atau bilang kirim dan tekan enter."
+
+
+def open_last_coding_project(name: str = "") -> str:
+    """Open a terminal in the most recently worked coding project ('lanjutkan proyek terakhir', 'buka proyek koding terakhir')."""
+    items = storage.load_json(PROJECTS_HISTORY_FILE, [])
+    if not isinstance(items, list) or not items:
+        return f"Belum ada riwayat proyek koding yang tercatat, {T}."
+    wanted = (name or "").strip().lower()
+    chosen = next((x for x in items if wanted and wanted in x.get("name", "").lower()), items[0])
+    path = chosen.get("path", "")
+    if not path or not os.path.isdir(path):
+        return f"Folder proyek {chosen.get('name', '')} sudah tidak ditemukan, {T}."
+    import pc_control
+    pc_control.open_terminal_in(path)
+    return f"Membuka terminal di proyek {chosen['name']}, {T}."
+
+
+def _loop():
+    while True:
+        time.sleep(CHECK_INTERVAL)
+        try:
+            scan_once()
+        except Exception as e:
+            diag.warn_once("agent_monitor.loop", "pemantau agen koding gagal", e)
+
+
+def start(announce=None):
+    global _started, ANNOUNCE
+    if announce is not None:
+        ANNOUNCE = announce
+    if _started or _under_test():
+        return
+    _started = True
+    import scheduler
+    scheduler.every("agent-monitor", CHECK_INTERVAL, scan_once, initial_delay=CHECK_INTERVAL)
+
+
+AI_TOOLS = [agent_status, focus_agent, agent_changes, send_to_agent, open_last_coding_project]

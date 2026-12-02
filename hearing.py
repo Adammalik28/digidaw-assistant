@@ -9,7 +9,7 @@ import re
 import time
 
 NOTHING, SOMETHING, SURE = 0, 1, 2
-MAX_WORDS = 6             # a command is short; a longer phrase is talk or dictation, whose first guess is the best one
+MAX_WORDS = 10            # a command is short; a longer phrase is talk or dictation, whose first guess is the best one
 # skills whose route takes any words: that a route exists says nothing about them
 FREE_TEXT = {"play_youtube", "search_youtube", "google_search", "web_search", "type_text", "say", "write_note", "set_clipboard",
              "generate_image", "create_file", "create_project", "navigate"}
@@ -58,18 +58,77 @@ def _answer_awaited() -> bool:
     return bool(turn and time.time() - turn.get("at", 0) < QUESTION_OPEN_SECONDS and turn["reply"].rstrip().endswith("?"))
 
 
+def _phonetic_key(text: str) -> str:
+    """Collapse common Indonesian / microphone consonant & vowel confusions ('chip'~'skip', 'padukan'~'majukan', 'daya bangun'~'saya bangun')."""
+    s = text.lower().strip()
+    s = re.sub(r"\b(?:daya|kaya|cahaya|sayang|saia)\b(?=\s+bangun)", "saya", s)
+    s = re.sub(r"\bbangun(?:an|in)\b", "bangun", s)
+    s = re.sub(r"ng", "n", s)
+    s = re.sub(r"(?:ch|sk|sh)", "s", s)
+    s = re.sub(r"\bc(?=[ei])", "s", s)
+    s = re.sub(r"[bfv]", "p", s)
+    s = re.sub(r"\bm(?=aju|adu)", "p", s)
+    s = re.sub(r"au|aw", "o", s)
+    s = re.sub(r"([aiueo])\1+", r"\1", s)
+    s = re.sub(r"[dtg](?=\s|$)", "k", s)
+    return re.sub(r"\s+", " ", s)
+
+
 def _sounds_alike(first: str, other: str) -> bool:
     """Guesses for the same sound look alike ("tutup bread", "tutup Brave"). "lagi dong" and "IG" don't: a stray guess that
     happens to be a command, which once turned a call into a timer named IG."""
-    return difflib.SequenceMatcher(None, first.lower(), other.lower()).ratio() >= MIN_ALIKE
+    f_low, o_low = first.lower(), other.lower()
+    if difflib.SequenceMatcher(None, f_low, o_low).ratio() >= MIN_ALIKE:
+        return True
+    return len(f_low) >= 4 and len(o_low) >= 4 and \
+        difflib.SequenceMatcher(None, _phonetic_key(f_low), _phonetic_key(o_low)).ratio() >= 0.68
 
 
-def best_guess(guesses: list[str]) -> str:
-    """The guess to use (the first one unless another is understood better)."""
+def _wake_prefix_of(raw: str) -> str:
+    """Preserve the original wake word/alias token when no candidate contained the exact 'Digidaw' name."""
     import core
+    start_re, _ = core._alias_patterns()
+    if start_re and (m := start_re.match(raw)):
+        return raw[:m.end()].strip(" ,.!?") or "digital"
+    m2 = core.WAKE_RE.search(raw)
+    return m2.group(0).strip(" ,.!?") if m2 else "Digidaw"
+
+
+def best_guess(guesses: list[str], prefer_wake: bool = True) -> str:
+    """The guess to use (the first one unless another is understood better), including wake-addressed commands."""
+    import core
+    if not guesses:
+        return ""
     first = guesses[0]
-    if len(guesses) < 2 or len(re.findall(r"\S+", first)) > MAX_WORDS or _answer_awaited() \
-            or core.detect_wake(first)[0] or core.sounds_like_call(first):     # the name, however it was written: a call stays one
+    if len(guesses) < 2 or _answer_awaited() or core.sounds_like_call(first):
+        return first
+    parsed = [(g, *core.detect_wake(g)) for g in guesses]
+    _, addr0, cmd0, loose0 = parsed[0]
+    has_exact_name = prefer_wake and any(addr and not loose for _, addr, _, loose in parsed)
+    if addr0 or has_exact_name:
+        # Bare wake call without a command ("Digidaw", "digital"): keep the exact name if any guess heard it, else first
+        if not cmd0 and all(not c for _, a, c, _ in parsed if a):
+            return next((g for g, a, _, l in parsed if a and not l), first)
+        base_cmd = cmd0 or first
+        if len(re.findall(r"\S+", base_cmd)) > MAX_WORDS:
+            return first
+        best_cmd = base_cmd
+        best_lvl = level(base_cmd) if cmd0 else NOTHING
+        for g, addr, cmd, _ in parsed[1:]:
+            cand_cmd = cmd if addr else g
+            if not cand_cmd or not _sounds_alike(base_cmd, cand_cmd):
+                continue
+            found = level(cand_cmd)
+            if found > best_lvl:
+                best_cmd, best_lvl = cand_cmd, found
+                if found == SURE:
+                    break
+        if best_cmd == cmd0 and not (has_exact_name and loose0):
+            return first
+        wake_head = "Digidaw" if has_exact_name else _wake_prefix_of(first)
+        return f"{wake_head} {best_cmd}".strip()
+
+    if len(re.findall(r"\S+", first)) > MAX_WORDS:
         return first
     best, best_level = first, level(first)
     if best_level == SURE:

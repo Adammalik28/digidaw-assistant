@@ -17,44 +17,19 @@ import psutil
 import requests
 
 import config
-import oscompat
-
-IS_WINDOWS = oscompat.IS_WINDOWS
-if IS_WINDOWS:
-    import win32gui
-    import win32process
-else:
-    import linux_desktop as ld
+import linux_desktop as ld
 
 T = config.USER_TITLE
-BROWSERS = {"chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox", "brave.exe": "Brave",
-            "opera.exe": "Opera", "vivaldi.exe": "Vivaldi",
-            # Linux process names
-            "chrome": "Chrome", "chromium": "Chromium", "msedge": "Edge", "firefox": "Firefox", "firefox-bin": "Firefox",
+BROWSERS = {"chrome": "Chrome", "chromium": "Chromium", "msedge": "Edge", "firefox": "Firefox", "firefox-bin": "Firefox",
             "brave": "Brave", "opera": "Opera", "vivaldi-bin": "Vivaldi", "librewolf": "LibreWolf"}
-SHELL_PROCESSES = {"shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe", "searchapp.exe",
-                   "textinputhost.exe", "lockapp.exe",
-                   "rofi", "wofi", "fuzzel", "waybar", "swaync", "hyprlock", "wlogout", "nwg-drawer"}
-TITLE_SUFFIX =re.compile(r"\s+[—–-]\s+(?:Google Chrome|Mozilla Firefox|Microsoft​? Edge|Brave|Opera|Vivaldi|Chromium)$")
+SHELL_PROCESSES = {"rofi", "wofi", "fuzzel", "waybar", "swaync", "hyprlock", "wlogout", "nwg-drawer"}
+TITLE_SUFFIX = re.compile(r"\s+[—–-]\s+(?:Google Chrome|Mozilla Firefox|Microsoft​? Edge|Brave|Opera|Vivaldi|Chromium)$")
 
 _last = {"hwnd": 0, "title": "", "process": "", "pid": 0, "time": 0.0}
-_uia = {"auto": None, "mod": None}
 _lock = threading.Lock()
 
 
 # ───────────────────────────── active window tracking ─────────────────────────────
-
-def _describe(hwnd) -> dict | None:
-    if not hwnd or not win32gui.IsWindow(hwnd):
-        return None
-    title = win32gui.GetWindowText(hwnd)
-    _, pid = win32process.GetWindowThreadProcessId(hwnd)
-    try:
-        proc = psutil.Process(pid).name()
-    except psutil.Error:
-        proc = ""
-    return {"hwnd": hwnd, "title": title, "process": proc, "pid": pid}
-
 
 def _is_self(w: dict) -> bool:
     import window_manager
@@ -64,34 +39,40 @@ def _is_self(w: dict) -> bool:
 
 
 def _foreground() -> dict | None:
-    if IS_WINDOWS:
-        return _describe(win32gui.GetForegroundWindow())
     return ld.active_window()
 
 
+_poll_tick = 0
+
+
+def _poll_once():
+    global _poll_tick
+    try:
+        w = _foreground()
+        if w and w["title"] and not _is_self(w):
+            with _lock:
+                _last.update(w, time=time.time())
+        _poll_tick += 1
+        if _poll_tick % 4 == 0:
+            import everyday
+            everyday._sync_clipboard()
+    except Exception:
+        pass
+
+
 def _poll():
-    tick = 0
     while True:
-        try:
-            w = _foreground()
-            if w and w["title"] and not _is_self(w):
-                with _lock:
-                    _last.update(w, time=time.time())
-            tick += 1
-            if tick % 4 == 0 and not IS_WINDOWS:
-                import everyday
-                everyday._sync_clipboard()
-        except Exception:
-            pass
+        _poll_once()
         time.sleep(0.7)
 
 
 def start():
-    threading.Thread(target=_poll, daemon=True, name="screen-context").start()
+    import scheduler
+    scheduler.every("screen-context", 0.7, _poll_once, initial_delay=0.0)
 
 
 def foreground() -> dict | None:
-    """The window in front right now, Digidaw's own HUD included (on Linux also its class and fullscreen state)."""
+    """The window in front right now, Digidaw's own HUD included (with class and fullscreen state)."""
     try:
         return _foreground()
     except Exception:
@@ -102,10 +83,7 @@ def current() -> dict | None:
     """The window the user is working in (the last non-Digidaw foreground window that still exists)."""
     with _lock:
         w = dict(_last)
-    if w["hwnd"] and IS_WINDOWS and win32gui.IsWindow(w["hwnd"]):
-        w["title"] = win32gui.GetWindowText(w["hwnd"]) or w["title"]
-        return w
-    if w["hwnd"] and not IS_WINDOWS:
+    if w["hwnd"]:
         live = ld.window_exists(w["hwnd"])
         if live:
             w["title"] = live["title"] or w["title"]
@@ -127,26 +105,16 @@ def prompt_hint() -> str:
     w = current()
     if not w:
         return ""
-    kind = f"tab {BROWSERS[w['process'].lower()]}" if is_browser(w) else w["process"].removesuffix(".exe")
+    kind = f"tab {BROWSERS[w['process'].lower()]}" if is_browser(w) else w["process"]
     return (f"\nThe window the user is currently looking at: \"{w['title'][:120]}\" ({kind}). When they say "
             "'ini' (this page/tab/text/link) they mean this window: use summarize_current_page, close_current_tab, "
             "save_current_link, copy_current_link or get_selected_text.")
 
 
-# ───────────────────────────── browser URL (UI Automation) ─────────────────────────────
-
-def _automation():
-    if _uia["auto"] is None:
-        import comtypes.client
-        comtypes.client.GetModule("UIAutomationCore.dll")
-        from comtypes.gen import UIAutomationClient as UIA
-        _uia["mod"] = UIA
-        _uia["auto"] = comtypes.client.CreateObject(UIA.CUIAutomation, interface=UIA.IUIAutomation)
-    return _uia["auto"], _uia["mod"]
-
+# ───────────────────────────── browser URL (history + address bar fallback) ─────────────────────────────
 
 def _linux_url(w: dict) -> str:
-    """Linux: look the page title up in the browser's history; as a last resort copy the address bar
+    """Look the page title up in the browser's history; as a last resort copy the address bar
     (Ctrl+L, Ctrl+C, Esc), which briefly moves the keyboard focus to the address bar."""
     import linux_browser
     url = linux_browser.url_for_title(page_title(w), w["process"], w.get("class", ""))
@@ -177,38 +145,10 @@ def current_url(w: dict | None = None) -> str:
     w = w or current()
     if not is_browser(w):
         return ""
-    if not IS_WINDOWS:
-        value = _linux_url(w).strip()
-        if not value or " " in value:
-            return ""
-        return value if re.match(r"^[a-z][\w+.-]*:", value) else "https://" + value
-    import comtypes
-    comtypes.CoInitialize()
-    try:
-        auto, UIA = _automation()
-        root = auto.ElementFromHandle(w["hwnd"])
-        edit = None
-        for _ in range(2):   # Firefox switches its accessibility tree on at the first query
-            if w["process"].lower() == "firefox.exe":
-                edit = root.FindFirst(UIA.TreeScope_Descendants,
-                                      auto.CreatePropertyCondition(UIA.UIA_AutomationIdPropertyId, "urlbar-input"))
-            edit = edit or root.FindFirst(UIA.TreeScope_Descendants,
-                                          auto.CreatePropertyCondition(UIA.UIA_ControlTypePropertyId,
-                                                                       UIA.UIA_EditControlTypeId))
-            if edit:
-                break
-            time.sleep(0.4)
-        if not edit:
-            return ""
-        value = edit.GetCurrentPattern(UIA.UIA_ValuePatternId).QueryInterface(UIA.IUIAutomationValuePattern).CurrentValue
-    except Exception:
-        return ""
-    value = (value or "").strip()
+    value = _linux_url(w).strip()
     if not value or " " in value:
-        return ""                        # the user is typing a search in the address bar
-    if not re.match(r"^[a-z][\w+.-]*:", value):
-        value = "https://" + value
-    return value
+        return ""
+    return value if re.match(r"^[a-z][\w+.-]*:", value) else "https://" + value
 
 
 # ───────────────────────────── helpers ─────────────────────────────
@@ -231,12 +171,8 @@ def _focus(w: dict):
 
 
 def _hotkey(w: dict, *keys: str):
-    """Press a shortcut in that window (pyautogui on Windows; Hyprland sends it straight to the window on Linux)."""
-    if IS_WINDOWS:
-        import pyautogui
-        pyautogui.hotkey(*keys)
-    else:
-        ld.send_keys(list(keys), w["hwnd"])
+    """Send a shortcut straight to that window via Hyprland."""
+    ld.send_keys(list(keys), w["hwnd"])
 
 
 def _no_page() -> str:
@@ -254,7 +190,7 @@ def active_window_info() -> str:
     if is_browser(w):
         url = current_url(w)
         return f"Tab {BROWSERS[w['process'].lower()]}: {page_title(w)}" + (f" ({url})" if url else "")
-    return f"Jendela aktif: {w['title']} ({w['process'].removesuffix('.exe')})"
+    return f"Jendela aktif: {w['title']} ({w['process']})"
 
 
 def _browser_nearby() -> dict | None:
@@ -418,10 +354,9 @@ def get_selected_text() -> str:
     w = current()
     if not w:
         return "Tidak ada jendela aktif."
-    if not IS_WINDOWS:
-        selected = ld.clipboard_get(primary=True)      # Wayland's PRIMARY selection = the highlighted text
-        if selected.strip():
-            return f"Teks yang dipilih user di '{w['title'][:80]}':\n{selected[:6000]}"
+    selected = ld.clipboard_get(primary=True)      # Wayland's PRIMARY selection = the highlighted text
+    if selected.strip():
+        return f"Teks yang dipilih user di '{w['title'][:80]}':\n{selected[:6000]}"
     import pyperclip
     try:
         before = pyperclip.paste()

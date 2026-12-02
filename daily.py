@@ -137,9 +137,19 @@ def _using_now() -> bool:
         return False
 
 
+SEDENTARY_LIMIT = 5400               # 90 minutes of continuous desk work
+_continuous_desk_seconds = 0
+_last_sedentary_alert = 0.0
+
+
 def _sample():
+    global _continuous_desk_seconds
+    import presence
     if not _using_now():
+        if presence.idle_for() >= 300:   # away / idle for >= 5 minutes: streak reset
+            _continuous_desk_seconds = 0
         return
+    _continuous_desk_seconds += SAMPLE
     try:
         import screen_context
         app = app_name(screen_context.foreground())
@@ -150,6 +160,27 @@ def _sample():
         day["active"] += SAMPLE
         if app:
             day["apps"][app] = day["apps"].get(app, 0) + SAMPLE
+    _maybe_sedentary_alert()
+
+
+def _maybe_sedentary_alert():
+    global _last_sedentary_alert, _continuous_desk_seconds
+    now = time.time()
+    if _continuous_desk_seconds < SEDENTARY_LIMIT:
+        return
+    if now - _last_sedentary_alert < SEDENTARY_LIMIT:
+        return
+    import presence
+    if presence.is_away() or presence.busy_reason():
+        return
+    hours = _continuous_desk_seconds // 3600
+    mins = (_continuous_desk_seconds % 3600) // 60
+    time_str = f"{hours} jam {mins} menit" if hours and mins else f"{hours} jam" if hours else f"{mins} menit"
+    # (it said "Tuan, Anda sudah aktif ...": the title written out, and with "Tuan" in place of "Anda" it became "Tuan, Tuan sudah ...")
+    msg = f"{T}, sudah sekitar {time_str} di depan laptop tanpa jeda. Sempatkan berdiri, regangkan badan, dan minum air dulu."
+    _last_sedentary_alert = now
+    if ANNOUNCE is not None:
+        ANNOUNCE(msg, "info", wait=30, push=False)
 
 
 # ───────────────────────────── telling it ─────────────────────────────
@@ -232,7 +263,9 @@ def _tomorrow() -> list[str]:
         if config.DEFAULT_CITY:
             line = weather.get_forecast("besok")
             if not line.startswith("Maaf"):
-                parts.append(re.sub(r"^Besok, \w+, di [^:]+: ", "Cuaca besok ", line).rstrip(".") + ".")
+                line = re.sub(r"^Besok, \w+, di [^:]+: ", "Cuaca besok ", line)
+                line = re.sub(rf"(?:,\s*|\s+)\b{re.escape(T)}\b(?=[.!?]?$)", "", line).rstrip(".")
+                parts.append(line + ".")
     except Exception as e:
         diag.warn_once("daily.weather", "cuaca besok tidak masuk rangkuman", e)
     return parts
@@ -264,18 +297,27 @@ def daily_recap() -> str:
 
 # ───────────────────────────── running ─────────────────────────────
 
+_last_save = 0.0
+
+
+def _tick():
+    global _last_save
+    if not _last_save:
+        _last_save = time.time()
+    try:
+        _sample()
+        if time.time() - _last_save >= SAVE_EVERY:
+            _last_save = time.time()
+            save()
+        _maybe_recap()
+    except Exception as e:
+        print(f"[daily] {e}")
+
+
 def _loop():
-    last_save = time.time()
     while True:
         time.sleep(SAMPLE)
-        try:
-            _sample()
-            if time.time() - last_save >= SAVE_EVERY:
-                last_save = time.time()
-                save()
-            _maybe_recap()
-        except Exception as e:
-            print(f"[daily] {e}")
+        _tick()
 
 
 def _maybe_recap():
@@ -292,6 +334,13 @@ def _maybe_recap():
         return                               # away, Do Not Disturb, full screen: tried again later, until midnight. Asking
                                              # core.announce anyway showed it on the HUD every 30 s without a sound.
     text = daily_recap()
+    try:
+        import metrics
+        note = metrics.quality_note()           # once a week, and only when something got worse
+        text = f"{text} {note}" if note else text
+    except Exception:
+        pass
+    text = re.sub(rf"^Hari ini {re.escape(T)} ", f"{T} ", text)        # ("Rangkuman hari ini, Tuan. Hari ini Tuan aktif ...": "hari ini" twice)
     if ANNOUNCE(f"Rangkuman hari ini, {T}. {text}", "info", wait=60, push=False):
         with _lock:
             _current()["recap"] = True
@@ -306,7 +355,8 @@ def start():
     with _lock:
         _current()
     _prune()
-    threading.Thread(target=_loop, daemon=True, name="daily").start()
+    import scheduler
+    scheduler.every("daily", SAMPLE, _tick, initial_delay=SAMPLE)
 
 
 AI_TOOLS = [daily_recap, screen_time]

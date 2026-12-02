@@ -1,6 +1,6 @@
 # 🤖 DIGIDAW - Personal AI Assistant
 
-Asisten suara cerdas berbahasa Indonesia untuk **Linux (Hyprland)** dan **Windows**, terinspirasi butler AI di
+Asisten suara cerdas berbahasa Indonesia khusus untuk **Arch Linux (Hyprland)**, terinspirasi butler AI di
 film Iron Man: cukup panggil *"Digidaw"* lalu bicara. Ia bisa mengendalikan PC, menjawab pertanyaan, memutar musik,
 dan mengingat kebiasaan Anda.
 
@@ -22,7 +22,7 @@ dan mengingat kebiasaan Anda.
 
 | | Minimum | Disarankan |
 | :--- | :--- | :--- |
-| **OS** | Linux (Arch, Debian/Ubuntu, Fedora) dengan PipeWire, atau Windows 10/11 | Arch Linux + **Hyprland** (semua fitur jendela, workspace & hotkey) |
+| **OS** | Arch Linux dengan PipeWire | Arch Linux + **Hyprland** (semua fitur jendela, workspace & hotkey) |
 | **Perangkat** | Mikrofon & speaker, RAM 8 GB | RAM 16 GB + GPU ≥ 4 GB VRAM (untuk otak lokal Qwen) |
 | **Internet** | Untuk suara neural & Gemini | — |
 | **Akun** | [Gemini API key](https://aistudio.google.com/apikey) gratis | + [Ollama](https://ollama.com) untuk otak lokal |
@@ -32,9 +32,7 @@ Tanpa keduanya, hanya perintah dasar (buka aplikasi, volume, alarm, dll.) yang j
 
 ---
 
-## 🚀 Instalasi
-
-### Linux
+## 🚀 Instalasi (Arch Linux)
 
 ```bash
 git clone https://github.com/Adammalik28/digidaw-assistant.git
@@ -43,29 +41,24 @@ cd digidaw-assistant
 ```
 
 Script setup akan:
-1. memasang program sistem yang dibutuhkan (pacman / apt / dnf, minta password sudo),
+1. memasang program sistem yang dibutuhkan lewat `pacman` (minta password sudo),
 2. menyiapkan Python 3.12 + semua modul di `~/.local/share/digidaw/venv` (lewat [uv](https://docs.astral.sh/uv/)),
 3. menanyakan **Gemini API key** Anda (disimpan di `.env`, tidak pernah ikut ter-upload),
 4. mengunduh model pengenal suara lokal (Whisper, ±220 MB),
 5. menawarkan pemasangan **Ollama + qwen3:4b-instruct** (±2,5 GB, otak lokal),
-6. menambahkan **Digidaw** ke menu aplikasi (dan opsional: jalan otomatis saat login),
+6. menambahkan **Digidaw** ke menu aplikasi (dan opsional: jalan otomatis saat login via systemd user service),
 7. menjalankan **pemeriksaan setup** yang menjelaskan apa yang sudah siap dan apa yang perlu diperbaiki.
 
 Opsi: `--yes` (tanpa tanya, pakai pilihan yang disarankan) · `--autostart` · `--no-ollama`.
 Jalankan lagi kapan saja untuk memperbarui.
 
-### Windows
-
-1. `git clone https://github.com/Adammalik28/digidaw-assistant.git` (atau *Code → Download ZIP* lalu ekstrak).
-2. Klik dua kali **`setup_digidaw.bat`**. Script ini memasang Python 3.12 (lewat winget bila belum ada), semua
-   modul, menanyakan Gemini API key, mengunduh model suara, menawarkan Ollama, lalu membuat shortcut di Desktop.
-
 ### Menjalankan
 
-- **Linux**: buka **Digidaw** dari menu aplikasi, atau `./start_digidaw.sh` (tanpa terminal, log di
-  `logs/digidaw.log`) · `./start_digidaw_console.sh` (log langsung di terminal) · `./start_digidaw_text.sh`
-  (mode ketik, mikrofon mati).
-- **Windows**: shortcut **Digidaw** di Desktop / `start_digidaw.vbs` · `start_digidaw_console.bat` (dengan log).
+Buka **Digidaw** dari menu aplikasi, atau lewat terminal:
+- `./start_digidaw.sh` (tanpa terminal, log di `logs/digidaw.log`)
+- `./start_digidaw_console.sh` (log langsung di terminal)
+- `./start_digidaw_text.sh` (mode ketik, mikrofon mati)
+- Atau via systemd user service: `systemctl --user start digidaw.service`
 
 Lalu ucapkan: ***"Digidaw, jam berapa sekarang?"*** HUD tampil di browser; tutup HUD tidak mematikan Digidaw.
 **Tampilkan HUD lagi**: Ctrl+Alt+H atau *"Digidaw, tampilkan HUD"* · **Matikan**: tombol ⏻ di HUD atau
@@ -77,8 +70,7 @@ Jalankan pemeriksaan setup. Ia memeriksa modul, program sistem, mikrofon, suara,
 dan browser, lalu menjelaskan cara memperbaiki yang belum siap:
 
 ```bash
-~/.local/share/digidaw/venv/bin/python check_setup.py      # Linux
-.venv\Scripts\python.exe check_setup.py                     # Windows
+~/.local/share/digidaw/venv/bin/python check_setup.py
 ```
 
 Sertakan hasilnya (dan potongan `logs/digidaw.log`) saat membuat *issue*.
@@ -130,7 +122,7 @@ langsung aktif tanpa restart (yang perlu restart diberi tanda; ada tombol **Rest
 
 | Bagian | Isi |
 | :--- | :--- |
-| **Umum** | Sapaan untuk Anda, kota cuaca, jalankan otomatis saat Windows menyala, buka HUD saat mulai |
+| **Umum** | Sapaan untuk Anda, kota cuaca, jalankan otomatis saat login, buka HUD saat mulai |
 | **Folder & Project** | **Folder project fokus**: dipakai saat Anda bilang *"buka project"*, *"cari file …"*, *"buat folder …"*. Juga editor project (VS Code / Explorer / Terminal), folder catatan, folder screenshot |
 | **Pendengaran** | Mode percakapan & durasinya, wajib wake word, filter kebisingan, jeda akhir kalimat, hotkey |
 | **Suara** | Mesin suara, suara Indonesia (Ardi/Gadis + suara multibahasa Florian, William, Brian, Emma, Ava) & Inggris, kecepatan bicara, "Sebentar, Sir." |
@@ -153,8 +145,12 @@ langsung aktif tanpa restart (yang perlu restart diberi tanda; ada tombol **Rest
 - **Mikrofon selalu aktif**: merekam terus tanpa jeda, dan otomatis "tuli" hanya selama Digidaw berbicara.
 - **Deteksi suara WebRTC VAD**: mengenali pola suara manusia, jadi suara pelan tetap tertangkap, bising
   ruangan diabaikan, dan akhir kalimat terdeteksi ±0.5 detik setelah Anda berhenti bicara.
-- **Tanda respons**: bunyi *tik* begitu perintah dipahami; bila jawaban butuh lebih dari 3 detik,
-  Digidaw bilang "Sebentar, Sir.".
+- **Tanda respons**: bunyi *tik* begitu perintah dipahami; bila jawaban belum siap setelah sekitar 1 detik, atau suaranya belum
+  terdengar setelah 2 detik, Digidaw bilang "Sebentar." dengan suaranya sendiri (dari cache).
+- **Satu suara**: semua jawaban memakai suara Ardi. Kalau server suara lambat, Digidaw menunggunya dan memintanya lagi lewat sambungan
+  baru, bukan berganti suara. Suara cadangan di laptop (suara wanita, Piper) hanya dipakai bila server suara tidak menjawab sama sekali
+  selama 7 detik, misalnya saat internet putus. Satu jawaban selalu satu suara: bila server suara hilang di tengah jawaban, Digidaw
+  bilang "Maaf, suaranya terputus" dengan suaranya sendiri (dari cache) dan berhenti; *"ulangi"* membacakan seluruh jawabannya lagi.
 - **Push-to-talk / menyela**: **Ctrl+Alt+D** dari aplikasi mana pun, atau tombol mikrofon di HUD.
 - **Ketik**: di kolom perintah HUD (tekan `/` untuk fokus, `Esc` untuk menyela).
 
@@ -200,7 +196,7 @@ yang belum disimpan), **PDF di browser** lewat alamat tab, viewer lain (Acrobat,
 program atau daftar *Recent files*. Bisa juga menyebut nama: *"rangkum file laporan.pdf"*.
 Format: PDF (termasuk hasil scan), Word, Excel, PowerPoint, CSV, teks, kode, dan gambar.
 
-*"Diagnosa sistem"* membaca Event Viewer, mengelompokkan error penting (crash aplikasi, mati mendadak, disk, driver,
+*"Diagnosa sistem"* membaca `journalctl`, mengelompokkan error penting (crash aplikasi, mati mendadak, disk, driver,
 perangkat keras), lalu menjelaskannya dalam bahasa sehari-hari.
 
 ## 💡 Lampu Pintar (Bardi / Tuya)
@@ -268,6 +264,33 @@ Web search + Qwen tetap hanya cadangan: dari 14 pertanyaan data terbaru banyak y
 ### Mengajari Digidaw suara panggilan Anda
 *"Latih panggilan"*: sekitar semenit, ucapkan "Digidaw" setelah bunyi ting, lalu beberapa kalimat biasa. Digidaw lalu melatih pendeteksi namanya di laptop ini (sekitar satu menit, sambil tetap bisa dipakai). Rekamannya hanya tersimpan di `models/wake/`; *"hapus latihan panggilan"* menghapusnya. Sebelum dilatih, pendeteksi hanya mengamati. Sesudahnya, frasa yang terdengar berisi nama diteruskan ke Google walau pengenal lokal salah baca; Google tetap yang memastikan perintahnya.
 
+### Mengenal kebiasaan Anda
+Digidaw mencatat jenis hal yang dikerjakan beserta waktunya (`mind.py`; hanya jenisnya, misalnya "lampu merah" atau "buka Discord", tidak pernah isi pesan, catatan, atau pencarian; tersimpan di `data/mind/`). Dari situ ia membaca dua macam kebiasaan: menurut jam ("sekitar jam 8 malam lampu merah") dan menurut urutan ("sesudah Discord dibuka, Discord dipindah ke workspace 1").
+
+Ia tidak pernah bicara tiba-tiba. Setelah menjawab sebuah perintah, kalau kebiasaan menunjukkan langkah berikutnya, ia menawarkannya dalam satu kalimat: *"Discord mau aku pindahkan ke workspace 1 seperti biasa?"*. "Ya" menjalankannya. "Tidak" membuat tawaran itu diam seminggu, dan sebulan kalau ditolak lagi. Diterima tiga kali berturut-turut, ia melakukannya sendiri mulai saat itu; *"jangan otomatis"*, *"kembalikan"*, atau mengubahnya lagi menghentikannya. *"Apa kebiasaanku"* menyebutkan apa yang ia perhatikan, dan *"lampu seperti biasa"* menjalankan kebiasaan jam itu.
+
+### Mengerti maksud, dan menarik kembali
+- *"Terlalu terang"*, *"silau"*, *"gelap banget"*, *"berisik"*, *"kekecilan"*: Digidaw menyesuaikan lampu, layar, atau suara dan menyebut apa yang ia ubah. *"Layarnya"* atau *"lampunya"* sesudah itu berarti yang satunya.
+- *"Kembalikan"*, *"batalkan yang tadi"*, atau *"tidak jadi"* sesaat setelah sebuah aksi: lampu, volume, kecerahan, kipas, lagu, aplikasi, dan workspace dikembalikan seperti sebelumnya.
+- *"Aku pergi"*, *"saya ingin keluar"*, *"saya ingin pergi keluar"*, *"aku berangkat kuliah"*, *"aku mau ke warung dulu"*, *"aku otw"*:
+  musik dijeda, lampu dan layar dimatikan (layar setelah salam selesai diucapkan); semuanya kembali saat Anda kembali, lewat keyboard,
+  mouse, atau suara. Salamnya menyesuaikan tujuan (*"Semangat kuliahnya"*) dan mengingatkan payung bila prakiraan menyebut hujan dalam
+  tiga jam. Layar yang tersentuh menyala saat berjalan keluar dimatikan lagi. *"Tidak jadi"* sesaat setelahnya mengembalikan semuanya.
+  *"Aku pulang"* disambut.
+- Jawaban menyesuaikan situasi: singkat saat perintah datang beruntun, "seperti biasa" untuk hal yang memang kebiasaan jam itu, dan *"status sistem"* hanya menyebut yang penting (*"status lengkap"* untuk semuanya).
+
+### Sidik suara: hanya menuruti suara Anda saat ragu
+Digidaw menilai suara siapa yang bicara di setiap frasa (`voiceprint.py`, jaringan kecil 28 MB di laptop, sekitar 50 ms per frasa). Suara Anda dipelajari dari rekaman *"latih panggilan"*, lalu dari setiap perintah yang diawali nama dengan jelas. Yang disimpan hanya angka ciri suara (`models/speaker/voice.npz`), bukan rekaman.
+
+Panggilan yang jelas ("Digidaw" terbaca) tetap dituruti siapa pun yang mengucapkannya. Sidik suara hanya dipakai di tempat Digidaw sudah ragu: nama yang terdengar mirip, kalimat setelah panggilan yang belum pasti, dan kalimat tanpa nama saat percakapan masih terbuka. Di situ suara yang jelas bukan suara Anda diabaikan.
+
+Awalnya ia hanya mengamati. Setelah menilai 40 perintah Anda dan 40 suara lain (apa yang diputar speaker laptop), ia menarik batas sendiri, tepat di bawah hampir semua nilai suara Anda, dan hanya aktif kalau batas itu memang menyingkirkan sebagian besar suara lain. *"Hapus latihan panggilan"* ikut menghapusnya. Matikan dengan `VOICEPRINT = False` di `config.py`.
+
+Jaringannya tidak ikut di repo. Unduh `3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx` dari rilis `speaker-recongition-models` proyek sherpa-onnx ke `models/speaker/` (sha256 `aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2`). Tanpa berkas itu fitur ini diam saja.
+
+### Laporan mutu
+*"Laporan mutu"* membandingkan 7 hari terakhir dengan 7 hari sebelumnya: berapa panggilan yang berujung perintah, berapa perintah yang tidak dipahami atau terpotong, seberapa lambat suara dikenali dan jawaban mulai terdengar, dan seberapa sering suara cadangan dipakai. Yang memburuk juga muncul di HUD (▲ MEMBURUK) dan disebut sekali seminggu bersama rangkuman malam.
+
 ### Hal-hal kecil sehari-hari
 Semua ini dijawab langsung, tanpa menunggu AI:
 - **Musik:** *"volume berapa"*, *"ini lagu siapa"*, *"mundur 10 detik"*, *"maju 1 menit"*, *"putar dari awal"*, *"ulang terus"*, *"simpan lagu ini"* (masuk favorit), *"putar lagu terakhir"*, *"layar penuh"*.
@@ -298,8 +321,7 @@ Pilihan otak lokal hanya dijalankan kalau cocok dengan kalimatnya: kata yang sal
 - *"Mode kuliah"* menjalankannya, tanpa AI, jadi langsung dan selalu sama. Langkah yang butuh "ya" ditanyakan di akhir. Pesan dan tugas di
   layar tidak bisa masuk rutinitas. *"Apa isi mode kuliah"*, *"rutinitas saya apa saja"*, *"hapus rutinitas kuliah"*.
 - *"Kalau aku bilang ruang dua maksudnya pindah ke workspace 2"* mengajarkan kata. *"Lupakan kata ruang dua"* membatalkannya.
-- Semua ini juga ada di Control Panel → Rutinitas. Tombol HUD mengikuti aplikasi dan situs yang paling sering Anda buka, dan rutinitas Anda
-  muncul di HUD serta di HP.
+- Semua ini juga ada di Control Panel → Rutinitas, dan rutinitas Anda muncul di HP.
 
 ### Jadwal kuliah & menambah acara lewat suara
 - Jadwal mingguan dibaca dari skrip Anda sendiri (`~/.local/share/jadwal-kuliah/jadwal.tsv`, milik `pengingat_jadwal.sh`), tidak disalin:
@@ -333,7 +355,7 @@ Pilihan otak lokal hanya dijalankan kalau cocok dengan kalimatnya: kata yang sal
 
 ## 🌅 Ringkasan Pagi & Perintah Setengah
 
-- Saat Digidaw **pertama kali menyala hari itu** (termasuk saat ikut menyala bersama Windows), ia menyapa dengan tanggal,
+- Saat Digidaw **pertama kali menyala hari itu** (termasuk saat ikut menyala otomatis saat login), ia menyapa dengan tanggal,
   cuaca, pengingat, dan catatan keamanan. Atur kotanya di Control Panel → Umum.
 - Ucapkan perintah setengah seperti *"Digidaw, buka"*, maka Digidaw bertanya *"Buka apa?"*. Jawab *"Firefox"* saja.
   Ini juga berlaku untuk *putar*, *pindah ke*, *cari*, *tutup*, dan lainnya.
@@ -391,7 +413,7 @@ Atur semuanya di **Control Panel → Asisten Proaktif** (dan **Rumah** untuk lam
   berfungsi normal. Dari aplikasi lain, gunakan **Ctrl+Alt+D**. Bisa diubah ke *tekan dua kali* atau dimatikan
   (Control Panel → Pendengaran).
 - **Buka HUD dengan suara**: *"Digidaw, buka HUD"* / *"tampilkan dashboard"* membuka atau memunculkan jendela HUD, berguna
-  saat Digidaw berjalan otomatis sejak Windows menyala. *"Digidaw, sembunyikan HUD"* meminimalkannya, dan Digidaw
+  saat Digidaw berjalan otomatis sejak login. *"Digidaw, sembunyikan HUD"* meminimalkannya, dan Digidaw
   tetap mendengarkan.
 - **Jeda pendengaran** (misalnya saat ngobrol dengan teman): *"Digidaw, istirahat dulu"*, *"Digidaw, jangan dengarkan
   dulu"*, *"Digidaw, mode senyap"*, atau dengan durasi: *"… selama 30 menit"*. Bisa juga lewat tombol ⏸ di HUD.
@@ -416,8 +438,7 @@ Atur semuanya di **Control Panel → Asisten Proaktif** (dan **Rumah** untuk lam
 - Hasil disimpan di **Control Panel → Folder & Project → Folder hasil generate** (default
   `Documents\Digidaw Generated`), dipisah ke subfolder `Gambar` dan `File`. File kerja sementara agen tidak ikut.
 - *"buka gambar tadi"*, *"buka folder generate"*, *"status pembuatan gambar"*, *"batalkan pembuatan gambar"*.
-- Di HUD: tombol **+ GAMBAR** / **+ FILE** mengisi kolom perintah, dan tab **Generate** menampilkan progres serta
-  galeri hasil. Klik untuk membuka; klik kanan untuk menampilkan di folder.
+- Di HUD: tab **Generate** menampilkan progres serta galeri hasil. Klik untuk membuka; klik kanan untuk menampilkan di folder.
 
 ---
 
@@ -492,29 +513,23 @@ Digidaw akan langsung menyambungkan ke **Antigravity AI Agent** (`agy`) untuk me
 Ucapkan *"Digidaw, analisis keamanan"* (juga: *"cek virus"*, *"apakah laptop saya aman"*,
 atau tombol **SCAN KEAMANAN** di HUD). Dalam ±10–60 detik Digidaw memeriksa:
 
-- **Windows Defender**: antivirus & real-time protection, Tamper Protection, umur database, kapan terakhir full scan
-- **Riwayat ancaman**: apa saja yang pernah terdeteksi, masih aktif atau sudah ditangani, dan apakah filenya masih ada
-- **Firewall, Windows Update, UAC, proxy & file hosts** (tanda pembajakan browser/DNS)
-- **Program startup & scheduled task**: perintah tersamar (PowerShell ter-encode, download-and-run), program tanpa
-  tanda tangan digital dari folder rawan (Temp/Downloads/AppData), entri yatim
-- **Proses & jaringan**: program tak bertanda tangan yang berjalan dari folder rawan, port yang terbuka ke jaringan
-  (termasuk Remote Desktop), aplikasi remote access (TeamViewer, AnyDesk, …)
-- **File & software**: file menyamar berekstensi ganda (`invoice.pdf.exe`), installer/skrip tak bertanda tangan
-  di Downloads, software repack/crack/activator, tool cheat
+- **Firewall, pembaruan paket Arch (`pacman`), & file hosts**: status firewall (`ufw`/`firewalld`/`nftables`), paket yang belum diperbarui, dan deteksi pembajakan DNS/hosts
+- **Antivirus (ClamAV)** (bila terpasang): status database definisi dan pemindaian file mencurigakan
+- **Autostart & systemd user units / cron**: layanan, timer, dan entri startup mencurigakan atau yatim
+- **Proses & jaringan**: proses yang berjalan dari folder rawan (`/tmp`, `Downloads`), port yang terbuka ke jaringan, serta aplikasi remote access (TeamViewer, AnyDesk, …)
+- **File & izin**: file mencurigakan di Downloads, skrip/eksekutabel baru, dan izin file penting
 
 Hasilnya: skor 0–100 yang dibacakan, notifikasi di HUD, dan **laporan lengkap beserta saran** yang dibuka di browser
-(tersimpan di `Documents\Digidaw Reports`). *"Buka laporan keamanan"* membuka laporan terakhir.
+(tersimpan di `Documents/Digidaw Reports`). *"Buka laporan keamanan"* membuka laporan terakhir.
 Analisis ini **hanya membaca**: tidak ada file yang dihapus atau diubah. *"Status sistem"* tetap untuk ringkasan
 CPU/RAM/baterai.
 
 ---
 
 **Tindak lanjut** (selalu minta konfirmasi dulu):
-- *"bersihkan startup yatim"*: hapus entri startup/scheduled task yang programnya sudah tidak ada
-  (cadangan JSON disimpan di `Digidaw Reports`; sebagian butuh izin administrator, jadi muncul jendela UAC)
+- *"bersihkan startup yatim"*: hapus entri startup yang programnya sudah tidak ada (cadangan JSON disimpan di `Digidaw Reports`)
 - *"tutup aplikasi remote"*: tutup TeamViewer/AnyDesk/… beserta layanan latarnya
-- *"jalankan quick scan"* / *"jalankan full scan"*: pemindaian Windows Defender di latar belakang, hasilnya dibacakan
-- *"scan file itu"* / *"hapus file itu"*: untuk file yang baru saja diperingatkan (hapus = ke Recycle Bin)
+- *"scan file itu"* / *"hapus file itu"*: untuk file yang baru saja diperingatkan (hapus = ke Tempat Sampah / Trash)
 
 **Otomatis di latar belakang** (atur di Control Panel → Keamanan & Sistem):
 - Scan keamanan tiap 7 hari. Digidaw **hanya bersuara kalau ada temuan baru** dibanding scan sebelumnya.
@@ -615,7 +630,8 @@ Harga emas adalah harga dunia per gram; emas Antam biasanya sedikit lebih mahal.
 
 - *"Update sistem"*: Digidaw menyebut jumlah paketnya dan bertanya dulu. Setelah *"ya"*, ketik kata sandi di jendela sistem yang muncul di laptop. Update berjalan di latar
   belakang sebagai unit sistem (tetap selesai walau Digidaw atau sesi desktop mati; Digidaw yang menyala lagi meneruskan pemantauannya), laptop tidak tidur selama itu, dan hasilnya
-  dikabarkan, juga ke HP. *"Status update"* menyebut progresnya, dan HUD PC serta HP menampilkannya. Log lengkapnya di `/var/log/digidaw-update.log`. Dengan baterai di bawah 30 persen tanpa charger, update tidak dimulai.
+  dikabarkan, juga ke HP. Mirror yang lambat tidak lagi membatalkan update; unduhan yang gagal dicoba lagi sampai 3 kali tanpa kata sandi
+  baru (paket yang sudah terunduh tidak diunduh ulang). *"Status update"* atau *"sudah berapa persen update"* menyebut progresnya, dan HUD PC serta HP menampilkannya. Log lengkapnya di `/var/log/digidaw-update.log`. Dengan baterai di bawah 30 persen tanpa charger, update tidak dimulai.
 - *"Update AUR"* dan *"update lewat terminal"* membuka terminal, supaya isi paket AUR bisa dibaca sebelum dibangun.
 - *"Sudo systemctl restart bluetooth"*: perintahnya dibacakan persis, ditanya, lalu kata sandi di jendela sistem. Bisa juga dengan kalimat biasa (*"pasang paket htop"*), AI yang menyusun
   perintahnya dan Digidaw tetap membacakannya dulu. Perintah yang menghapus atau memformat disk ditolak; pakai terminal untuk itu.
@@ -624,9 +640,23 @@ Harga emas adalah harga dunia per gram; emas Antam biasanya sedikit lebih mahal.
 ## 🖥️ HUD Holografik
 
 **Di PC**, tiga kolom yang tertata menurut kegunaannya. Kiri: **Hari ini** (cuaca, alarm & timer, agenda), panel bertab
-**Sistem / Keamanan / Lokasi**, dan **Lampu**. Tengah: reaktor, status, ucapan terakhir, kotak perintah, tombol cepat.
-Kanan: **Percakapan**, **Sedang diputar**, dan panel bertab **Project / Generate**. Warna mengikuti keadaan Digidaw:
-biru siaga, hijau mendengarkan, jingga memproses. Di jendela yang sempit, reaktor pindah ke atas dan panel di bawahnya.
+**Sistem / Keamanan / Lokasi**, **Lampu**, dan **Kesehatan** (tidur semalam dengan tahap nyenyak/ringan/REM, detak jantung,
+dan langkah dari jam tangan lewat Health Sync; tombol *Sinkronkan* mengambil data terbaru). Tengah: reaktor, status, ucapan terakhir, kotak perintah, dan panel bertab
+**Koneksi AI / Agen / Ingatan**. Kanan: **Percakapan**, **Sedang diputar**, dan panel bertab **Project / Generate**. Warna
+mengikuti keadaan Digidaw: biru siaga, hijau mendengarkan, jingga memproses. Di jendela yang sempit, reaktor pindah ke atas
+dan panel di bawahnya.
+
+**Koneksi AI** menampilkan setiap AI yang dipakai Digidaw dan keadaannya saat ini, diperbarui setiap 10 detik: Gemini (otak
+online), Qwen (otak lokal), Antigravity dan Claude Code (agen koding), Google Speech dan Whisper (pengenal suara), suara Ardi
+dan Piper (suara), sidik suara, dan pembuat gambar. Hijau = tersambung, jingga = terbatas (misalnya batas per menit penuh),
+merah = terputus (tidak ada internet, kunci ditolak, kuota habis), abu-abu = tidak dipakai di laptop ini. Yang terputus juga
+diberitahukan lewat notifikasi. Klik sebuah kartu untuk rinciannya. Untuk Gemini, rinciannya berupa tabel per model: dipakai berapa kali
+menit ini dan hari ini, berapa token, dan sisa kuota harian bila batasnya diketahui. Google tidak memberi tahu sisa kuota gratis,
+jadi angka ini dihitung Digidaw sendiri. Kuota harian Google pulih pukul 15.00 WIB, dan batas sebuah model dipelajari dari
+jawaban Google saat kuotanya habis (`config.GEMINI_DAILY_LIMITS` untuk yang sudah diketahui). Kunci API tidak pernah
+ditampilkan. **Agen** menunjukkan apa yang sedang dikerjakan Digidaw (mendengarkan, riset web, tugas di layar, membangun
+project, pemantauan, pengingat). **Ingatan** menampilkan fakta yang diingat, kebiasaan yang dikenali, koreksi yang dipelajari, dan cara
+perintah hari ini dijawab (langsung, Qwen, atau Gemini).
 
 **Di HP**, seperti aplikasi: tombol **mic di tengah** tersedia di setiap halaman (ketuk lalu bicara, atau tahan seperti
 walkie-talkie), jawabannya muncul di kotak tepat di atasnya.
@@ -672,14 +702,14 @@ DIGIDAW berjalan dalam **Agent Mode**: Gemini AI memahami maksud Anda lalu menja
 | **Aplikasi & Jendela** | *"Buka Steam"*, *"Tutup Chrome"* (ditutup normal, seperti klik X), *"Paksa tutup Spotify"*, *"Pindah ke WhatsApp"*, *"Maksimalkan jendela ini"*, *"Taruh Chrome di kiri layar"*, *"Jendela apa saja yang terbuka?"* |
 | **Website** | *"Buka Instagram"*, *"Buka detik.com"*, *"Googling resep nasi goreng"* |
 | **Kendali PC** | *"Klik tombol Download"*, *"Buka Firefox lalu cari harga RTX 4060"*, *"Matikan wifi"*, *"Mode hemat baterai"* — lihat [Kendali Penuh PC](#️-kendali-penuh-pc) |
-| **File & Folder** | *"Buka folder Downloads"*, *"Cari file skripsi"*, *"Buat folder Proyek di desktop"*, *"Hapus file X"* (masuk Recycle Bin) |
-| **Pembersihan** | *"Hapus sampah di Recycle Bin"*, *"Bersihkan file temp"* |
+| **File & Folder** | *"Buka folder Downloads"*, *"Cari file skripsi"*, *"Buat folder Proyek di desktop"*, *"Hapus file X"* (masuk Tempat Sampah) |
+| **Pembersihan** | *"Kosongkan tempat sampah"*, *"Bersihkan file temp"* |
 | **Volume & Layar** | *"Volume 40"*, *"Keraskan suara"*, *"Mute"*, *"Kecerahan 70"*, *"Screenshot"* (tersimpan + disalin ke clipboard) |
 | **Keyboard & Clipboard** | *"Ketik halo semuanya"*, *"Tekan ctrl+s"*, *"Ringkas teks yang saya copy"*, *"Salin hasilnya ke clipboard"* |
 | **Timer & Pengingat** | *"Ingatkan saya 10 menit lagi angkat jemuran"*, *"Ingatkan jam 15:30 meeting"*, *"Batalkan semua timer"* |
 | **Sistem** | *"Status sistem"*, *"Cuaca hari ini"*, *"Cek jaringan"*, *"Kunci komputer"*, *"Matikan komputer"*, *"Batalkan shutdown"* |
 | **Memori** | *"Ingat bahwa nama panggilan saya King"*, *"Apa yang kamu ingat tentang saya?"* |
-| **Perintah bebas** | *"Jalankan perintah ipconfig"* — PowerShell apa saja, untuk hal yang belum ada skill-nya |
+| **Perintah bebas** | *"Jalankan perintah lsblk"* — perintah bash apa saja, untuk hal yang belum ada skill-nya |
 | **Keluar** | *"Keluar"*, *"Exit"*, *"Shutdown Digidaw"* |
 
 ### 🎵 Tentang Pemutar YouTube
@@ -688,19 +718,19 @@ video **langsung terputar tanpa klik**, iklan dilewati, dan bisa di-pause/lanjut
 dipakai ulang untuk setiap lagu. Browser mengikuti browser default Anda (**Firefox** dikendalikan lewat WebDriver
 BiDi; **Chrome/Edge/Brave/Chromium** lewat DevTools); ubah di Control Panel → Media. Anda boleh login YouTube
 sekali di jendela itu; login-nya tersimpan. Perintah *pause / lanjutkan / berikutnya / lagu apa ini* juga
-berlaku untuk Spotify dan pemutar lain (MPRIS di Linux, Media Session di Windows).
+berlaku untuk Spotify dan pemutar lain lewat MPRIS (`playerctl`).
 Catatan: jendela khusus ini membuka port kendali lokal (hanya dari PC ini), jadi gunakan untuk media saja,
 jangan untuk login bank/email.
 
 ### 🛡️ Safety Protocol
-Aksi berbahaya/tidak bisa dibatalkan (shutdown, restart, sleep, sign out, kosongkan Recycle Bin,
-hapus file temp, jalankan PowerShell) selalu ditanyakan dulu, jawab **"ya"** atau **"tidak"**.
+Aksi berbahaya/tidak bisa dibatalkan (shutdown, restart, sleep, sign out, kosongkan Tempat Sampah,
+hapus file temp, jalankan perintah bash) selalu ditanyakan dulu, jawab **"ya"** atau **"tidak"**.
 Ini mencegah salah dengar mikrofon berakibat fatal. Bisa dimatikan lewat
 `CONFIRM_DANGEROUS_ACTIONS = False` di `config.py` (tidak disarankan).
 
 ### 🔔 Peringatan Proaktif
 Tanpa diminta, Digidaw akan bicara saat baterai tinggal 20/10/5%, charger dicolok/dicabut,
-baterai penuh, CPU > 90% lebih dari 1 menit, CPU terlalu panas, RAM hampir penuh, disk C < 5 GB,
+baterai penuh, CPU > 90% lebih dari 1 menit, CPU terlalu panas, RAM hampir penuh, disk root < 5 GB,
 ada pesan masuk, atau sebentar lagi hujan (lihat *Asisten Proaktif*).
 
 ### 📴 Mode Offline
@@ -749,8 +779,8 @@ catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
 | `persona.py` · `habits.py` · `memory.py` | Gaya bicara natural · kebiasaan & koreksi salah dengar · memori jangka panjang |
 | `system_control.py` | Skill sistem: aplikasi, file, volume, catatan, timer, power, dll |
 | `media.py` · `firefox_player.py` | Pemutar YouTube (DevTools / WebDriver BiDi), media session, ducking |
-| `window_manager*.py` | Jendela & workspace (Hyprland di Linux, user32 di Windows) |
-| `linux_desktop.py` · `oscompat.py` | Lapisan sistem Linux (hyprctl, PipeWire, XDG) · perbedaan Windows/Linux |
+| `window_manager.py` · `window_manager_linux.py` | Jendela & workspace (Arch Linux / Hyprland) |
+| `linux_desktop.py` · `oscompat.py` | Lapisan sistem Arch Linux (hyprctl, PipeWire, XDG, pembantu OS) |
 | `ai_skills.py` · `screen_context.py` | Vision layar, pencarian web, berita · konteks jendela & tab yang aktif |
 | `protocols.py` · `alarms.py` · `monitor.py` | Protokol multi-langkah · timer/alarm · peringatan proaktif |
 | `presence.py` · `notifications.py` · `weather.py` | Tahu Anda pergi/kembali · pesan masuk · prakiraan & peringatan hujan |
@@ -763,7 +793,7 @@ catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
 | `settings.py` | Skema & penyimpanan Control Panel (`settings.json`), autostart, pemilih folder |
 | `tts.py` · `stt.py` · `local_stt.py` | Suara keluar (Edge neural, cache) · pengenalan suara (Google + Whisper lokal) |
 | `dnscache.py` | Cache DNS di dalam Digidaw (jaringan yang sering kehilangan paket tidak lagi membuat jeda 5 detik) |
-| `check_setup.py` · `setup_digidaw.*` | Pemeriksaan & instalasi |
+| `check_setup.py` · `setup_digidaw.sh` | Pemeriksaan & instalasi |
 
 Menambah skill: tulis fungsi Python (dengan type hint + docstring yang jelas) di modul yang sesuai,
 lalu masukkan ke daftar `AI_TOOLS` modul itu. Gemini otomatis bisa memakainya, dan skill itu juga

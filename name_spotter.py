@@ -23,8 +23,17 @@ MODEL_DIR = Path(config.BASE_DIR) / "models" / "wake"
 GENERAL_MODEL = MODEL_DIR / "digidaw.npz"
 PERSONAL_MODEL = MODEL_DIR / "digidaw_personal.npz"
 TAKES_FILE = MODEL_DIR / "my_voice.npz"
+ADAPT_FILE = MODEL_DIR / "live_adapt.npz"
+_REAL_ADAPT_FILE = ADAPT_FILE
+MAX_ADAPT_CLIPS = 32
+_adapt_lock = threading.Lock()
 FRAMES = 16
 KEEP_SECONDS = 30
+SPOT_COOLDOWN = 2.0
+SILENCE_GATE_MIN = 220.0          # minimum RMS to wake ONNX inference (skips dead silence / muted mic)
+SILENCE_GATE_FACTOR = 1.65        # wake when RMS > noise_floor * factor (sensitive to quiet calls)
+SILENCE_HANGOVER = 2.0            # seconds to keep scoring after last active audio chunk
+PREROLL_CHUNKS = 6                # 6 * 80 ms = 480 ms pre-roll fed before wake onset for clean Mel context
 TRAIN_SECONDS = 900
 CALL_TAKES = 12
 CALL_SECONDS = 2.0
@@ -62,6 +71,8 @@ class Spotter:
         self.wake = threading.Event()
         self.started = False
         self.lock = threading.Lock()
+        self.on_spot = None               # fn(score, at): fired immediately when 2 consecutive 80ms windows spot "Digidaw"
+        self._last_spot_at = -SPOT_COOLDOWN
 
     def load(self) -> bool:
         """The learned model if there is one, otherwise the general one. False: not available, Digidaw works as before."""
@@ -93,8 +104,24 @@ class Spotter:
             self.frames.append((frame, at))
             self.wake.set()
 
+    def _push_score(self, at: float, score: float):
+        prev = self.scores[-1][1] if self.scores else 0.0
+        self.scores.append((at, score))
+        paired = min(prev, score)
+        if self.sure(paired) and at - self._last_spot_at >= SPOT_COOLDOWN:
+            self._last_spot_at = at
+            if self.on_spot:
+                try:
+                    self.on_spot(paired, at)
+                except Exception:
+                    pass
+
     def _run(self):
         pending = []
+        preroll: collections.deque = collections.deque(maxlen=PREROLL_CHUNKS)
+        noise_floor = 300.0
+        active_until = 0.0
+        sleeping = True
         while True:
             self.wake.wait(1.0)
             self.wake.clear()
@@ -104,12 +131,29 @@ class Spotter:
                 if sum(map(len, pending)) >= 2560:             # 80 ms
                     audio = np.frombuffer(b"".join(pending), dtype=np.int16)
                     pending = []
+                    # Cheap RMS energy pre-gate (~12 us): skip 12.5 Hz ONNX Mel+Embedding inference during quiet room/sleep
+                    f32 = audio.astype(np.float32)
+                    rms = float(np.sqrt(float(np.dot(f32, f32)) / max(1, len(f32))))
+                    gate = max(SILENCE_GATE_MIN, noise_floor * SILENCE_GATE_FACTOR)
+                    if rms < max(SILENCE_GATE_MIN, noise_floor * 2.5):
+                        noise_floor = max(80.0, min(1200.0, 0.97 * noise_floor + 0.03 * rms))
+                    if rms >= gate:
+                        active_until = at + SILENCE_HANGOVER
+                    if at > active_until:
+                        preroll.append(audio)
+                        sleeping = True
+                        continue
                     try:
+                        if sleeping:
+                            sleeping = False
+                            for pre in preroll:
+                                self.features(pre)
+                            preroll.clear()
                         new = self.features(audio)
                         if new:
                             with self.lock:
                                 network = self.network
-                            self.scores.append((at, network.score(self.features.get_features(FRAMES))))
+                            self._push_score(at, network.score(self.features.get_features(FRAMES)))
                     except Exception as e:
                         print(f"[nama] berhenti: {type(e).__name__}: {str(e)[:100]}")
                         self.started = False
@@ -214,12 +258,99 @@ def train_my_call() -> str:
 def forget_my_call() -> str:
     """Delete the recorded calls and what was learned from them ('hapus latihan panggilan')."""
     removed = False
-    for path in (TAKES_FILE, PERSONAL_MODEL):
+    for path in (TAKES_FILE, PERSONAL_MODEL, ADAPT_FILE):
         if path.exists():
             path.unlink()
             removed = True
+    try:
+        import voiceprint
+        removed = voiceprint.forget() or removed       # what was learned of the user's voice goes with it
+    except Exception:
+        pass
     spotter.load()
     return f"Rekaman dan hasil latihan panggilan saya hapus, {config.USER_TITLE}." if removed else f"Belum ada latihan panggilan, {config.USER_TITLE}."
 
 
-AI_TOOLS = [train_my_call, forget_my_call]
+def record_live_sample(pcm16_bytes: bytes, positive: bool) -> bool:
+    """Keep a small private rolling ring-buffer of verified real calls and false-chime hard negatives for passive adaptation."""
+    if not pcm16_bytes or (ADAPT_FILE == _REAL_ADAPT_FILE and os.environ.get("SDL_AUDIODRIVER") == "dummy"):
+        return False
+    samples = np.frombuffer(pcm16_bytes, dtype=np.int16)
+    if samples.size < 4800 or samples.size > 40000:
+        return False
+    with _adapt_lock:
+        pos_list, neg_list = [], []
+        if ADAPT_FILE.exists():
+            try:
+                old = np.load(ADAPT_FILE)
+                pos_list = [old[k] for k in sorted(k for k in old.files if k.startswith("pos_"))]
+                neg_list = [old[k] for k in sorted(k for k in old.files if k.startswith("neg_"))]
+            except Exception:
+                pos_list, neg_list = [], []
+        if positive:
+            pos_list = (pos_list + [samples])[-MAX_ADAPT_CLIPS:]
+        else:
+            neg_list = (neg_list + [samples])[-MAX_ADAPT_CLIPS:]
+        try:
+            ADAPT_FILE.parent.mkdir(parents=True, exist_ok=True)
+            part = ADAPT_FILE.with_suffix(".part.npz")
+            payload = {**{f"pos_{i:02d}": c for i, c in enumerate(pos_list)},
+                       **{f"neg_{i:02d}": c for i, c in enumerate(neg_list)}}
+            np.savez_compressed(part, **payload)
+            os.chmod(part, 0o600)
+            os.replace(part, ADAPT_FILE)
+            return True
+        except OSError:
+            return False
+
+
+def refresh_wake_model() -> str:
+    """Adapt the personal wake-word detector using verified live calls & hard-negative samples ('perbarui model panggilan')."""
+    t = config.USER_TITLE
+    if _training["busy"]:
+        return f"Pelatihan panggilan sedang berjalan, {t}."
+    if not TAKES_FILE.exists():
+        return f"Rekaman dasar panggilan belum ada, {t}. Ucapkan 'latih panggilan' terlebih dahulu."
+    if not ADAPT_FILE.exists():
+        return f"Belum ada sampel adaptasi baru yang terkumpul dari pemakaian harian, {t}."
+    _training["busy"] = True
+
+    def _bg():
+        import alarms
+        import shutil
+        backup = PERSONAL_MODEL.with_suffix(".bak.npz")
+        try:
+            if PERSONAL_MODEL.exists():
+                shutil.copy2(PERSONAL_MODEL, backup)
+            done = subprocess.run(
+                ["nice", "-n", "10", sys.executable, "scripts/train_wake.py", "--personal", str(TAKES_FILE), str(ADAPT_FILE)],
+                cwd=config.BASE_DIR, capture_output=True, text=True, timeout=TRAIN_SECONDS,
+            )
+            last = (done.stdout.strip().splitlines() or ["{}"])[-1]
+            result = json.loads(last) if last.startswith("{") else {}
+            if not result or not spotter.load():
+                if backup.exists():
+                    os.replace(backup, PERSONAL_MODEL)
+                    spotter.load()
+                alarms.ANNOUNCE and alarms.ANNOUNCE(f"Adaptasi model panggilan belum berhasil, {t}; model lama tetap dipakai.", "warning")
+                return
+            alarms.ANNOUNCE and alarms.ANNOUNCE(
+                f"Model panggilan berhasil diperbarui dari pemakaian harian ({result.get('held', 0)}/{result.get('of', 0)} cocok), {t}.",
+                "info",
+            )
+        except Exception:
+            if backup.exists():
+                try:
+                    os.replace(backup, PERSONAL_MODEL)
+                    spotter.load()
+                except OSError:
+                    pass
+        finally:
+            backup.unlink(missing_ok=True)
+            _training["busy"] = False
+
+    threading.Thread(target=_bg, daemon=True, name="wake-adapt").start()
+    return f"Baik, {t}. Model panggilan sedang saya perbarui di latar belakang dari sampel pemakaian harian."
+
+
+AI_TOOLS = [train_my_call, forget_my_call, refresh_wake_model]

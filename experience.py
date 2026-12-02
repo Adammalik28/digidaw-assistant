@@ -68,12 +68,63 @@ def note(text: str, tool: str, args: dict | None = None):
             pass
 
 
+CORRECTION_SIMILARITY = 0.3       # the second try has to be the first one said better, not another command
+SURE_SIMILARITY = 0.5             # this alike (or corrected CORRECTED_TWICE times): the first sentence simply means the second from now on
+CORRECTED_TWICE = 2
+_NUMBER_RE = re.compile(r"\d+|\b(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|setengah|penuh|maksimal|minimal)\b")
+
+
+SAYS_NOTHING_RE = re.compile(r"(?:coba |ulangi |sekali )?(?:lagi|ulang|ulangi|itu|ini|yang tadi|tadi)(?: dong| ya)?")   # "coba lagi" means something else every time
+
+
+def _similarity(a: str, b: str) -> float:
+    one, two = _grams(a), _grams(b)
+    return len(one & two) / max(1, len(one | two))
+
+
+def note_correction(text: str, means: str, tool: str, args: dict | None = None) -> bool:
+    """Digidaw didn't understand `text`, the user said it again as `means`, and that worked with this one skill ("putuskan blue" …
+    "putuskan bluetooth", 11 Nov). The user themselves showed what the first sentence meant: it counts at once, no second time needed.
+    A number only the second sentence has ("atur volume" … "atur volume 50") is not what the first one meant."""
+    key, meant_key = _norm(text), _norm(means)
+    similarity = _similarity(key, meant_key)
+    if tool in NEVER or len(key.split()) < 2 or len(key) > 120 or key == meant_key or similarity < CORRECTION_SIMILARITY or SAYS_NOTHING_RE.fullmatch(key):
+        return False
+    if set(_NUMBER_RE.findall(meant_key)) - set(_NUMBER_RE.findall(key)):
+        return False
+    pick_only = any(name in SAID_ARGS and str(value).lower() not in key for name, value in (args or {}).items())
+    with _lock:
+        items = _load()
+        old = next((i for i in items if i["text"] == key), None)
+        corrected = old.get("corrected", 0) + 1 if old and old.get("means") == meant_key else 1
+        if old:
+            items.remove(old)
+        items.append({"text": key, "tool": tool, "args": {} if pick_only else args or {}, "at": time.time(), "seen": MIN_SEEN, "means": meant_key,
+                      "corrected": corrected, "alike": round(similarity, 2), "pick_only": pick_only})
+        del items[:-MAX_ITEMS]
+        try:
+            storage.save_json(FILE, items, mode=storage.PRIVATE)
+        except OSError:
+            pass
+    return True
+
+
+def meant(text: str) -> str:
+    """What this exact sentence turned out to mean when the user corrected it, or ""."""
+    key = _norm(text)
+    with _lock:
+        for item in _load():
+            if item["text"] == key and item.get("means") and (item.get("alike", 0) >= SURE_SIMILARITY or item.get("corrected", 0) >= CORRECTED_TWICE):
+                return item["means"]
+    return ""
+
+
 def forget(text: str):
     """The user corrected what happened for this sentence: it taught something wrong."""
     key = _norm(text)
     with _lock:
         items = _load()
-        kept = [i for i in items if i["text"] != key]
+        kept = [i for i in items if i["text"] != key and i.get("means") != key]      # (a learned meaning that then went wrong goes too)
         if len(kept) != len(items):
             items[:] = kept
             try:
@@ -101,3 +152,68 @@ def similar(text: str, tool: str = "", limit: int = 3) -> list[dict]:
 def count() -> int:
     with _lock:
         return len(_load())
+
+
+_SLOT_RANGES = {"percent": (0, 100), "level": (0, 100), "minutes": (1, 720), "seconds": (1, 3600)}
+_INT_TOKEN_RE = re.compile(r"\b\d{1,4}\b")
+
+
+def _under_test() -> bool:
+    import os
+    return FILE == config.LOG_DIR / "experience.json" and os.environ.get("SDL_AUDIODRIVER") == "dummy"
+
+
+def fast_route(text: str) -> tuple[str, dict] | None:
+    """Tier-0 (<1 ms) local fast path for commands previously validated in experience.json (exact or safe 1-number slot transfer)."""
+    if _under_test():
+        return None
+    key = _norm(text)
+    words = key.split()
+    if not 2 <= len(words) <= 16:
+        return None
+    try:
+        import local_router
+    except Exception:
+        local_router = None
+
+    def _ok(tool: str, args: dict) -> tuple[str, dict] | None:
+        if tool in NEVER:
+            return None
+        if local_router is not None and not local_router.believable(tool, text):
+            return None
+        return tool, dict(args)
+
+    with _lock:
+        items = list(_load())
+    # 1. Exact validated match (newest first)
+    for item in reversed(items):
+        if item.get("pick_only") or item.get("seen", 1) < MIN_SEEN or item["tool"] in NEVER:
+            continue
+        if item["text"] == key:
+            hit = _ok(item["tool"], item.get("args") or {})
+            if hit:
+                return hit
+
+    # 2. Safe single-integer slot transfer (e.g. learned "setel kipas 20" -> "setel kipas 40")
+    nums_now = _INT_TOKEN_RE.findall(key)
+    if len(nums_now) == 1:
+        masked_now = _INT_TOKEN_RE.sub("<N>", key)
+        new_val = int(nums_now[0])
+        for item in reversed(items):
+            if item.get("pick_only") or item.get("seen", 1) < MIN_SEEN or item["tool"] in NEVER:
+                continue
+            nums_old = _INT_TOKEN_RE.findall(item["text"])
+            if len(nums_old) != 1 or _INT_TOKEN_RE.sub("<N>", item["text"]) != masked_now:
+                continue
+            old_val = int(nums_old[0])
+            args = dict(item.get("args") or {})
+            matched_slots = [k for k, v in args.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and int(v) == old_val and k in _SLOT_RANGES]
+            if len(matched_slots) == 1:
+                slot = matched_slots[0]
+                lo, hi = _SLOT_RANGES[slot]
+                if lo <= new_val <= hi:
+                    args[slot] = new_val
+                    hit = _ok(item["tool"], args)
+                    if hit:
+                        return hit
+    return None

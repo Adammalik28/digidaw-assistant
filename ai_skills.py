@@ -51,6 +51,107 @@ def analyze_screen(question: str = "Apa yang ada di layar saya?") -> str:
     return llm.generate([types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], max_tokens=700)
 
 
+def debug_screen(question: str = "") -> str:
+    """Analyze the user's screen or active terminal/window to detect and explain programming errors,
+    compiler bugs, traceback exceptions, or system faults, and provide exact actionable fixes or terminal commands."""
+    from google.genai import types
+    image = _capture_screen()
+    q = question.strip() if question else "Cari dan analisis error atau masalah yang tampak di layar ini."
+    prompt = (
+        "Ini tangkapan layar komputer pengguna. Pengguna meminta bantuan debugging atau analisis error.\n"
+        f"Pertanyaan pengguna: {q}\n"
+        "Instruksi Khusus Debugging:\n"
+        "1. Periksa area terminal, konsol browser, atau editor kode untuk menemukan pesan error, exception traceback, atau status kegagalan.\n"
+        "2. Jelaskan dalam 1-2 kalimat ringkas dan jelas apa akar masalahnya dalam Bahasa Indonesia.\n"
+        "3. Berikan solusi konkret: baris kode perbaikan atau perintah terminal yang harus dijalankan.\n"
+        "Format: langsung padat to the point, tanpa basa-basi salam berulang, tanpa markdown tebal/bintang berlebihan agar enak didengar oleh TTS."
+    )
+    return llm.generate([types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], max_tokens=700)
+
+
+AGENDA_SCREEN_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "events": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "title": {"type": "STRING"},
+                    "date": {"type": "STRING"},
+                    "time": {"type": "STRING"},
+                },
+                "required": ["title", "date"],
+            },
+        },
+        "note": {"type": "STRING"},
+    },
+    "required": ["events"],
+}
+
+
+def capture_agenda_from_screen(hint: str = "") -> str:
+    """Read schedules, deadlines, meetings, or assignments visible on the user's screen (chat, LMS, poster, email,
+    calendar) and save them directly into Digidaw's agenda ('masukkan jadwal di layar ke agenda', 'catat deadline di layar')."""
+    import json
+    from google.genai import types
+    import agenda
+    import system_control as sc
+
+    image = _capture_screen()
+    now = datetime.datetime.now()
+    today_label = f"{sc.HARI[now.weekday()]}, {now:%Y-%m-%d} (jam {now:%H:%M})"
+    extra = f"\nPetunjuk pengguna: {hint.strip()}" if hint and hint.strip() else ""
+    prompt = (
+        f"Hari ini adalah {today_label}.{extra}\n"
+        "Baca tangkapan layar ini dan ekstrak semua acara, rapat, jadwal kuliah/kegiatan, ujian, atau tenggat tugas (deadline) "
+        "yang tampak jelas di layar (abaikan jam sistem di pojok layar atau jendela DIGIDAW sendiri).\n"
+        "Aturan output JSON:\n"
+        "- `title`: nama singkat & jelas dalam Bahasa Indonesia (mis. 'Pengumpulan Tugas Basis Data', 'Rapat Kelompok').\n"
+        "- `date`: wajib format 'YYYY-MM-DD' (ubah kata relatif seperti 'besok', 'Jumat ini', '30 Nov' menjadi tanggal pasti berdasarkan hari ini).\n"
+        "- `time`: format 24 jam 'HH:MM' bila jamnya tertulis di layar, atau string kosong '' bila tidak ada jam.\n"
+        "- Jika tidak ada jadwal/deadline sama sekali di layar, kembalikan `events: []` dan jelaskan singkat di `note`."
+    )
+    raw = llm.generate(
+        [types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt],
+        max_tokens=600,
+        temperature=0.1,
+        response_schema=AGENDA_SCREEN_SCHEMA,
+    )
+    try:
+        parsed = json.loads(raw or "{}")
+    except ValueError:
+        parsed = {}
+    items = parsed.get("events") or []
+    if not items:
+        return f"Saya belum menemukan jadwal atau tanggal tenggat yang jelas di layar saat ini, {T}."
+
+    added, existing, skipped = [], [], 0
+    for item in items[:6]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        date_str = str(item.get("date") or "").strip()
+        time_str = str(item.get("time") or "").strip()
+        if not title or not date_str:
+            continue
+        res = agenda.add_event(title=title, date=date_str, time=time_str)
+        if "saya catat" in res:
+            at_part = f" jam {time_str.replace(':', '.')}" if time_str else ""
+            added.append(f"{title} ({date_str}{at_part})")
+        elif "sudah ada di agenda" in res:
+            existing.append(title)
+        else:
+            skipped += 1
+
+    if added:
+        dup = f" ({len(existing)} lainnya sudah ada di agenda.)" if existing else ""
+        return f"Siap, {T}. Saya mencatat {len(added)} jadwal dari layar ke agenda: {'; '.join(added)}.{dup}"
+    if existing:
+        return f"Jadwal di layar sudah tercatat di agenda, {T}: {', '.join(existing)}."
+    return f"Jadwal di layar sudah lewat atau tanggalnya belum jelas, sehingga belum saya masukkan ke agenda, {T}."
+
+
 # ───────────────────────────── web & news ─────────────────────────────
 
 WIKI_HEADERS = {"User-Agent": "DigidawDesktopAssistant/1.0 (personal assistant; local use)"}
@@ -58,15 +159,27 @@ STOPWORDS = {"yang", "dan", "di", "ke", "dari", "untuk", "hari", "ini", "itu", "
              "kapan", "dimana", "bagaimana", "sekarang", "terbaru", "the", "what", "who", "how", "is", "of"}
 
 
+_BAD_XML_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_BARE_AMP_RE = re.compile(r"&(?!(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,15});)")
+
+
+def _parse_rss_xml(raw: bytes):
+    try:
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        cleaned = _BARE_AMP_RE.sub("&amp;", _BAD_XML_CHARS_RE.sub("", raw.decode("utf-8", errors="replace")))
+        return ET.fromstring(cleaned.encode("utf-8"))
+
+
 def _rss_items(url: str, params: dict, limit: int) -> list[dict]:
     r = requests.get(url, params=params, headers=HEADERS, timeout=10)
     items = []
-    for item in ET.fromstring(r.content).iter("item"):
+    for item in _parse_rss_xml(r.content).iter("item"):
         try:
             date = parsedate_to_datetime(item.findtext("pubDate"))
         except (TypeError, ValueError):
             date = None
-        items.append({"title": _strip_html(item.findtext("title")), "date": date})
+        items.append({"title": _strip_html(item.findtext("title")), "date": date, "link": item.findtext("link") or ""})
         if len(items) >= limit:
             break
     return items
@@ -173,6 +286,13 @@ def weather_data(city: str = "") -> dict:
     """Structured weather for the HUD. Like get_weather, an unknown long name ("Kota Bekasi bantar gebang") is
     shortened word by word, then the connection's own location is used."""
     import system_control as sc
+    try:
+        import weather
+        now = weather.now_here(city) if (city or config.DEFAULT_CITY) else None      # (one source with "cuaca sekarang" and the rain watch)
+    except Exception:
+        now = None
+    if now:
+        return {key: now[key] for key in ("place", "temp", "condition", "humidity", "wind")}
     words = (city or config.DEFAULT_CITY or "").split()
     for place in dict.fromkeys([" ".join(words[:n]) for n in range(len(words), 0, -1)] + [""]):
         try:
@@ -204,67 +324,19 @@ def greeting() -> str:
 
 
 def daily_briefing() -> str:
-    """Daily briefing ('briefing pagi', 'apa kabar hari ini', 'laporan harian'): date, weather,
-    battery/system, active reminders and top news headlines."""
-    import psutil
-    import system_control as sc
-    parts = [f"{greeting()}, {T}.", sc.get_date().removesuffix(f", {T}.") + "."]
-    weather = weather_data()
-    if weather:
-        parts.append(f"Cuaca di {weather['place']} {weather['condition'].lower()}, suhu {weather['temp']}.")
-    battery = psutil.sensors_battery()
-    if battery:
-        parts.append(f"Baterai {battery.percent:.0f} persen{' dan sedang dicas' if battery.power_plugged else ''}.")
-    import alarms
-    if alarms.snapshot():
-        parts.append(alarms.list_timers())
-    import agenda
-    if agenda.briefing_line():
-        parts.append(agenda.briefing_line())
-    try:
-        parts.append(get_news())
-    except Exception:
-        pass
-    return " ".join(parts)
+    """The morning report, whenever asked ('laporan pagi', 'briefing pagi', 'briefing harian', 'bacakan berita pagi'): the day, agenda, weather
+    and the news of the day, with the user's chosen topics."""
+    import core
+    import morning_report
+    said = morning_report.words(with_news=True, wait=8)
+    core._briefing_done()                # (it isn't told again by itself after this)
+    return said
 
 
-def morning_briefing() -> str:
-    """The summary for the first "Digidaw" of the day: today's agenda, alarms, weather and battery."""
-    import datetime as _dt
-    import psutil
-    import system_control as sc
-    import agenda
-    import alarms
-    parts = [f"{greeting()}, {T}.", sc.get_date().removesuffix(f", {T}.") + "."]
-    today = agenda.upcoming(0)
-    if today:
-        parts.append("Agenda hari ini: " + "; ".join(
-            e["title"] + (f" jam {e['time'].replace(':', '.')}" if e.get("time") else "") for _, e in today[:4]) + ".")
-    else:
-        parts.append("Tidak ada agenda hari ini.")
-    tomorrow = [(d, e) for d, e in agenda.upcoming(1) if (d - _dt.date.today()).days == 1]
-    if tomorrow:
-        parts.append("Besok: " + "; ".join(e["title"] for _, e in tomorrow[:3]) + ".")
-    ringing_today = [i for i in alarms.snapshot() if i["kind"] in ("alarm", "reminder")
-                     and i["due"][:10] == _dt.date.today().isoformat()]
-    if ringing_today:
-        parts.append(alarms.list_timers())
-    weather = None
-    try:
-        import hud_server
-        weather = hud_server._latest.get("weather") or None      # already fetched for the HUD
-    except Exception:
-        pass
-    weather = weather or weather_data()
-    if weather:
-        place = " ".join(weather["place"].split()[:2])         # "Kota Bekasi bantar" -> "Kota Bekasi"
-        parts.append(f"Cuaca di {place} {weather['condition'].lower()}, {weather['temp']}.")
-    battery = psutil.sensors_battery()
-    if battery:
-        state = "sedang dicas" if battery.power_plugged else (
-            "sebaiknya segera dicas" if battery.percent < 30 else "tanpa charger")
-        parts.append(f"Baterai {battery.percent:.0f} persen, {state}.")
-    return " ".join(parts)
+def morning_briefing(greet: bool = True) -> str:
+    """What is told by itself on the first meeting of the day: with the news before noon, later only the day itself."""
+    import morning_report
+    return morning_report.words(greet=greet)
 
 
 def startup_briefing() -> str:
@@ -311,4 +383,4 @@ def startup_briefing() -> str:
 import rag_skills
 import diagnostics
 
-AI_TOOLS = [analyze_screen, web_search, get_news, daily_briefing] + rag_skills.AI_TOOLS + diagnostics.AI_TOOLS
+AI_TOOLS = [analyze_screen, debug_screen, capture_agenda_from_screen, web_search, get_news, daily_briefing] + rag_skills.AI_TOOLS + diagnostics.AI_TOOLS

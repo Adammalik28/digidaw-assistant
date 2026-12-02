@@ -12,7 +12,7 @@ CASES = [
     ("apa saja jadwal saya", "list_events"), ("buka situs gitar", "open_website|AI"),
     # devices and apps, said freely
     ("layarnya kesilauan nih tolong diturunin", "set_brightness"), ("aku mau dengerin lagu semangat buat olahraga", "play_youtube", "semangat"),
-    ("baterai laptop masih sisa berapa ya", "get_system_status"), ("ram kepakai berapa sih", "get_system_status"),
+    ("baterai laptop masih sisa berapa ya", "get_battery"), ("ram kepakai berapa sih", "get_ram"),
     ("aplikasi apa aja yang lagi kebuka", "list_running_apps|list_windows"), ("salin tulisan halo dunia ke clipboard", "set_clipboard", "halo dunia"),
     ("isi clipboard sekarang apa", "get_clipboard"), ("foto layarnya dong", "take_screenshot"), ("kunci laptopnya", "lock_workstation"),
     ("tolong bukakan folder unduhan", "open_folder"), ("cari file laporan keuangan", "find_files", "laporan"),
@@ -54,7 +54,7 @@ HOLDOUT = [
     ("lampunya kurang terang, tambahin", "lamp_brightness"), ("kasih tau kalau download udah selesai", "watch_for"),
     ("aku pengen denger lagu galau", "play_youtube", "galau"), ("musiknya berhentiin dulu", "media_control"),
     ("ganti ke lagu selanjutnya dong", "media_control"), ("hari ini tanggal berapa sih", "get_date"),
-    ("laptopku panas nggak", "get_temperature|get_system_status"), ("sisa memori berapa", "get_system_status"),
+    ("laptopku panas nggak", "get_temperature|get_system_status"), ("sisa memori berapa", "get_ram"),
     ("buatin catatan belanja telur dan gula", "write_note", "telur"), ("besok jam 7 bangunin ya", "set_alarm", "07:00"),
     ("kasih timer 15 menit buat istirahat", "set_timer", "15"), ("ingetin aku rapat jam 2 siang", "set_reminder_at", "14:00"),
     ("acara apa aja minggu depan", "list_events"), ("tambah jadwal dokter gigi tanggal 12 desember", "add_event", "dokter"),

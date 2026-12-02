@@ -17,11 +17,15 @@ thing sent to Google without the name in it, and only while Digidaw is talking a
 
 Linux with PipeWire or PulseAudio (pactl, parec) only; anywhere else Digidaw can only be interrupted by the hotkey or the HUD.
 """
+import array
 import collections
+import fcntl
+import os
 import queue
 import re
 import shutil
 import subprocess
+import termios
 import threading
 import time
 
@@ -29,41 +33,53 @@ import numpy as np
 
 import config
 import diag
+import metrics
 
 RATE = 16000
 BLOCK = 240                          # samples (15 ms) the filter works on
-PARTITIONS = 21                      # about 315 ms of echo. The microphone stream starts first, so the speakers' sound always comes to the filter before its echo
+PARTITIONS = 22                      # about 330 ms of echo: fast 2s convergence while _sync_streams prevents pipe backlog drift
 STEP = 0.2                           # how fast the filter learns
-LEARNED_SECONDS = 4                  # of sound through the speakers at the very least...
+LEARNED_SECONDS = 2                  # of sound through the speakers at the very least...
 TRUST_SECONDS = 2.0                  # ...and over this long what the filter leaves is at most...
-TRUST_LEFT = 0.5                     # ...this share of the echo it predicts (working: about 0.25; wrong: 1 or more). Until then Digidaw can't be interrupted by voice
+TRUST_LEFT = 0.65                    # ...this share of the echo it predicts (laptop: ~0.25, nonlinear USB speaker: ~0.45-0.55; wrong: 1 or more)
 FRAME_BLOCKS = 2                     # levels are looked at per 30 ms
 FRAME_SAMPLES = BLOCK * FRAME_BLOCKS
-ECHO_SHARE = 0.25                    # what the filter leaves, as a share of the echo it predicted over the last moments (0.18: 23 false alarms in a minute; 0.25: none)
+ECHO_SHARE = 0.35                    # baseline share of echo left by laptop speakers on consonant bursts; adapted up by Trust.share() on nonlinear speakers
 ECHO_FLOOR = 300.0
+HOLD_ECHO_MIN = 4200.0               # only pause TTS while judging if speaker echo in mic is roaring loud enough to mask speech (never on Bluetooth or normal volume)
 GATE_LEVEL = 2000                    # with the echo accounted for: over this (and clearly over the room: it can be 3000 with the rumble)...
 GATE_OVER_ROOM = 2.5
 GATE_FRAMES = 3                      # ...this many frames in a row (2: 3 false alarms in a minute; 3: none)...
-PEAK_OVER_ECHO = 2.0                 # ...with one of them this many times what can be left of the echo, is a voice. What the echo itself does stays under 1.5, words reach 2-12
-STRONG_OVER_ECHO = 3.0               # this much over it, 2 frames are enough
+PEAK_OVER_ECHO = 2.3                 # ...with one of them this many times what can be left of the echo, is a voice (speaker consonant spikes stay <=1.9x, words reach 4-12x)
+STRONG_OVER_ECHO = 3.2               # this much over it, 2 frames are enough
 CLEAR_VOICE_FRAMES = 4               # a phrase with this much voice in it...
 VOICE_BAND, VOICE_SHARE = (150, 1500), 0.6  # ...sounding like a voice really was someone: when nobody can read it, it counts as "stop"
-ECHO_WINDOW = 7                      # frames: how far back the echo counts (it rings on a little, and the two streams aren't exactly in step)
+LOUDEST_ECHO = 200000                # a level no real echo can reach. (40000 was crossed by loud music, 42000-63000: 15 needless relearnings on 7-8 Nov; a real runaway was 2 million)
+ROOM_FRAMES = 300                    # about 9 s of the room
+ECHO_WINDOW = 8                      # frames (240 ms): how far back the echo counts (covers USB speaker tail while clearing in an 8-frame gap)
 END_FACTOR, END_LEAST = 1.8, 500     # with the speech held, under this much over the room is silence
 END_SILENCE_MS = 330                 # a word has ended
-LONGEST_SECONDS = 2.2                # not a stop word any more: decided now. ("Digidaw, putar musik di youtube": the rest is heard the normal way, the microphone is open by then)
-SHORT_PHRASE_SECONDS = 1.8           # a voice this short that nobody can read is taken for "stop". Longer: someone talking, or the TV
+LONGEST_SECONDS = 2.0                # not a stop word any more: decided now, every moment here is Digidaw silent in mid-sentence. ("Digidaw, putar musik di youtube": the rest is heard the normal way, the microphone is open by then)
+SHORT_PHRASE_SECONDS = 1.8           # a voice this short that nobody can read is taken for "stop" ("sudah cukup" with the moment before and after it). Longer, cut off at LONGEST_SECONDS: someone talking, or the TV
+MOST_WORDS_TO_STOP = 3               # Whisper hears more words than this in what Google couldn't read: someone talking, not "stop" (21:06:59 on 6 Nov: it stopped for 4 words)
 PREROLL_FRAMES = 8                   # the start of the word, before it was noticed
-PAUSE_MOST_SECONDS = 3.0             # never held longer than this, whatever the recognizer does
-AGAIN_AFTER_SECONDS = 2.0            # after going on: not held again right away
+PAUSE_MOST_SECONDS = 2.5             # never held longer than this, whatever the recognizer does
+LISTEN_AFTER_SECONDS = 2.0           # nothing is held in the first 2 s of an answer. At 0.35 (7-8 Nov): 159 holds, 104 of them in the first 3 s, 26 unread "stops" mostly at 1-4 s;
+                                     # every "cukup" Google read came at 3 s or later. 3.0 was a little too long for those, 0.35 gave the stutter back
+AGAIN_AFTER_SECONDS = 1.0            # after going on when it was for Digidaw...
+AFTER_FALSE_ALARM_SECONDS = 2.5      # ...and after a false alarm: brief cooldown without locking out a real "cukup" right after
 FALSE_ALARMS_MOST = 2                # that many false alarms in one answer (a TV, someone else talking): it just finishes
 WATCH_DEVICES_EVERY = 10             # seconds: another speaker or microphone chosen means another path for the echo
 
 _stopping = threading.Event()
 _ready = threading.Event()           # both streams are being read and the filter has learned
+_judging = threading.Event()         # a held phrase is being recognised right now: don't open a second hold over it
 _started = False
 _recorders: list = []
 _held_timer = None
+_recent: collections.deque = collections.deque(maxlen=1000)   # (time, energy at the microphone, what the filter left, the echo it predicted) per frame, about 30 s
+OWN_SOUND_LEAST_ECHO = 0.3           # ...counted only when the speakers really were the main sound in it
+_held_at = 0.0
 _gain = 1.0
 
 
@@ -87,6 +103,7 @@ class EchoCanceller:
         self.last = np.zeros(block)
         self.power = np.ones(block + 1)
         self.learned_blocks = 0
+        self._double_talk = 0
 
     def learned_seconds(self) -> float:
         return self.learned_blocks * self.block / RATE
@@ -99,15 +116,25 @@ class EchoCanceller:
         self.last = speaker.copy()
         predicted = np.fft.irfft(np.sum(self.filter * self.spectra, axis=0))[block:]
         left = mic - predicted
-        if learn and np.any(speaker):
-            error = np.fft.rfft(np.concatenate([np.zeros(block), left]))
-            now = np.sum(np.abs(self.spectra) ** 2, axis=0)
-            self.power = np.maximum(0.9 * self.power + 0.1 * now, now)      # (never behind a sudden start of the voice: that blows the filter up)
-            self.filter += np.conj(self.spectra) * (self.step * error / (self.power + 1e6))
-            impulse = np.fft.irfft(self.filter, axis=1)
-            impulse[:, block:] = 0
-            self.filter = np.fft.rfft(impulse, axis=1)
-            self.learned_blocks += 1
+        speaker_power = float(np.mean(speaker * speaker))
+        if learn and speaker_power > 1.0:
+            left_power = float(np.mean(left * left))
+            pred_power = float(np.mean(predicted * predicted))
+            if self.learned_blocks >= int(LEARNED_SECONDS * RATE / block) and left_power > max(9.0 * pred_power, float(GATE_LEVEL ** 2)):
+                self._double_talk += 1
+            else:
+                self._double_talk = 0
+            # freeze adaptation during brief double-talk ("stop"/"cukup" over quiet speaker), resume if high residual persists >2 s (moved speaker)
+            if not (0 < self._double_talk < int(2.0 * RATE / block)):
+                error = np.fft.rfft(np.concatenate([np.zeros(block), left]))
+                now = np.sum(np.abs(self.spectra) ** 2, axis=0)
+                self.power = np.maximum(0.9 * self.power + 0.1 * now, now)      # (never behind a sudden start of the voice: that blows the filter up)
+                denom = self.power + 1e6 + 0.002 * (np.abs(error) ** 2)         # damp near-end speech spikes when speaker volume is low
+                self.filter += np.conj(self.spectra) * (self.step * error / denom)
+                impulse = np.fft.irfft(self.filter, axis=1)
+                impulse[:, block:] = 0
+                self.filter = np.fft.rfft(impulse, axis=1)
+                self.learned_blocks += 1
         return left, predicted
 
 
@@ -118,6 +145,11 @@ _FIRST_BIN = int(np.ceil(config.STT_HIGHPASS_HZ * FRAME_SAMPLES / RATE)) if conf
 
 def frame_level(samples: np.ndarray) -> float:
     """How loud 30 ms is, without what is below the voice (config.STT_HIGHPASS_HZ: rumble). The same as RMS for a tone, and on numpy's FFT: the filter stt.py uses runs in Python, per sample."""
+    n = len(samples)
+    if n == 0:
+        return 0.0
+    if n != FRAME_SAMPLES:
+        return float(np.sqrt(np.mean(samples * samples)))
     spectrum = np.fft.rfft(samples * _HANN)
     return float(np.sqrt(np.sum(np.abs(spectrum[_FIRST_BIN:]) ** 2) * _HANN_SCALE))
 
@@ -131,11 +163,21 @@ class Trust:
         self.keep = 1 - (FRAME_BLOCKS * BLOCK / RATE) / TRUST_SECONDS
 
     def note(self, level: float, predicted: float, room: float):
-        self.left = self.keep * self.left + (1 - self.keep) * max(level * level - room * room, 0.0)
+        if predicted < ECHO_FLOOR:
+            return                       # silence from the speakers tells nothing about the echo filter
+        capped = min(level, max(predicted * 2.0, GATE_LEVEL))
+        self.left = self.keep * self.left + (1 - self.keep) * max(capped * capped - room * room, 0.0)
         self.echo = self.keep * self.echo + (1 - self.keep) * predicted * predicted
 
     def good(self) -> bool:
-        return self.echo <= (GATE_LEVEL / 2) ** 2 or self.left <= TRUST_LEFT ** 2 * self.echo     # (an echo this small can't pass for a voice anyway)
+        quiet = self.echo <= (GATE_LEVEL / 2) ** 2 and self.left <= (GATE_LEVEL * 0.65) ** 2
+        return quiet or self.left <= TRUST_LEFT ** 2 * self.echo     # (a genuinely quiet echo can't pass for a voice; loud mic + tiny predicted = unconverged/drifted)
+
+    def share(self) -> float:
+        """How much of the predicted echo this speaker actually leaves (nonlinear USB speakers leave ~0.4-0.55 instead of 0.25)."""
+        if self.echo <= (GATE_LEVEL / 2) ** 2 or self.left <= 0:
+            return ECHO_SHARE
+        return min(TRUST_LEFT, max(ECHO_SHARE, (self.left / self.echo) ** 0.5))
 
 
 def voice_share(audio: bytes) -> float:
@@ -154,7 +196,8 @@ class Listener:
     def __init__(self, on_voice):
         self.on_voice = on_voice
         self.echo: collections.deque = collections.deque(maxlen=ECHO_WINDOW)
-        self.room: collections.deque = collections.deque(maxlen=100)        # about 3 s of what the filter leaves with nothing playing
+        self.room: collections.deque = collections.deque(maxlen=ROOM_FRAMES)    # what the filter leaves while Digidaw itself is quiet, with a video or music playing or not
+        self.echo_share = ECHO_SHARE
         self.not_before = 0.0
         self.false_alarms = 0
         self.preroll: collections.deque = collections.deque(maxlen=PREROLL_FRAMES)
@@ -163,6 +206,7 @@ class Listener:
     def reset(self):
         self.over = 0
         self.peak = 0.0
+        self.voiced_peak = 0.0
         self.voiced = 0
         self.frames: list[bytes] | None = None
         self.started = 0.0
@@ -177,8 +221,9 @@ class Listener:
         self.room.append(level)
 
     def room_level(self) -> float:
+        """Not the middle: the user's own command just before the answer is in here too, and it would raise the bar for "cukup" for the whole answer."""
         ordered = sorted(self.room)
-        return ordered[len(ordered) // 2] if ordered else 0.0
+        return ordered[len(ordered) // 3] if ordered else 0.0
 
     def end_level(self) -> float:
         return max(END_LEAST, self.room_level() * END_FACTOR)
@@ -188,7 +233,7 @@ class Listener:
         self.echo.append(predicted)
         if level <= max(GATE_LEVEL, self.room_level() * GATE_OVER_ROOM):
             return 0.0
-        return level / (ECHO_SHARE * max(self.echo) + ECHO_FLOOR)
+        return level / (self.echo_share * max(self.echo) + ECHO_FLOOR)
 
     def feed(self, frame: bytes, level: float, predicted: float, now: float, may_listen: bool = True):
         """Returns (audio, started, ended, clear voice?) when a phrase is complete."""
@@ -203,14 +248,18 @@ class Listener:
                 self.started = now - len(self.frames) * 0.03
                 self.preroll.clear()
                 self.voiced = self.over
+                self.voiced_peak = level
                 self.quiet = 0
+                print(f"· suara ditahan: terdengar {level:.0f}, gema {max(self.echo):.0f}, ruangan {self.room_level():.0f}, {self.peak:.1f}x")
                 self.on_voice()
             return None
         self.frames.append(frame)
         if ratio > 1:
             self.voiced += 1
             self.peak = max(self.peak, ratio)
-        self.quiet = self.quiet + 1 if level <= self.end_level() else 0
+            self.voiced_peak = max(self.voiced_peak, level)
+        is_quiet = level <= self.end_level() or (ratio == 0.0 and self.voiced_peak > 0 and level <= 0.5 * self.voiced_peak)
+        self.quiet = self.quiet + 1 if is_quiet else 0
         if self.quiet * 30 < END_SILENCE_MS and now - self.started < LONGEST_SECONDS:
             return None
         audio = b"".join(self.frames)
@@ -220,7 +269,7 @@ class Listener:
 
     def judged(self, was_for_digidaw: bool):
         """What the phrase turned out to be."""
-        self.not_before = time.time() + AGAIN_AFTER_SECONDS
+        self.not_before = time.time() + (AGAIN_AFTER_SECONDS if was_for_digidaw else AFTER_FALSE_ALARM_SECONDS)
         self.false_alarms += not was_for_digidaw
 
     def recording(self) -> bool:
@@ -258,7 +307,53 @@ def _watch_volume():
 def _open_stream(device: str) -> subprocess.Popen:
     """A separate program, not a second stream in this process: PortAudio has crashed on reopened streams before (stt._SharedPortAudio)."""
     return subprocess.Popen(["parec", f"--device={device}", "--format=s16le", f"--rate={RATE}", "--channels=1", "--raw", "--latency-msec=20"],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+
+def _read_exact(stdout, count: int) -> bytes:
+    chunk = stdout.read(count)
+    if not chunk or len(chunk) >= count:
+        return chunk
+    parts = [chunk]
+    got = len(chunk)
+    while got < count:
+        more = stdout.read(count - got)
+        if not more:
+            break
+        parts.append(more)
+        got += len(more)
+    return b"".join(parts)
+
+
+def _pipe_unread(stream) -> int | None:
+    stdout = getattr(stream, "stdout", None)
+    fileno = getattr(stdout, "fileno", None)
+    if fileno is None:
+        return None
+    try:
+        buf = array.array("i", [0])
+        fcntl.ioctl(fileno(), termios.FIONREAD, buf, True)
+        return int(buf[0])
+    except Exception:
+        return None
+
+
+def _sync_streams(mic_stream, speaker_stream, bytes_per_block: int) -> int:
+    """Keep PCI mic and USB speaker-monitor pipes locked in step across clock drift and PipeWire sink suspend/resume."""
+    mic_unread = _pipe_unread(mic_stream)
+    spk_unread = _pipe_unread(speaker_stream)
+    if mic_unread is None or spk_unread is None:
+        return 0
+    drained = 0
+    if mic_unread >= 4 * bytes_per_block:
+        drop_blocks = (mic_unread // bytes_per_block) - 1
+        _read_exact(mic_stream.stdout, drop_blocks * bytes_per_block)
+        drained += drop_blocks
+    if spk_unread >= 2 * bytes_per_block:
+        drop_blocks = spk_unread // bytes_per_block
+        _read_exact(speaker_stream.stdout, drop_blocks * bytes_per_block)
+        drained += drop_blocks
+    return drained
 
 
 def _close_streams():
@@ -271,7 +366,8 @@ def _close_streams():
 
 def _listen(heard: queue.Queue):
     import tts
-    listener = Listener(_hold)
+    state = {"bt": False}
+    listener = Listener(lambda: _hold(pause_voice=not state["bt"] and max(listener.echo, default=0.0) >= HOLD_ECHO_MIN))
     _listeners.append(listener)
     bytes_per_block = BLOCK * 2
     while not _stopping.is_set():
@@ -279,6 +375,7 @@ def _listen(heard: queue.Queue):
             devices = _devices()
             if not all(devices):
                 raise RuntimeError("mikrofon atau speaker tidak ditemukan")
+            state["bt"] = "bluez" in devices[1].lower()
             mic_stream = _open_stream(devices[0])                 # first: see PARTITIONS
             time.sleep(0.02)
             speaker_stream = _open_stream(f"{devices[1]}.monitor")
@@ -290,11 +387,12 @@ def _listen(heard: queue.Queue):
         canceller = EchoCanceller()                                # (never kept for later: opened again, the two streams are in step differently, and an old
         trust = Trust()                                            # filter predicts the echo at the wrong moment: it stopped itself a second into its answer)
         pending: list[np.ndarray] = []
-        echo_energy = 0.0
+        echo_energy = mic_energy = raw_spk_energy = 0.0
         filled = 0
-        was_speaking, checked_at, quiet_blocks = False, time.time(), PARTITIONS + 1
+        idle_filled = 0
+        was_speaking, checked_at, quiet_blocks, idle_ticks = False, time.time(), PARTITIONS + 1, 0
         while not _stopping.is_set():
-            mic_bytes, speaker_bytes = mic_stream.stdout.read(bytes_per_block), speaker_stream.stdout.read(bytes_per_block)
+            mic_bytes, speaker_bytes = _read_exact(mic_stream.stdout, bytes_per_block), _read_exact(speaker_stream.stdout, bytes_per_block)
             if len(mic_bytes) < bytes_per_block or len(speaker_bytes) < bytes_per_block:
                 break
             now = time.time()
@@ -306,16 +404,49 @@ def _listen(heard: queue.Queue):
                         break
                 except Exception:
                     pass
-            speaker = np.frombuffer(speaker_bytes, dtype=np.int16).astype(np.float64) * _gain
-            mic = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float64)
             speaking = tts.is_speaking()
             if speaking and not was_speaking:
                 listener.new_answer()
+                if _sync_streams(mic_stream, speaker_stream, bytes_per_block) >= 3:
+                    canceller, trust = EchoCanceller(), Trust()
             was_speaking = speaking
-            quiet_blocks = quiet_blocks + 1 if not np.any(speaker) else 0
+            spk_i16 = np.frombuffer(speaker_bytes, dtype=np.int16)
+            quiet_blocks = quiet_blocks + 1 if not np.any(spk_i16) else 0
             idle = quiet_blocks > PARTITIONS and not speaking          # nothing playing or still ringing: nothing to do but notice how the room sounds
-            left, predicted = (mic, None) if idle else canceller.process(speaker, mic, learn=not listener.recording())    # (a voice isn't echo: not learned from)
+            if idle:
+                if filled:
+                    pending.clear()
+                    filled = 0
+                    mic_energy = raw_spk_energy = echo_energy = 0.0
+                # Lightweight idle path: single float32 dot product, no float64 speaker/filter allocations or per-block concat
+                mic_f32 = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
+                mic_energy += float(np.dot(mic_f32, mic_f32))
+                idle_filled += 1
+                if idle_filled < FRAME_BLOCKS:
+                    continue
+                idle_filled = 0
+                level = (mic_energy / FRAME_SAMPLES) ** 0.5
+                _recent.append((now, mic_energy, mic_energy, 0.0, 0.0))
+                mic_energy = raw_spk_energy = echo_energy = 0.0
+                if listener.recording():
+                    listener.reset()
+                    _go_on()
+                idle_ticks += 1
+                if idle_ticks >= 10:
+                    idle_ticks = 0
+                    _sync_streams(mic_stream, speaker_stream, bytes_per_block)
+                listener.note_room(level)
+                continue
+            if idle_filled:
+                idle_filled = 0
+                mic_energy = raw_spk_energy = echo_energy = 0.0
+            raw_speaker = spk_i16.astype(np.float64)
+            speaker = raw_speaker * _gain
+            mic = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float64)
+            left, predicted = canceller.process(speaker, mic, learn=not listener.recording())    # (a voice isn't echo: not learned from)
             pending.append(left)
+            mic_energy += float(np.sum(mic * mic))
+            raw_spk_energy += float(np.sum(raw_speaker * raw_speaker))
             if predicted is not None:
                 echo_energy += float(np.sum(predicted * predicted))
             filled += 1
@@ -325,20 +456,29 @@ def _listen(heard: queue.Queue):
             pending.clear()
             filled = 0
             level = frame_level(samples)
-            if idle:
-                echo_energy = 0.0
-                listener.note_room(level)
-                continue
+            _recent.append((now, mic_energy, float(np.sum(samples * samples)), echo_energy, raw_spk_energy))
+            mic_energy = raw_spk_energy = 0.0
             predicted_level = (echo_energy / FRAME_SAMPLES) ** 0.5
             echo_energy = 0.0
-            if not listener.recording():
-                trust.note(level, predicted_level, listener.room_level())
+            if predicted_level > LOUDEST_ECHO:
+                # the filter has run away (09:45 on 7 Nov: "heard" 1458212, when a microphone can't go past 32767). It looks trustworthy, since what it leaves and what it predicts are both huge, and it holds the speech for nothing
+                print(f"[aec] filter gema kacau ({predicted_level:.0f}): dipelajari lagi")
+                metrics.count("filter_gema_kacau")
+                canceller, trust = EchoCanceller(), Trust()
+                continue
             good = canceller.learned_seconds() >= LEARNED_SECONDS and trust.good()
             if good and not _ready.is_set():
                 print("[aec] Digidaw bisa disela saat bicara: \"cukup\", \"stop\", \"Digidaw, ...\"")
                 _ready.set()
+            if not speaking:
+                listener.note_room(level)    # something else is playing. (This wasn't counted: with TikTok on, the room stayed at 0, its sound held the speech, and the speech stayed held because it went on, 6 Nov)
+            listener.echo_share = trust.share() if good else ECHO_SHARE
             frame = np.clip(samples, -32768, 32767).astype(np.int16).tobytes()
-            phrase = listener.feed(frame, level, predicted_level, now, may_listen=speaking and good)
+            busy_judging = _judging.is_set() or not heard.empty()
+            phrase = listener.feed(frame, level, predicted_level, now,
+                                   may_listen=speaking and good and not busy_judging and tts.voice_seconds() >= LISTEN_AFTER_SECONDS)
+            if not listener.recording() and not (good and listener.over > 0):
+                trust.note(level, predicted_level, listener.room_level())
             if phrase:
                 heard.put(phrase)
         _ready.clear()
@@ -349,21 +489,56 @@ def _listen(heard: queue.Queue):
 _listeners: list = []
 
 
-def _hold():
-    """A voice over Digidaw's: the speech holds its breath, so what is being said can be heard."""
-    global _held_timer
+def own_sound_share(started: float, ended: float) -> float | None:
+    """How much of what the microphone heard between these times was the laptop's own sound, taken out by the filter: about 0.9 for a video or song from the
+    speakers, much less when a person spoke over it. None when it can't tell (nothing was playing, or the filter isn't working yet).
+    (8-9 Nov: 41 of 109 calls ended with no command, nearly all while a video played; the name had been "heard" in its voices.)"""
+    if not _ready.is_set():
+        return None
+    rows = [r for r in list(_recent) if started - 0.1 <= r[0] <= ended + 0.2]
+    heard = sum(r[1] for r in rows)
+    if len(rows) < 8 or heard <= 0 or sum(r[3] for r in rows) < OWN_SOUND_LEAST_ECHO * heard:
+        return None
+    return max(0.0, 1.0 - sum(r[2] for r in rows) / heard)
+
+
+def speaker_active_share(started: float, ended: float) -> float | None:
+    """Share of frames inside [started, ended] where the speaker monitor was actively playing audio (None when AEC is inactive)."""
+    if not _ready.is_set():
+        return None
+    rows = [r for r in list(_recent) if started <= r[0] <= ended and len(r) > 4]
+    if len(rows) < 4:
+        return None
+    active_energy = (400.0 ** 2) * FRAME_SAMPLES
+    return sum(1 for r in rows if r[4] >= active_energy) / len(rows)
+
+
+def _hold(pause_voice: bool = True):
+    """A voice over Digidaw's: when loud speaker echo would drown out recognition, the speech holds its breath;
+    on Bluetooth earbuds or quiet output, Digidaw keeps speaking smoothly unless the phrase turns out to be 'stop'/'cukup'."""
+    global _held_timer, _held_at
+    if not pause_voice:
+        return
     import tts
+    if _held_timer is not None:
+        _held_timer.cancel()
     tts.pause()
-    _held_timer = threading.Timer(PAUSE_MOST_SECONDS, tts.resume)
+    _held_at = time.time()
+    _held_timer = threading.Timer(PAUSE_MOST_SECONDS, _go_on)
     _held_timer.daemon = True
     _held_timer.start()
 
 
 def _go_on():
+    global _held_at
     import tts
     if _held_timer is not None:
         _held_timer.cancel()
     tts.resume()
+    if _held_at:
+        metrics.timing("suara_ditahan", time.time() - _held_at)
+        print(f"· suara lanjut setelah ditahan {time.time() - _held_at:.1f} dtk")
+        _held_at = 0.0
 
 
 def _serve(heard: queue.Queue, on_phrase):
@@ -372,14 +547,20 @@ def _serve(heard: queue.Queue, on_phrase):
             audio, started, ended, clear_voice = heard.get(timeout=0.5)
         except queue.Empty:
             continue
+        _judging.set()
         for_digidaw = False
         try:
-            for_digidaw = bool(on_phrase(audio, started, ended, clear_voice))
+            if clear_voice:                  # (no voice in it: no need to keep Digidaw silent while Google has a look. On 6 Nov 17 of the 30 false alarms were these, and Google read none)
+                for_digidaw = bool(on_phrase(audio, started, ended, clear_voice))
+            else:
+                print(f"· bukan suara orang ({ended - started:.1f} dtk): lanjut bicara")
         except Exception as e:
             diag.warn_once("aec.phrase", "kalimat saat Digidaw bicara gagal diperiksa", e)
-        _go_on()                         # (stopped for good if it was for Digidaw: nothing to go on with)
-        for listener in _listeners:
-            listener.judged(for_digidaw)
+        finally:
+            for listener in _listeners:
+                listener.judged(for_digidaw)
+            _go_on()                         # (stopped for good if it was for Digidaw: nothing to go on with)
+            _judging.clear()
 
 
 def unload_leftover():

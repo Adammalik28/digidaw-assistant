@@ -48,14 +48,39 @@ def _refused(path: Path) -> str:
     return ""
 
 
+def _secret(path: Path) -> bool:
+    """True when the path or its real symlink target matches a secret file/folder name."""
+    candidates = [str(path)]
+    try:
+        real = os.path.realpath(path)
+        if real not in candidates:
+            candidates.append(real)
+    except OSError:
+        pass
+    return any(SECRET_RE.search(c) for c in candidates)
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.lstat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def list_folder(path: str = "unduhan") -> str:
     """What is in a folder ("isi folder unduhan apa saja"): the newest files first."""
     folder = _path(path)
+    if _secret(folder):
+        return f"Isi folder itu rahasia, jadi tidak saya buka, {T}."
+    why = _refused(folder)
+    if why:
+        return f"Demi keamanan, isi {why} tidak saya buka, {T}."
     if not folder.is_dir():
         return f"Folder {path} tidak ditemukan, {T}."
-    if SECRET_RE.search(str(folder)):
-        return f"Isi folder itu rahasia, jadi tidak saya buka, {T}."
-    items = sorted((p for p in folder.iterdir() if not p.name.startswith(".")), key=lambda p: -p.stat().st_mtime)
+    try:
+        items = sorted((p for p in folder.iterdir() if not p.name.startswith(".")), key=lambda p: -_safe_mtime(p))
+    except OSError:
+        return f"Folder {folder.name} tidak bisa saya baca, {T}."
     if not items:
         return f"Folder {folder.name} kosong, {T}."
     names = ", ".join(p.name + ("/" if p.is_dir() else "") for p in items[:MAX_LISTED])
@@ -66,8 +91,11 @@ def list_folder(path: str = "unduhan") -> str:
 def read_text_file(path: str) -> str:
     """The text inside a file ("baca file catatan.txt di unduhan"). Not for secret files (keys, passwords, .env)."""
     file = _path(path)
-    if SECRET_RE.search(str(file)):
+    if _secret(file):
         return f"File {file.name} berisi rahasia, jadi tidak saya baca, {T}."
+    why = _refused(file)
+    if why:
+        return f"Demi keamanan, file di {why} tidak saya baca, {T}."
     if not file.is_file():
         return f"File {path} tidak ditemukan, {T}. Pakai find_files dulu kalau lokasinya belum pasti."
     try:
@@ -82,6 +110,8 @@ def _transfer(source: str, destination: str, keep: bool) -> str:
     verb = "disalin" if keep else "dipindahkan"
     if not src.exists():
         return f"{source} tidak ditemukan, {T}. Pakai find_files dulu kalau lokasinya belum pasti."
+    if _secret(src):
+        return f"File {src.name} berisi rahasia, jadi tidak saya ubah, {T}."
     for path in (src, dst):
         why = _refused(path)
         if why:
@@ -113,12 +143,15 @@ def rename_file(path: str, new_name: str) -> str:
     src = _path(path)
     if not src.exists():
         return f"{path} tidak ditemukan, {T}."
+    if _secret(src):
+        return f"File {src.name} berisi rahasia, jadi tidak saya ubah, {T}."
     why = _refused(src)
     if why:
         return f"Demi keamanan tidak saya ubah: {why}, {T}."
-    if "/" in new_name:
-        return f"Nama baru tidak boleh memuat folder, {T}. Untuk memindahkan, bilang pindahkan."
-    dst = src.with_name(new_name.strip())
+    clean_name = (new_name or "").strip()
+    if not clean_name or clean_name in (".", "..") or "/" in clean_name or "\\" in clean_name:
+        return f"Nama baru '{new_name}' tidak valid, {T}."
+    dst = src.with_name(clean_name)
     if dst.exists():
         return f"Sudah ada {dst.name} di situ, jadi tidak saya timpa, {T}."
     src.rename(dst)

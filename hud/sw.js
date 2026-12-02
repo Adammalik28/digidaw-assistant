@@ -1,6 +1,6 @@
 // Digidaw on the phone: notifications while the HUD page is closed (Web Push), and the page itself when the PC
 // can't be reached (it then shows "tidak terhubung" instead of the browser's error page).
-const CACHE = "digidaw-v2";
+const CACHE = "digidaw-v11";
 const SHELL = ["/", "/icons/icon-192.png", "/icons/badge-96.png"];
 
 self.addEventListener("install", (e) => {

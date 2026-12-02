@@ -6,7 +6,7 @@ Media engine for DIGIDAW
    songs start immediately and can be paused, resumed, skipped, seeked and looped exactly.
 2. Media sessions: explicit play / pause / next + "now playing" for ANY app (Spotify, Firefox,
    Chrome, Media Player, ...), not just a toggle key. Windows: SMTC; Linux: MPRIS via playerctl.
-3. Ducking: temporarily lowers other apps while DIGIDAW speaks or listens (pycaw / pactl).
+3. Ducking: temporarily lowers other apps while DIGIDAW speaks or listens (PipeWire / pactl).
 """
 import os
 import re
@@ -28,54 +28,29 @@ import diag
 import storage
 import oscompat
 import firefox_player
-
-IS_WINDOWS = oscompat.IS_WINDOWS
-if IS_WINDOWS:
-    import winreg
-else:
-    import linux_desktop as ld
+import linux_desktop as ld
 
 T = config.USER_TITLE
 CDP_URL = f"http://127.0.0.1:{config.MEDIA_DEBUG_PORT}"
-# a Chrome profile can't be shared between Windows and Linux (encrypted cookies), so each OS keeps its own
-PROFILE_DIR = config.BASE_DIR / ("browser_profile" if IS_WINDOWS else "browser_profile_linux")
+PROFILE_DIR = config.BASE_DIR / "browser_profile_linux"
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/140.0 Safari/537.36",
     "Accept-Language": "id-ID,id;q=0.9,en;q=0.8",
 }
 
-# SMTC playback status values
+# Playback status values (shared with linux_desktop.media_sessions)
 PLAYING, PAUSED = 4, 5
 
 
 # ───────────────────────────── browser discovery ─────────────────────────────
 
-_BROWSERS = {
-    "chrome": [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
-               r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
-               r"%LocalAppData%\Google\Chrome\Application\chrome.exe"],
-    "edge": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
-             r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
-    "brave": [r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
-              r"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe"],
-}
+_BROWSERS = {family: [] for family in ("chrome", "edge", "brave", "chromium")}
 
 
 def _default_browser_family() -> str | None:
-    if not IS_WINDOWS:
-        family = ld.default_browser()
-        return family if family in _BROWSERS else None
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
-                            r"\UrlAssociations\https\UserChoice") as key:
-            prog_id = winreg.QueryValueEx(key, "ProgId")[0].lower()
-    except OSError:
-        return None
-    for family, marker in (("chrome", "chrome"), ("edge", "msedge"), ("brave", "brave")):
-        if marker in prog_id:
-            return family
-    return None
+    family = ld.default_browser()
+    return family if family in _BROWSERS else None
 
 
 def browser_exe() -> str | None:
@@ -86,20 +61,10 @@ def browser_exe() -> str | None:
         order.append(default)
     order += [f for f in ("chrome", "edge", "brave", "chromium") if f not in order and f in _BROWSERS]
     for family in order:
-        if not IS_WINDOWS:
-            command = ld.browser_command(family)
-            if command:
-                return shutil.which(command)
-            continue
-        for candidate in _BROWSERS[family]:
-            path = os.path.expandvars(candidate)
-            if os.path.isfile(path):
-                return path
+        command = ld.browser_command(family)
+        if command:
+            return shutil.which(command)
     return None
-
-
-if not IS_WINDOWS:     # Linux: Chromium browsers are found on PATH (see linux_desktop.BROWSER_COMMANDS)
-    _BROWSERS = {family: [] for family in ("chrome", "edge", "brave", "chromium")}
 
 
 # ───────────────────────── Chrome DevTools Protocol ─────────────────────────
@@ -158,7 +123,7 @@ _alive_cache = [0.0, False]
 def _firefox() -> bool:
     """Play YouTube in the Firefox player? Only when chosen explicitly: remote-controlled Firefox reports
     navigator.webdriver = true, and YouTube then restarts every song after ~45 s. 'auto' uses a Chromium browser."""
-    if IS_WINDOWS or not firefox_player.available():
+    if not firefox_player.available():
         return False
     return config.MEDIA_BROWSER == "firefox"
 
@@ -215,12 +180,12 @@ def _launch(url: str) -> dict:
         raise RuntimeError("Chrome/Edge tidak ditemukan")
     PROFILE_DIR.mkdir(exist_ok=True)
     subprocess.Popen(
-        [exe, f"--remote-debugging-port={config.MEDIA_DEBUG_PORT}", f"--user-data-dir={PROFILE_DIR}",
-         "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
-         "--hide-crash-restore-bubble", "--disable-features=Translate", *config.MEDIA_BROWSER_ARGS,
-         # Linux: no keyring password prompt for this separate profile
-         *([] if IS_WINDOWS else ["--password-store=basic"]),
-         "--new-window", url],
+        oscompat.scope_cmd([
+            exe, f"--remote-debugging-port={config.MEDIA_DEBUG_PORT}", f"--user-data-dir={PROFILE_DIR}",
+            "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
+            "--hide-crash-restore-bubble", "--disable-features=Translate", *config.MEDIA_BROWSER_ARGS,
+            "--password-store=basic",
+            "--new-window", url]),
         **oscompat.detached(),
     )
     for _ in range(80):  # up to ~20 s for a cold browser start
@@ -355,129 +320,22 @@ SMTC_TIMEOUT = 3.0
 SMTC_RETRY_AFTER = 30.0
 
 
-class _SmtcWorker:
-    def __init__(self):
-        self.loop = asyncio.new_event_loop()
-        self.manager = None
-        threading.Thread(target=self.loop.run_forever, daemon=True, name="smtc-loop").start()
-
-    async def _manager(self):
-        if self.manager is None:
-            from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
-            self.manager = await Manager.request_async()
-        return self.manager
-
-    def run(self, fn, timeout: float):
-        async def job():
-            return await fn(await self._manager())
-        return asyncio.run_coroutine_threadsafe(job(), self.loop).result(timeout)
-
-
-_smtc_worker: _SmtcWorker | None = None
-_smtc_down_until = 0.0
-_smtc_failures = 0
-_smtc_lock = threading.Lock()
-
-
-def _smtc_call(fn, timeout: float = SMTC_TIMEOUT):
-    """Run `async fn(manager)` on the SMTC thread. Returns None if SMTC is unavailable or stuck."""
-    global _smtc_worker, _smtc_down_until, _smtc_failures
-    if time.time() < _smtc_down_until:
-        return None
-    with _smtc_lock:
-        if _smtc_worker is None:
-            _smtc_worker = _SmtcWorker()
-        worker = _smtc_worker
-    try:
-        result = worker.run(fn, timeout)
-        _smtc_failures = 0
-        return result
-    except TimeoutError:
-        with _smtc_lock:
-            if _smtc_worker is worker:
-                _smtc_worker = None   # abandon the stuck thread; a fresh one is made after the pause
-        # each stuck call leaves a blocked thread behind, so back off: 30 s, 1 min, 2 min ... 10 min
-        _smtc_failures += 1
-        _smtc_down_until = time.time() + min(600.0, SMTC_RETRY_AFTER * 2 ** (_smtc_failures - 1))
-        return None
-    except Exception:
-        worker.manager = None
-        return None
-
-
-_app_names: dict[str, str] = {}
-
-
-def _app_name(aumid: str) -> str:
-    """Friendly app name for a media session's AppUserModelID (e.g. 'Firefox', 'Spotify')."""
-    if aumid in _app_names:
-        return _app_names[aumid]
-    import system_control
-    start_apps = system_control._start_apps_cache   # only if already loaded (loading takes seconds)
-    name = next((a["Name"] for a in start_apps or [] if a.get("AppID") == aumid), None)
-    if not name:
-        low = aumid.lower()
-        for marker, label in (("spotify", "Spotify"), ("chrome", "Chrome"), ("msedge", "Edge"),
-                              ("firefox", "Firefox"), ("brave", "Brave"), ("zune", "Media Player"),
-                              ("vlc", "VLC")):
-            if marker in low:
-                name = label
-                break
-        if not name and re.fullmatch(r"[0-9A-F]{16}", aumid):
-            name = "Firefox"            # Firefox registers its media session under its install hash
-    name = name or aumid.split("!")[-1].split(".")[0] or "Media"
-    if start_apps is not None:   # don't remember a guess made before the Start Menu list was ready
-        _app_names[aumid] = name
-    return name
-
-
-async def _describe(session) -> dict:
-    title = artist = ""
-    try:
-        props = await session.try_get_media_properties_async()
-        title, artist = props.title or "", props.artist or ""
-    except Exception:
-        pass
-    info = {"aumid": session.source_app_user_model_id, "title": title, "artist": artist,
-            "status": int(session.get_playback_info().playback_status), "position": 0, "duration": 0}
-    try:
-        tl = session.get_timeline_properties()
-        info["position"] = tl.position.total_seconds() if hasattr(tl.position, "total_seconds") else 0
-        info["duration"] = tl.end_time.total_seconds() if hasattr(tl.end_time, "total_seconds") else 0
-    except Exception:
-        pass
-    return info
-
-
-async def _read_sessions(manager) -> list[dict]:
-    current = manager.get_current_session()
-    cur_id = current.source_app_user_model_id if current else None
-    described = [await _describe(s) for s in manager.get_sessions()]
-    described.sort(key=lambda d: d["aumid"] != cur_id)
-    return described
-
+# ─────────────────────── MPRIS (Linux system media sessions) ───────────────────────
 
 _session_cache: list = [0.0, None]   # [updated_at, sessions]
-_last_active: dict[str, float] = {}  # Linux: player -> last time it was seen playing
+_last_active: dict[str, float] = {}  # player -> last time it was seen playing
 
 
 def smtc_sessions(timeout: float = SMTC_TIMEOUT) -> list[dict] | None:
-    """All media sessions, current one first. None if SMTC / MPRIS isn't available right now."""
-    if not IS_WINDOWS:
-        sessions = ld.media_sessions(timeout)
-        if sessions is not None:
-            for s in sessions:
-                s["app"] = ld.player_label(s["aumid"])
-                if s["status"] == PLAYING:
-                    _last_active[s["aumid"]] = time.time()
-            # "current" = playing now, else the player that played most recently
-            sessions.sort(key=lambda s: (s["status"] != PLAYING, -_last_active.get(s["aumid"], 0)))
-            _session_cache[:] = [time.time(), sessions]
-        return sessions
-    sessions = _smtc_call(_read_sessions, timeout)
+    """All MPRIS media sessions, current one first. None if playerctl/MPRIS isn't available right now."""
+    sessions = ld.media_sessions(timeout)
     if sessions is not None:
         for s in sessions:
-            s["app"] = _app_name(s["aumid"])
+            s["app"] = ld.player_label(s["aumid"])
+            if s["status"] == PLAYING:
+                _last_active[s["aumid"]] = time.time()
+        # "current" = playing now, else the player that played most recently
+        sessions.sort(key=lambda s: (s["status"] != PLAYING, -_last_active.get(s["aumid"], 0)))
         _session_cache[:] = [time.time(), sessions]
     return sessions
 
@@ -490,36 +348,14 @@ def cached_sessions(max_age: float = 6.0) -> list[dict] | None:
 
 def start_monitor(interval: float = 2.0):
     """Keep the session snapshot fresh in the background."""
-    def loop():
-        while True:
-            smtc_sessions()
-            time.sleep(interval)
-    threading.Thread(target=loop, daemon=True, name="smtc-poller").start()
+    import scheduler
+    scheduler.every("smtc-poller", interval, smtc_sessions, initial_delay=0.0, async_io=True)
 
 
 def _smtc(action: str, only_status: int | None = None, aumids: list[str] | None = None,
           current_only: bool = False) -> list[str] | None:
-    """Apply an action to matching sessions. Returns affected AUMIDs (None = SMTC unavailable)."""
-    if not IS_WINDOWS:
-        return _mpris(action, only_status, aumids, current_only)
-
-    async def run(manager):
-        sessions = manager.get_sessions()
-        if current_only:
-            current = manager.get_current_session()
-            sessions = [current] if current else []
-        done = []
-        for s in sessions:
-            if aumids is not None and s.source_app_user_model_id not in aumids:
-                continue
-            if only_status is not None and int(s.get_playback_info().playback_status) != only_status:
-                continue
-            op = {"pause": s.try_pause_async, "play": s.try_play_async, "toggle": s.try_toggle_play_pause_async,
-                  "next": s.try_skip_next_async, "previous": s.try_skip_previous_async}[action]
-            if await op():
-                done.append(s.source_app_user_model_id)
-        return done
-    return _smtc_call(run)
+    """Apply an action to matching MPRIS sessions. Returns affected player IDs."""
+    return _mpris(action, only_status, aumids, current_only)
 
 
 def _mpris(action: str, only_status: int | None, aumids: list[str] | None, current_only: bool) -> list[str] | None:
@@ -541,19 +377,291 @@ def _mpris(action: str, only_status: int | None, aumids: list[str] | None, curre
     return done
 
 
+# The next song in Digidaw's own player. The player's own nextVideo() first: clicking the button stopped doing anything (11 Nov, the title was the
+# same 6 s later, with the button there and enabled). Then the button's link, then the first related video.
+_NEXT_JS = """(() => {
+  const p = document.getElementById('movie_player');
+  if (p && typeof p.nextVideo === 'function') { p.nextVideo(); return 'api'; }
+  const b = document.querySelector('.ytp-next-button');
+  if (b && b.getAttribute('aria-disabled') !== 'true') { if (b.href) { location.href = b.href; return 'link'; } b.click(); return 'button'; }
+  const r = document.querySelector('ytd-playlist-panel-video-renderer[selected] + ytd-playlist-panel-video-renderer a[href*="/watch?v="], yt-lockup-view-model a[href*="/watch?v="], ytd-compact-video-renderer a#thumbnail, #related a[href*="/watch?v="], a.ytp-endscreen-next');
+  if (r) { r.click(); return 'related'; }
+  return '';
+})()"""
+
+
+def _player_without_next(action: str) -> dict | None:
+    """The current player, when it says it has no next / previous track (a single YouTube video in the user's own browser)."""
+    sessions = smtc_sessions() or []
+    if not sessions or ld.media_can_go(sessions[0]["aumid"], action) is not False:
+        return None
+    return sessions[0]
+
+
+def _mix_after(video_id: str) -> dict | None:
+    """The song YouTube would play after this one: the second of its mix. {"id", "title"} or None."""
+    try:
+        html = _http.get("https://www.youtube.com/watch", params={"v": video_id, "list": f"RD{video_id}"}, headers=HEADERS, timeout=8).text
+    except requests.RequestException:
+        return None
+    for m in re.finditer(r'"playlistPanelVideoRenderer":\{', html):
+        chunk = html[m.end(): m.end() + 4000]
+        found = re.search(r'"videoId":"([\w-]{11})"', chunk)
+        if not found or found[1] == video_id:
+            continue
+        t = re.search(r'"simpleText":"((?:[^"\\]|\\.)*)"', chunk)
+        try:
+            title = json.loads(f'"{t.group(1)}"') if t else ""
+        except ValueError:
+            title = ""
+        return {"id": found[1], "title": title}
+    return None
+
+
+def _next_from_browser_tab(session: dict) -> str:
+    """"ganti musik" with the music in a YouTube tab of the user's own browser: that tab can't be told to go on (no next track over MPRIS, and
+    a key sent to an unfocused Firefox doesn't arrive, tried 11 Nov). The tab is paused and the next song of its mix plays in Digidaw's own
+    player, where "next" works from then on."""
+    video_id = youtube_id(ld.media_url(session["aumid"]))
+    following = _mix_after(video_id) if video_id else None
+    if not following:
+        return f"{session['app']} tidak punya lagu berikutnya, dan lagu sejenisnya tidak bisa saya ambil, {T}. Sebutkan lagu yang ingin diputar."
+    ld.media_action(session["aumid"], "pause")
+    _last_video.update(id=following["id"], title=following["title"], at=time.time())
+    _last_paused.clear()
+    url = f"https://www.youtube.com/watch?v={following['id']}&list=RD{video_id}"
+    if session["aumid"].startswith("firefox") and shutil.which("firefox"):
+        if not config.MEDIA_NEXT_MAY_OPEN_TAB:
+            ld.media_action(session["aumid"], "play")
+            return (f"Lagu di Firefox belum bisa saya ganti, {T}: tab YouTube-nya sedang tidak tampil di jendela Firefox. "
+                    f"Tampilkan tab itu, lalu ucapkan ganti musik lagi.")
+        return _next_in_firefox(session, url, following)
+    threading.Thread(target=_play_in_background, args=(url, following["id"], following["title"] or "lagu berikutnya"), daemon=True).start()
+    return f"Lagu berikutnya, {following['title']}, saya putar di pemutar Digidaw, {T}." if following["title"] else f"Lagu berikutnya saya putar di pemutar Digidaw, {T}."
+
+
+TAB_CHANGES_WITHIN = 5.0
+
+
+def _keys_allowed() -> bool:
+    """Never while the tests run: they read the real players of this machine, and a key would land in the user's browser."""
+    return os.environ.get("SDL_AUDIODRIVER") != "dummy"
+
+
+def _key_in_browser_tab(session: dict, action: str) -> bool:
+    """YouTube's own Shift+N / Shift+P in the tab that plays, in the user's own browser: the song changes in that tab, nothing new is opened
+    (what the user asked for, 11 Nov). The key only arrives in a focused window whose shown tab is that video (unfocused: nothing, tried
+    three times), so the window gets the focus for a moment and the user's window gets it back. True only when the title really changed."""
+    if not session.get("title") or not _keys_allowed():
+        return False
+    family = session["aumid"].split(".")[0].lower()
+    shown = [w for w in ld.windows() if family in (w.get("class") or "").lower()]
+    window = next((w for w in shown if session["title"].lower() in (w.get("title") or "").lower()), None) or \
+        next((w for w in shown if "youtube" in (w.get("title") or "").lower()), None)      # (the window's title lags a moment behind the song's)
+    if not window:
+        return False                         # another tab is in front there: the key would go to that one
+    back = ld.active_address()
+    try:
+        if back != window["hwnd"]:
+            ld.focus(window["hwnd"])
+            time.sleep(0.4)
+        ld.send_keys(["shift", "n"] if action == "next" else ["alt", "left"], window["hwnd"])     # (Shift+P only works inside a playlist, tried)
+        time.sleep(0.3)
+    finally:
+        if back and back != window["hwnd"]:
+            ld.focus(back)
+    until = time.time() + TAB_CHANGES_WITHIN
+    while time.time() < until:
+        time.sleep(0.4)
+        now = next((s for s in ld.media_sessions() or [] if s["aumid"] == session["aumid"]), None)
+        if now and now["title"] and now["title"] != session["title"]:
+            return True
+    return False
+
+
+BROWSER_CLASS_RE = re.compile(r"firefox|chrom|brave|vivaldi|librewolf|zen", re.IGNORECASE)
+
+
+def youtube_window() -> dict | None:
+    """The user's own browser window whose shown tab is a YouTube page, the one used last first."""
+    return next((w for w in ld.windows() if BROWSER_CLASS_RE.search(w.get("class") or "")
+                 and re.search(r"youtube", w.get("title") or "", re.IGNORECASE)), None)
+
+
+def _fullscreen_elsewhere() -> str:
+    """"full screen" without Digidaw's player: the video of the user's own YouTube tab gets YouTube's own key F (23.30 on 18 Nov the Firefox
+    window was only maximized, twice: "(26) GTA VI ... Mozilla Firefox dimaksimalkan"). No YouTube in front: the window in front, maximized."""
+    window = youtube_window()
+    if window and _keys_allowed():
+        if ld.active_address() != window["hwnd"]:
+            ld.focus(window["hwnd"])
+            time.sleep(0.3)
+        if ld.send_keys(["f"], window["hwnd"]):
+            return f"Layar penuh YouTube diubah, {T}. Bilang 'full screen' lagi untuk kembali."
+    if window:
+        return f"Layar penuh YouTube diubah, {T}."      # (the tests: no key reaches the user's browser)
+    import brain
+    return str(brain.TOOL_MAP["window_action"](action="maximize"))
+
+
+FIREFOX_STARTS_WITHIN = 6.0
+
+
+def _next_in_firefox(session: dict, url: str, following: dict) -> str:
+    """The user listens in their own Firefox and wants the next song there, not in Digidaw's Chrome player (asked 11 Nov). A tab of an ordinary
+    Firefox can't be steered from outside (keys only reach the active tab of a focused window, tried), so the next song opens there as a new
+    tab, in its mix: a playlist has a next track over MPRIS, so from then on "ganti musik" works inside that tab. Whether it really started is
+    looked at before saying so: Firefox doesn't let a tab opened from outside play sound unless youtube.com is allowed to autoplay."""
+    try:
+        subprocess.Popen(oscompat.scope_cmd(["firefox", url]), **oscompat.detached())
+    except OSError as e:
+        return f"Firefox tidak bisa saya buka untuk lagu berikutnya, {T}: {e}."
+    title = following["title"] or "lagu berikutnya"
+    until = time.time() + FIREFOX_STARTS_WITHIN
+    while time.time() < until:
+        time.sleep(0.5)
+        for s in ld.media_sessions() or []:
+            if s["aumid"].startswith("firefox") and s["status"] == PLAYING and s["title"] != session.get("title"):
+                return f"Lagu berikutnya di Firefox, {title}, {T}."
+    return (f"{title} sudah saya buka di tab baru Firefox, {T}, tapi belum mulai berbunyi. Firefox menahan putar otomatis: izinkan sekali di "
+            f"ikon gembok YouTube, Putar Otomatis, Izinkan Audio dan Video.")
+
+
 def _press_media_key(vk: int):
-    if not IS_WINDOWS:
-        ld.media_key({0xB0: "next", 0xB1: "previous"}.get(vk, "toggle"))
-        return
-    import ctypes
-    ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
-    ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+    ld.media_key({0xB0: "next", 0xB1: "previous"}.get(vk, "toggle"))
 
 
 # ─────────────────────────────── YouTube search ───────────────────────────────
 
 _http = requests.Session()        # keeps the connection to YouTube warm between searches
 _search_cache: dict[str, tuple[float, list]] = {}
+_DEFAULT_SONG_CACHE_FILE = config.BASE_DIR / "data" / "songs.json"
+SONG_CACHE_FILE = _DEFAULT_SONG_CACHE_FILE
+SONG_CACHE_MAX = 150
+FRESH_SONG_RE = re.compile(r"\b(?:lagu baru|versi lain|yang lain|cover lain|live)\b", re.IGNORECASE)
+
+
+def _song_cache_enabled() -> bool:
+    return not (os.environ.get("SDL_AUDIODRIVER") == "dummy" and SONG_CACHE_FILE == _DEFAULT_SONG_CACHE_FILE)
+
+
+def _norm_song(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())).strip()
+
+
+def _load_song_cache() -> dict[str, dict]:
+    if not _song_cache_enabled():
+        return {}
+    data = storage.load_json(SONG_CACHE_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def remember_song(query: str, video: dict):
+    """Persist played YouTube song metadata so favourite/repeated requests start in < 5 ms even if YouTube search lags."""
+    if not _song_cache_enabled() or not video or not video.get("id"):
+        return
+    vid = str(video["id"]).strip()
+    title = str(video.get("title") or query or "").strip()
+    if not vid or not title:
+        return
+    q_norm = _norm_song(query)
+    songs = _load_song_cache()
+    entry = songs.get(vid) or {"id": vid, "title": title, "channel": str(video.get("channel") or ""),
+                               "seconds": int(video.get("seconds") or 0), "count": 0, "last": 0.0, "queries": []}
+    entry["title"] = title or entry["title"]
+    if video.get("channel"):
+        entry["channel"] = str(video["channel"])
+    if video.get("seconds"):
+        entry["seconds"] = int(video["seconds"])
+    entry["count"] = int(entry.get("count") or 0) + 1
+    entry["last"] = round(time.time(), 1)
+    queries = list(entry.get("queries") or [])
+    if q_norm and q_norm not in queries:
+        queries.append(q_norm)
+        del queries[:-12]
+    entry["queries"] = queries
+    songs[vid] = entry
+    if len(songs) > SONG_CACHE_MAX:
+        keep = sorted(songs.values(), key=lambda e: (e.get("count", 0) > 2, e.get("last", 0.0)), reverse=True)[:SONG_CACHE_MAX]
+        songs = {e["id"]: e for e in keep}
+    try:
+        SONG_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        storage.save_json(SONG_CACHE_FILE, songs)
+    except OSError:
+        pass
+
+
+def find_cached_song(query: str) -> dict | None:
+    """Instant local lookup for previously played songs matching `query`."""
+    if not _song_cache_enabled() or VIDEO_WORDS.search(query or "") or FRESH_SONG_RE.search(query or ""):
+        return None
+    q = _norm_song(query)
+    words = [w for w in q.split() if len(w) >= 2]
+    if not words:
+        return None
+    songs = _load_song_cache()
+    if not songs:
+        return None
+    best_score, best_entry = None, None
+    for entry in songs.values():
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        t_norm = _norm_song(entry.get("title", ""))
+        c_norm = _norm_song(entry.get("channel", ""))
+        queries = set(entry.get("queries") or ())
+        hay_words = set(f"{t_norm} {c_norm}".split())
+        exact_q = q in queries or q == t_norm
+        # Require either an exact remembered query or every query word (>=5 chars total) present in title/channel
+        if not exact_q and (len(q) < 5 or not all(w in hay_words for w in words)):
+            continue
+        phrase_hit = q in t_norm
+        score = (exact_q, phrase_hit, int(entry.get("count") or 0), float(entry.get("last") or 0.0))
+        if best_score is None or score > best_score:
+            best_score, best_entry = score, entry
+    return dict(best_entry) if best_entry else None
+
+
+def _parse_ytdlp_json(raw: str, limit: int = 5) -> list[dict]:
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return []
+    out = []
+    for item in (data.get("entries") or []):
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("id") or "").strip()
+        if len(vid) != 11:
+            continue
+        out.append({
+            "id": vid,
+            "title": str(item.get("title") or "").strip(),
+            "seconds": int(float(item.get("duration") or 0)),
+            "channel": str(item.get("channel") or item.get("uploader") or "").strip(),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _run_ytdlp(query: str, limit: int = 5) -> list[dict]:
+    """Fallback YouTube search via yt-dlp CLI when YouTube HTML scraping returns empty or times out."""
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return []
+    import shutil
+    exe = shutil.which("yt-dlp")
+    if not exe:
+        return []
+    try:
+        proc = subprocess.run(
+            [exe, "--flat-playlist", "--dump-single-json", "--no-warnings", "--no-playlist", f"ytsearch{limit}:{query}"],
+            capture_output=True, text=True, timeout=8,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return _parse_ytdlp_json(proc.stdout, limit=limit)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
 
 
 def _search_youtube(query: str, limit: int = 5) -> list[dict]:
@@ -561,8 +669,13 @@ def _search_youtube(query: str, limit: int = 5) -> list[dict]:
     cached = _search_cache.get(key)
     if cached and time.time() - cached[0] < 6 * 3600:
         return cached[1]
-    html = _http.get("https://www.youtube.com/results", params={"search_query": query},
-                     headers=HEADERS, timeout=8).text
+    html = ""
+    http_err = None
+    try:
+        html = _http.get("https://www.youtube.com/results", params={"search_query": query},
+                         headers=HEADERS, timeout=8).text
+    except requests.RequestException as e:
+        http_err = e
     results = []
     for m in re.finditer(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html):
         chunk = html[m.end(): m.end() + 5000]
@@ -580,9 +693,15 @@ def _search_youtube(query: str, limit: int = 5) -> list[dict]:
                         "channel": owner.group(1) if owner else ""})
         if len(results) >= limit:
             break
-    if not results:  # page layout changed: fall back to any video id
+    if not results and html:  # page layout changed: fall back to any video id
         ids = list(dict.fromkeys(re.findall(r'"videoId":"([\w-]{11})"', html)))
         results = [{"id": i, "title": ""} for i in ids[:limit]]
+    if not results or all(not r.get("title") for r in results):
+        fallback = _run_ytdlp(query, limit=limit)
+        if fallback:
+            results = fallback
+        elif http_err is not None and not results:
+            raise http_err
     if results:
         _search_cache[key] = (time.time(), results)
         if len(_search_cache) > 200:
@@ -650,7 +769,7 @@ def _pick_song(query: str, results: list[dict]) -> dict:
 # ─────────────────────────────── public skills ───────────────────────────────
 
 _last_paused: list[str] = []   # sessions DIGIDAW paused, so "lanjutkan" resumes the right thing
-STATE_FILE = config.BASE_DIR / "media_state.json"
+STATE_FILE = config.STATE_DIR / "media_state.json"
 
 
 _last_video = {"id": "", "title": "", "at": 0.0}
@@ -694,15 +813,17 @@ def play_youtube(query: str, mix: bool = False) -> str:
     """Play a song or video on YouTube immediately — it auto-plays, no click needed.
     Set mix=True for a continuous YouTube Mix of similar songs (e.g. 'putar playlist lagu galau',
     'putar lagu-lagu Tulus')."""
-    try:
-        results = _search_youtube(query)
-    except requests.RequestException:
-        results = []
-    if not results:
-        webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
-        return f"Saya tidak bisa mengambil hasil YouTube, jadi saya buka pencariannya, {T}."
-
-    video = _pick_song(query, results)
+    video = find_cached_song(query)
+    if video is None:
+        try:
+            results = _search_youtube(query)
+        except requests.RequestException:
+            results = []
+        if not results:
+            oscompat.open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
+            return f"Saya tidak bisa mengambil hasil YouTube, jadi saya buka pencariannya, {T}."
+        video = _pick_song(query, results)
+    remember_song(query, video)
     _remember_query(query)
     _played.append(query)
     del _played[:-6]
@@ -721,7 +842,7 @@ def play_youtube(query: str, mix: bool = False) -> str:
     try:
         info = _open_in_player(url, video["id"], wait=False)
     except Exception as e:
-        webbrowser.open(url)
+        oscompat.open_url(url)
         return f"Membuka {title} di browser biasa, {T} (pemutar otomatis gagal: {e})."
     return f"Memutar {(info or {}).get('title') or title}{' dalam mode mix' if mix else ''}, {T}."
 
@@ -754,10 +875,16 @@ def _play_in_background(url: str, video_id: str, title: str):
         info = _open_in_player(url, video_id)
     except Exception as e:
         print(f"[media] pemutar gagal ({e}); membuka {title} di browser biasa")
-        webbrowser.open(url)
+        oscompat.open_url(url)
         return
     if not info or (info.get("paused", True) and not info.get("ad")):
         print(f"[media] {title}: video belum mulai berputar")
+
+
+def _span_said(seconds: int) -> str:
+    """10 -> "10 detik", 60 -> "1 menit", 90 -> "1 menit 30 detik"."""
+    minutes, rest = divmod(int(seconds), 60)
+    return " ".join(p for p in (f"{minutes} menit" if minutes else "", f"{rest} detik" if rest or not minutes else "") if p)
 
 
 def media_control(action: str, seconds: int = 10) -> str:
@@ -832,20 +959,47 @@ def media_control(action: str, seconds: int = 10) -> str:
 
     if action in ("next", "previous"):
         yt = _yt_status()
-        if action == "previous" and yt and yt["paused"] and _yt_js(_PLAY_JS, await_promise=True):
+        if action == "previous" and yt and yt.get("paused") and _yt_js(_PLAY_JS, await_promise=True):
             return f"Melanjutkan pemutaran, {T}."        # "putar lagu tadi" with it paused: that one
-        if action == "previous" and not yt and _played:
-            return play_youtube(_played[-1])              # the player was closed: what it was playing
-        if yt and not yt["paused"]:
+        if yt:
             if action == "next":
-                _yt_js("document.querySelector('.ytp-next-button') && document.querySelector('.ytp-next-button').click()")
+                _yt_js(_NEXT_JS)
+                if yt.get("paused"):
+                    _yt_js(_PLAY_JS, await_promise=True)
             else:
                 _yt_js("history.back()")
-        elif not _smtc(action, current_only=True):
-            _press_media_key(0xB0 if action == "next" else 0xB1)
+        else:
+            stuck = _player_without_next(action)
+            if stuck and _key_in_browser_tab(stuck, action):
+                return f"{'Lagu berikutnya' if action == 'next' else 'Lagu sebelumnya'}, {T}."
+            if stuck and action == "next":
+                return _next_from_browser_tab(stuck)
+            if stuck and not _played:
+                return f"{stuck['app']} tidak punya lagu sebelumnya untuk diputar, {T}."
+            if stuck:
+                return play_youtube(_played[-1])          # what Digidaw played before that
+            affected = _smtc(action, current_only=True)
+            if not affected and action == "previous" and _played:
+                return play_youtube(_played[-1])          # the player was closed: what it was playing
+            if not affected:
+                _press_media_key(0xB0 if action == "next" else 0xB1)
         return f"{'Lagu berikutnya' if action == 'next' else 'Lagu sebelumnya'}, {T}."
 
     yt = _yt_status()
+    if not yt and action in ("forward", "rewind"):
+        delta = abs(int(seconds or 10)) * (1 if action == "forward" else -1)      # ("maju 1 menit" with the music in Chrome: it said the player wasn't open, 9 Nov)
+        if ld.media_seek(delta):
+            return f"{'Maju' if delta > 0 else 'Mundur'} {_span_said(abs(delta))}, {T}."
+        return f"Tidak ada media yang bisa dimajukan atau dimundurkan, {T}."
+    if not yt and action in ("seek", "goto", "ke"):
+        target_sec = max(0, int(seconds or 0))
+        if ld.media_set_position(target_sec):
+            mins, secs = target_sec // 60, target_sec % 60
+            time_str = f"{mins} menit {secs} detik" if mins and secs else f"{mins} menit" if mins else f"{secs} detik"
+            return f"Melompat ke {time_str}, {T}."
+        return f"Tidak ada media yang bisa digeser posisinya, {T}."
+    if not yt and action == "fullscreen":
+        return _fullscreen_elsewhere()
     if not yt:
         return f"Perintah '{action}' hanya untuk pemutar YouTube DIGIDAW, dan pemutarnya belum terbuka, {T}."
     if action == "skip_ad":
@@ -856,13 +1010,20 @@ def media_control(action: str, seconds: int = 10) -> str:
     if action in ("forward", "rewind"):
         delta = abs(int(seconds or 10)) * (1 if action == "forward" else -1)
         _yt_js(f"(() => {{ const v = document.querySelector('video'); v.currentTime = Math.max(0, v.currentTime + ({delta})); }})()")
-        return f"{'Maju' if delta > 0 else 'Mundur'} {abs(delta)} detik, {T}."
+        return f"{'Maju' if delta > 0 else 'Mundur'} {_span_said(abs(delta))}, {T}."
+    if action in ("seek", "goto", "ke"):
+        target_sec = max(0, int(seconds or 0))
+        _yt_js(f"(() => {{ const v = document.querySelector('video'); v.currentTime = {target_sec}; }})()")
+        mins, secs = target_sec // 60, target_sec % 60
+        time_str = f"{mins} menit {secs} detik" if mins and secs else f"{mins} menit" if mins else f"{secs} detik"
+        return f"Melompat ke {time_str}, {T}."
     if action == "restart":
         _yt_js("(() => { const v = document.querySelector('video'); v.currentTime = 0; v.play(); })()")
         return f"Memutar ulang dari awal, {T}."
     if action == "fullscreen":
-        _yt_js("document.querySelector('.ytp-fullscreen-button') && document.querySelector('.ytp-fullscreen-button').click()")
-        return f"Mode layar penuh diubah, {T}."
+        if _yt_js("(() => { const b = document.querySelector('.ytp-fullscreen-button'); if (b) b.click(); return !!b; })()"):
+            return f"Mode layar penuh diubah, {T}."
+        return _fullscreen_elsewhere()
     if action == "loop":
         on = _yt_js("(() => { const v = document.querySelector('video'); v.loop = !v.loop; return v.loop; })()")
         return f"Pengulangan video {'aktif' if on else 'nonaktif'}, {T}."
@@ -874,6 +1035,35 @@ def media_control(action: str, seconds: int = 10) -> str:
             requests.get(f"{CDP_URL}/json/close/{target['id']}", timeout=3)
         return f"Pemutar YouTube ditutup, {T}."
     return f"Aksi media '{action}' tidak dikenal, {T}."
+
+
+_VOLUME_JS = r"""(() => {
+  const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+  if (!v) return null;
+  const to = %s;
+  if (to !== null) v.volume = Math.max(0, Math.min(1, to));
+  return v.volume;
+})()"""
+
+
+def fade_out_and_pause(seconds: float = 20.0) -> str:
+    """The end of a sleep timer: Digidaw's own player gets quieter over `seconds`, pauses, and gets its volume back while paused (the next
+    "putar musik" is not silent). Another app's player is only paused: its volume is the app's own, and PipeWire would keep a lowered one."""
+    start = None
+    yt = _yt_status() if seconds > 0 and _keys_allowed() else None     # (never the real player while the tests run)
+    if yt and not yt.get("paused") and not yt.get("ad"):
+        start = _yt_js(_VOLUME_JS % "null")
+    if isinstance(start, (int, float)) and start > 0.02:
+        steps = max(2, int(seconds / 1.5))
+        for k in range(1, steps + 1):
+            if _yt_js(_VOLUME_JS % f"{start * (1 - k / steps) ** 2:.3f}") is None:
+                break                                       # (the player was closed meanwhile)
+            time.sleep(seconds / steps)
+    try:
+        return media_control("pause")
+    finally:
+        if isinstance(start, (int, float)):
+            _yt_js(_VOLUME_JS % f"{start:.3f}")
 
 
 def is_playing() -> bool:
@@ -933,14 +1123,6 @@ _ducked: dict[str, float] = {}
 DUCK_FILE = config.LOG_DIR / "ducked.json"      # {app: volume before}: only while other apps are lowered
 
 
-def _com_init():
-    try:
-        import comtypes
-        comtypes.CoInitialize()
-    except Exception:
-        pass
-
-
 def _keep_ducked():
     try:
         storage.save_json(DUCK_FILE, _ducked, mode=storage.PRIVATE)
@@ -950,7 +1132,7 @@ def _keep_ducked():
 
 def restore_left_ducked():
     """At start: Digidaw stopped while other apps were lowered (killed, a crash, the power). They get their volume back."""
-    if IS_WINDOWS or not DUCK_FILE.exists():
+    if not DUCK_FILE.exists():
         return
     left = storage.load_json(DUCK_FILE, {})
     if isinstance(left, dict) and left:
@@ -970,25 +1152,16 @@ def duck():
     with _duck_lock:
         _duck_depth += 1
         if _duck_depth > 1:
+            newly = {app: pct for app, pct in ld.stream_volumes().items() if app not in _ducked}
+            if newly:
+                _ducked.update(newly)
+                _keep_ducked()
+                ld.lower_streams(newly, config.DUCK_LEVEL)
             return
-        if not IS_WINDOWS:
-            for app, percent in ld.stream_volumes().items():
-                _ducked.setdefault(app, percent)
-            _keep_ducked()               # on disk before anything is lowered: a crash mustn't leave the apps quiet for good
-            ld.lower_streams(_ducked, config.DUCK_LEVEL)
-            return
-        _com_init()
-        try:
-            from pycaw.pycaw import AudioUtilities
-            for s in AudioUtilities.GetAllSessions():
-                if not s.Process or s.Process.pid == os.getpid() or s.State != 1:
-                    continue
-                vol = s.SimpleAudioVolume
-                original = vol.GetMasterVolume()
-                _ducked[s.InstanceIdentifier] = original
-                vol.SetMasterVolume(original * config.DUCK_LEVEL, None)
-        except Exception:
-            pass
+        for app, percent in ld.stream_volumes().items():
+            _ducked.setdefault(app, percent)
+        _keep_ducked()               # on disk before anything is lowered: a crash mustn't leave the apps quiet for good
+        ld.lower_streams(_ducked, config.DUCK_LEVEL)
 
 
 def unduck(force: bool = False):
@@ -997,21 +1170,9 @@ def unduck(force: bool = False):
         _duck_depth = 0 if force else max(0, _duck_depth - 1)
         if _duck_depth or not _ducked:
             return
-        if not IS_WINDOWS:
-            ld.restore_streams(dict(_ducked))
-            _ducked.clear()
-            DUCK_FILE.unlink(missing_ok=True)
-            return
-        _com_init()
-        try:
-            from pycaw.pycaw import AudioUtilities
-            for s in AudioUtilities.GetAllSessions():
-                original = _ducked.get(s.InstanceIdentifier)
-                if original is not None:
-                    s.SimpleAudioVolume.SetMasterVolume(original, None)
-        except Exception:
-            pass
+        ld.restore_streams(dict(_ducked))
         _ducked.clear()
+        DUCK_FILE.unlink(missing_ok=True)
 
 
 def play_favourite() -> str:

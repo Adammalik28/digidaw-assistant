@@ -9,6 +9,7 @@ Separate from the desktop HUD (which stays on 127.0.0.1) and deliberately small:
   cookie is HttpOnly + SameSite=Strict.
 """
 import hashlib
+import math
 import re
 import ipaddress
 import os
@@ -32,8 +33,8 @@ SERVICE_WORKER = Path(config.BASE_DIR) / "hud" / "sw.js"
 ICONS = Path(config.BASE_DIR) / "hud" / "icons"
 MANIFEST = {
     "id": "/", "name": "Digidaw", "short_name": "Digidaw", "description": "Asisten suara Digidaw dari HP",
-    "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait",
-    "background_color": "#030a12", "theme_color": "#030a12", "lang": "id",
+    "start_url": "/", "scope": "/", "display": "standalone", "orientation": "any",
+    "background_color": "#070b12", "theme_color": "#070b12", "lang": "id",
     "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
               {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
               {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
@@ -42,32 +43,69 @@ MANIFEST = {
                      "params": {"title": "title", "text": "text", "url": "url",
                                 "files": [{"name": "files", "accept": ["image/*", "video/*", "audio/*", "application/*", "text/*"]}]}},
     "shortcuts": [{"name": "Bicara", "url": "/?tab=talk", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]},
+                  {"name": "Kendali PC", "url": "/?tab=remote", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]},
                   {"name": "Layar PC", "url": "/?tab=screen", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]},
                   {"name": "Agenda", "url": "/?tab=agenda", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]}],
 }
 TLS_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "digidaw" / "tls"
 MAX_AUDIO = 4 * 1024 * 1024                # a spoken command from the phone (~15 s of opus is far less)
 SESSIONS_FILE = Path(config.LOG_DIR) / "mobile_sessions.json"
+_DEFAULT_LOCKOUT_FILE = Path(config.LOG_DIR) / "mobile_lockout.json"
+LOCKOUT_FILE = _DEFAULT_LOCKOUT_FILE
 SESSION_DAYS = 30
 COOKIE = "ddw_hp"
+UI_VERSION = "2026-12-02-v11"
 MAX_TRIES, LOCK_SECONDS = 5, 600
 
 _server = None
 _sessions: dict[str, float] = {}       # sha256(token) -> expiry
 _tries: dict[str, list[float]] = {}     # ip -> times of wrong PINs
 _lock = threading.Lock()
+_VIRTUAL_IFACE_PREFIXES = ("lo", "docker", "br-", "veth", "virbr", "tun", "tap", "wg", "tailscale", "zt", "vmnet", "vboxnet")
 
 
 # ───────────────────────────── helpers ─────────────────────────────
 
 def lan_ip() -> str:
-    """This PC's address on the home network (what the phone types in)."""
+    """This PC's RFC1918 LAN address on Wi-Fi/Ethernet (avoids VPN/bridge interfaces and non-192.168.1.x blind spots)."""
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.168.1.1", 9))          # no packet is sent: it only picks the outgoing interface
-            return s.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
+        import psutil
+        stats = psutil.net_if_stats()
+        best: list[tuple[int, str]] = []
+        for iface, addrs in psutil.net_if_addrs().items():
+            low = iface.lower()
+            if low.startswith(_VIRTUAL_IFACE_PREFIXES):
+                continue
+            st = stats.get(iface)
+            if st is not None and not st.isup:
+                continue
+            for addr in addrs:
+                if addr.family != socket.AF_INET:
+                    continue
+                try:
+                    ip_obj = ipaddress.ip_address(addr.address)
+                except ValueError:
+                    continue
+                if not ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local:
+                    continue
+                # Prefer physical Wi-Fi / Ethernet names first
+                prio = 0 if low.startswith(("wl", "en", "eth")) else 1
+                best.append((prio, addr.address))
+        if best:
+            best.sort(key=lambda x: x[0])
+            return best[0][1]
+    except Exception:
+        pass
+    for probe in ("192.168.1.1", "10.0.0.1", "172.16.0.1"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((probe, 9))
+                candidate = s.getsockname()[0]
+                if candidate and not candidate.startswith("127."):
+                    return candidate
+        except OSError:
+            continue
+    return "127.0.0.1"
 
 
 def url() -> str:
@@ -179,6 +217,35 @@ def _save_sessions():
         pass
 
 
+def _load_lockouts():
+    try:
+        data = storage.load_json(LOCKOUT_FILE, {})
+        if not isinstance(data, dict):
+            return
+        now = time.time()
+        cleaned = {
+            str(ip): [float(t) for t in times if isinstance(t, (int, float)) and now - float(t) < LOCK_SECONDS]
+            for ip, times in data.items()
+            if isinstance(times, list)
+        }
+        _tries.clear()
+        _tries.update({ip: ts for ip, ts in cleaned.items() if ts})
+    except (OSError, ValueError):
+        pass
+
+
+def _save_lockouts():
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy" and LOCKOUT_FILE == _DEFAULT_LOCKOUT_FILE:
+        return
+    try:
+        now = time.time()
+        active = {ip: [t for t in ts if now - t < LOCK_SECONDS] for ip, ts in _tries.items()}
+        active = {ip: ts for ip, ts in active.items() if ts}
+        storage.save_json(LOCKOUT_FILE, active, mode=storage.PRIVATE)
+    except OSError:
+        pass
+
+
 def logout_all():
     """Forget every phone that logged in (after changing the PIN)."""
     import mobile_push
@@ -199,10 +266,39 @@ def _state() -> dict:
         volume = system_control.get_volume()
     except Exception:
         volume = None
+    unread_msgs = 0
+    missed_calls = 0
+    try:
+        import notifications
+        for item in notifications._fresh():
+            if item.get("read"):
+                continue
+            if notifications.is_call(item):
+                missed_calls += 1
+            elif notifications._is_chat(item.get("app", "")):
+                unread_msgs += 1
+    except Exception:
+        pass
+    media_snap = hud_server._latest.get("media") or {}
+    if not media_snap:
+        try:
+            import media
+            media_snap = media.snapshot() or {}
+        except Exception:
+            media_snap = {}
     return {
+        "ui_version": UI_VERSION,
         "title": config.USER_TITLE, "status": events.state.get("status", "idle"),
-        "media": hud_server._latest.get("media") or {}, "weather": hud_server._latest.get("weather") or {},
+        "boot_dormant": bool(events.state.get("boot_dormant")),
+        "media": media_snap, "weather": hud_server._latest.get("weather") or {},
         "battery": stats.get("battery"), "plugged": stats.get("plugged"), "volume": volume,
+        "pc_stats": {
+            "cpu": stats.get("cpu"), "ram": stats.get("ram"),
+            "ram_used": stats.get("ram_used"), "ram_total": stats.get("ram_total"),
+            "cpu_temp": stats.get("cpu_temp"), "disk_free": stats.get("disk_free"),
+            "uptime": stats.get("uptime"),
+        },
+        "inbox": {"unread_messages": unread_msgs, "missed_calls": missed_calls},
         "agenda": agenda.snapshot(), "timers": system_control.timers_snapshot(), "log": replies,
         "routines": __import__("protocols").for_hud(),
         # for notifications on the phone: recent alerts (reminders, agenda, battery...) and a ringing alarm, not the
@@ -211,6 +307,9 @@ def _state() -> dict:
                    for e in list(events.history) if e.get("type") == "alert" and e.get("push", True)][-5:],
         "alarm": events.state.get("alarm") or {"ringing": False},
         "lamp": events.state.get("lamp") or None,
+        "coding_agents": __import__("agent_monitor").snapshot(),
+        "automations": __import__("automations").snapshot(),
+        "workspace_sessions": __import__("workspace_sessions").snapshot(),
         "update": events.state.get("update") or None,
     }
 
@@ -252,7 +351,15 @@ class _Handler(BaseHTTPRequestHandler):
         if "Cache-Control" not in (extra or {}):
             self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self' 'unsafe-inline' data: blob:; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "connect-src 'self' ws: wss:; frame-ancestors 'none';",
+        )
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -346,12 +453,47 @@ class _Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, obj, extra: dict | None = None):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra)
 
-    def _body(self) -> dict:
+    def _drain_small_body(self, limit: int = 65536) -> None:
+        """Drain small unread POST payloads before early 403/413 responses to prevent TCP RST on clients."""
         try:
-            length = min(int(self.headers.get("Content-Length", 0)), 20000)
-            return json.loads(self.rfile.read(length) or b"{}")
-        except (ValueError, OSError):
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= limit:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+
+    def _raw_content_length(self) -> int | None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        return length if length >= 0 else None
+
+    def _content_length(self, max_bytes: int) -> int | None:
+        length = self._raw_content_length()
+        return length if length is not None and length <= max_bytes else None
+
+    def _parse_body(self) -> dict | None:
+        length = self._content_length(20000)
+        if length is None:
+            return None
+        try:
+            raw = self.rfile.read(length) if length else b""
+        except OSError:
+            return None
+        if not raw.strip():
             return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    def _body(self) -> dict:
+        return self._parse_body() or {}
 
     def do_GET(self):
         if not self._client_ok():
@@ -359,10 +501,19 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        if path == "/commands":
+            if not self._session_ok():
+                return self._send(303, b"", "text/plain", {"Location": "/"})
+            commands_file = PAGE.parent / "commands.html"
+            return self._send(200, commands_file.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state":
             if not self._session_ok():
                 return self._json(401, {"login": True})
             return self._json(200, _state())
+        if path == "/api/events":
+            if not self._session_ok():
+                return self._json(401, {"login": True})
+            return self._stream_events()
         if path in ("/api/remote", "/api/tts", "/api/screen") and not self._session_ok():
             return self._json(401, {"login": True})
         if path == "/api/screen.mjpg":
@@ -372,15 +523,26 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "Lihat layar dimatikan di Control Panel (HUD di HP)."})
             from urllib.parse import parse_qs
             query = parse_qs(urlparse(self.path).query)
-            return self._stream_screen(int((query.get("w") or ["720"])[0] or 720),
-                                       float((query.get("fps") or ["8"])[0] or 8))
+            return self._stream_screen(
+                _query_int(query, "w", 720, 160, 1920),
+                _query_float(query, "fps", 8.0, 0.5, 30.0),
+                quality=_query_int(query, "q", 78, 35, 95),
+                hd=(query.get("hd") or ["0"])[0] == "1",
+            )
         if path == "/api/screen":
             if not config.MOBILE_SCREEN:
                 return self._json(403, {"error": "Lihat layar dimatikan di Control Panel (HUD di HP)."})
             from urllib.parse import parse_qs
-            width = int((parse_qs(urlparse(self.path).query).get("w") or ["720"])[0] or 720)
+            query = parse_qs(urlparse(self.path).query)
+            width = _query_int(query, "w", 720, 160, 1920)
+            quality = _query_int(query, "q", 84, 35, 95)
+            hd = (query.get("hd") or ["0"])[0] == "1"
             _screen_in_use(self.client_address[0], "melihat layar")
-            jpeg = _screen_jpeg(width)
+            if hd:
+                png = _grim_png(width)
+                if png:
+                    return self._send(200, png, "image/png")
+            jpeg = _screen_jpeg(width, quality=quality)
             return self._send(200, jpeg, "image/jpeg") if jpeg else self._send(503, b"", "text/plain")
         if path == "/api/remote":
             return self._json(200, _remote_state())
@@ -398,6 +560,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(MANIFEST).encode(), "application/manifest+json")
         if path == "/sw.js":                      # the service worker: notifications while the page is closed
             return self._send(200, SERVICE_WORKER.read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/favicon.ico":
+            icon = ICONS / "icon-192.png"
+            return self._send(200, icon.read_bytes(), "image/png") if icon.is_file() else self._send(204, b"", "image/x-icon")
         if path.startswith("/icons/") and path.endswith(".png"):
             icon = ICONS / Path(path).name        # only a file name: nothing outside hud/icons
             return self._send(200, icon.read_bytes(), "image/png") if icon.is_file() else self._send(404, b"", "text/plain")
@@ -430,6 +595,8 @@ class _Handler(BaseHTTPRequestHandler):
             # ignore the body (no custom header = could be any page) and just open the HUD
             return self._send(303, b"", "text/plain", {"Location": "/?share=nosw"})
         if not self._client_ok() or self.headers.get("X-Digidaw") != "1":
+            self._drain_small_body(4096)
+            self.close_connection = True
             return self._send(403, b"", "text/plain")
         if path == "/api/share/file":
             if not self._session_ok():
@@ -438,7 +605,10 @@ class _Handler(BaseHTTPRequestHandler):
             import mobile_share
             from urllib.parse import unquote
             try:
-                saved = mobile_share.save_upload(self.rfile, int(self.headers.get("Content-Length", 0) or 0),
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                if length < 0:
+                    raise ValueError("ukuran file tidak valid")
+                saved = mobile_share.save_upload(self.rfile, length,
                                                  unquote(self.headers.get("X-Filename", "file")))
             except (ValueError, OSError) as e:
                 self.close_connection = True
@@ -446,13 +616,21 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(200, {"saved": saved.name, "folder": saved.parent.name})
         if path in ("/api/voice", "/api/listen"):
             if not self._session_ok():
+                self.close_connection = True
                 return self._json(401, {"login": True})
             return self._voice() if path == "/api/voice" else self._listen()
-        data = self._body()
+        raw_len = self._raw_content_length()
+        if raw_len is not None and raw_len > 20000:
+            self._drain_small_body(65536)
+            self.close_connection = True
+            return self._json(413, {"error": "Permintaan terlalu besar"})
+        data = self._parse_body()
+        if path != "/api/login" and not self._session_ok():
+            return self._json(401, {"login": True})
+        if data is None:
+            return self._json(400, {"error": "JSON tidak valid"})
         if path == "/api/login":
             return self._login(str(data.get("pin", "")))
-        if not self._session_ok():
-            return self._json(401, {"login": True})
         if path == "/api/logout":                # end this session on the server too, not only the cookie
             import mobile_push
             session = self._session_hash()
@@ -534,12 +712,47 @@ class _Handler(BaseHTTPRequestHandler):
             import alarms
             alarms.cancel_id(str(data.get("cancel", "")), "HUD HP")
             return self._json(200, {"ok": True})
+        if path == "/api/automations":
+            import automations
+            act = str(data.get("action") or "")
+            if act == "toggle":
+                res = automations.toggle_automation(str(data.get("id", "")), bool(data.get("enabled")))
+            elif act == "delete":
+                res = automations.delete_automation(str(data.get("id", "")))
+            elif act == "add":
+                res = automations.add_automation(str(data.get("text", ""))[:300])
+            else:
+                res = ""
+            return self._json(200, {"result": res, "items": automations.snapshot()})
+        if path == "/api/workspace-sessions":
+            import workspace_sessions
+            act = str(data.get("action") or "")
+            if act == "save":
+                res = workspace_sessions.save_workspace_session(str(data.get("name", ""))[:50])
+            elif act == "restore":
+                slug = str(data.get("slug") or data.get("name") or "")[:50]
+                res = workspace_sessions._execute_restore(slug, replace=bool(data.get("replace"))) if slug else "Nama ruang kerja kosong."
+            elif act == "delete":
+                res = workspace_sessions.delete_workspace_session_direct(str(data.get("slug", ""))[:50])
+            else:
+                res = ""
+            return self._json(200, {"result": res, "items": workspace_sessions.snapshot()})
+        if path == "/api/agent":
+            import agent_monitor
+            act = str(data.get("action") or "")
+            slug = str(data.get("agent") or "")
+            if act == "focus":
+                return self._json(200, {"result": agent_monitor.focus_agent(slug)})
+            if act == "send":
+                return self._json(200, {"result": agent_monitor.send_to_agent(str(data.get("text", ""))[:500], slug, False)})
+            return self._json(200, {"items": agent_monitor.snapshot()})
         self._send(404, b"", "text/plain")
 
     def _voice(self):
         """A spoken command recorded on the phone: recognised here (Google, then Whisper on this PC) and run."""
-        length = int(self.headers.get("Content-Length", 0) or 0)
-        if not 0 < length <= MAX_AUDIO:
+        length = self._content_length(MAX_AUDIO)
+        if not length:
+            self.close_connection = True
             return self._json(400, {"error": "rekaman kosong atau terlalu panjang"})
         audio = self.rfile.read(length)
         started = time.time()
@@ -557,8 +770,9 @@ class _Handler(BaseHTTPRequestHandler):
         (checked here with the same local Whisper gate as the PC's own microphone); everything else is dropped.
         X-Armed: 1 = the phone just heard "Digidaw" alone, so this phrase is the command ("loose": it heard an
         alias like "digital", so the phrase has to look like a command)."""
-        length = int(self.headers.get("Content-Length", 0) or 0)
-        if not 0 < length <= MAX_AUDIO:
+        length = self._content_length(MAX_AUDIO)
+        if not length:
+            self.close_connection = True
             return self._json(400, {"error": "rekaman kosong atau terlalu panjang"})
         data = _audio_data(self.rfile.read(length))
         if data is None:
@@ -569,7 +783,10 @@ class _Handler(BaseHTTPRequestHandler):
         if not armed:
             try:
                 import local_stt
+                import tts
                 gate = local_stt.transcribe(data, local_stt.GATE_MODEL)
+                if tts.is_speaking() and core.is_barge_stop(gate):
+                    return self._json(200, {"heard": gate, "reply": _command(gate, pc_voice), "quiet": True})
                 if not local_stt.mentions_wake(gate):
                     return self._json(200, {"ignored": True})
             except Exception:
@@ -583,17 +800,56 @@ class _Handler(BaseHTTPRequestHandler):
             if heard and not armed:
                 print(f"[HUD HP] terdengar {heard!r}, bukan panggilan — diabaikan")
             return self._json(200, {"ignored": True})
-        print(f"[HUD HP] dari HP: {heard!r}" + ("" if what == "command" else " → menunggu perintah"))
+        clean_heard = re.sub(r"^(?:digidaw[\s,]+){2,}", "Digidaw, ", (heard or "").strip(), flags=re.I).rstrip(" ,")
+        print(f"[HUD HP] dari HP: {clean_heard!r}" + ("" if what == "command" else " → menunggu perintah"))
         if not pc_voice:
             note_phone_voice()
         if what == "arm":                        # just "Digidaw": the next phrase is the command
-            return self._json(200, {"armed": True, "loose": command == "loose", "heard": heard})
+            note_mobile_armed()
+            try:
+                import tts
+                tts.prewarm()
+            except Exception:
+                pass
+            return self._json(200, {"armed": True, "loose": command == "loose", "heard": clean_heard})
+        clear_mobile_armed()
         return self._json(200, {"heard": command, "reply": _command(command, pc_voice), "quiet": _answered_on_pc()})
 
-    def _stream_screen(self, width: int, fps: float):
-        """The screen as a live MJPEG stream (one connection, a new frame whenever the screen changes, up to
-        `fps` per second). Far smoother than asking for one picture at a time."""
+    def _stream_events(self):
+        """Server-Sent Events for the phone HUD: instant status, media, timer, and alarm updates + 15 s keepalive."""
+        import queue
+        q = events.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    ev = q.get(timeout=15)
+                    t = ev.get("type", "")
+                    if t in ("status", "media", "timers", "agenda", "alarm", "user", "digidaw", "alert", "lamp"):
+                        payload = json.dumps({"type": t, "status": ev.get("status")})
+                        self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError, TimeoutError, OSError):
+            pass
+        finally:
+            events.unsubscribe(q)
+
+    def _stream_screen(self, width: int, fps: float, quality: int = 78, hd: bool = False):
+        """The screen as a live multipart stream. Uses crisp high-quality JPEG while moving and refines to
+        a 100% lossless PNG frame in HD fullscreen mode as soon as the screen settles (~0.45 s)."""
+        sess = self._session_hash() or self.client_address[0]
         with _lock:
+            my_gen = _stream_gen.get(sess, 0) + 1
+            _stream_gen[sess] = my_gen
             if _streams["count"] >= MAX_STREAMS:
                 return self._json(429, {"error": "Terlalu banyak tampilan layar terbuka."})
             _streams["count"] += 1
@@ -604,26 +860,49 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
-            interval = 1.0 / max(1.0, min(fps, 15.0))
+            interval = 1.0 / max(1.0, min(fps, 6.0))
             last, last_sent, until = b"", 0.0, time.time() + STREAM_MAX_SECONDS
             still_since = time.time()
-            while time.time() < until and config.MOBILE_SCREEN:
+            refined_still = False
+            last_temp_check = 0.0
+            hot = False
+            import system_control
+            while time.time() < until and config.MOBILE_SCREEN and _stream_gen.get(sess) == my_gen:
                 started = time.time()
-                frame = _grim_jpeg(width)
+                if started - last_temp_check > 5.0:
+                    last_temp_check = started
+                    cpu_temp = system_control.temperatures(gpu=False).get("cpu") or 0.0
+                    hot = cpu_temp >= 78.0
+                curr_width = width if hd else (int(width * 0.85) if hot else width)
+                curr_q = max(72, quality - 6) if (hot and not hd) else quality
+                frame = _grim_jpeg(curr_width, quality=curr_q)
                 if frame and frame != last:
                     still_since = started
-                if frame and (frame != last or started - last_sent > 2.0):   # unchanged frames aren't resent
+                    refined_still = False
+                if frame and (frame != last or started - last_sent > 2.5):   # unchanged frames aren't resent
                     self.wfile.write(b"--ddwframe\r\nContent-Type: image/jpeg\r\nContent-Length: "
                                      + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n")
                     self.wfile.flush()
                     last, last_sent = frame, started
+                elif hd and frame and not refined_still and started - still_since >= 0.45:
+                    # Send one crisp lossless 1080p PNG frame once the desktop pauses moving
+                    png = _grim_png(curr_width)
+                    if png:
+                        self.wfile.write(b"--ddwframe\r\nContent-Type: image/png\r\nContent-Length: "
+                                         + str(len(png)).encode() + b"\r\n\r\n" + png + b"\r\n")
+                        self.wfile.flush()
+                        last_sent = started
+                    refined_still = True
                 still = started - still_since > STILL_AFTER and time.time() - _streams["poke"] > STILL_AFTER
-                time.sleep(max(0.0, (STILL_INTERVAL if still else interval) - (time.time() - started)))
+                curr_interval = STILL_INTERVAL if still else (max(interval, 0.35) if hot else interval)
+                wait_end = started + curr_interval
+                while time.time() < wait_end and _stream_gen.get(sess) == my_gen:
+                    time.sleep(min(0.1, max(0.0, wait_end - time.time())))
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
             pass                                 # the phone left the Layar tab
         finally:
             with _lock:
-                _streams["count"] -= 1
+                _streams["count"] = max(0, _streams["count"] - 1)
 
     def _login(self, pin: str):
         ip = self.client_address[0]
@@ -638,11 +917,13 @@ class _Handler(BaseHTTPRequestHandler):
             with _lock:
                 _tries.setdefault(ip, []).append(now)
                 left = MAX_TRIES - len(_tries[ip])
+                _save_lockouts()
             time.sleep(0.6)                        # slows guessing down further
             return self._json(403, {"error": f"PIN salah. Sisa {left} percobaan."})
         token = secrets.token_urlsafe(32)
         with _lock:
-            _tries.pop(ip, None)
+            if _tries.pop(ip, None) is not None:
+                _save_lockouts()
             _sessions[_hash(token)] = now + SESSION_DAYS * 86400
             _save_sessions()
         cookie = f"{COOKIE}={token}; Max-Age={SESSION_DAYS * 86400}; Path=/; HttpOnly; Secure; SameSite=Strict"
@@ -673,15 +954,48 @@ class _Server(ThreadingHTTPServer):
 
 # ───────────────────────────── actions ─────────────────────────────
 
+def _query_int(query: dict, key: str, default: int, lo: int, hi: int) -> int:
+    try:
+        v = int((query.get(key) or [str(default)])[0] or default)
+    except ValueError:
+        return default
+    return max(lo, min(hi, v))
+
+
+def _query_float(query: dict, key: str, default: float, lo: float, hi: float) -> float:
+    try:
+        v = float((query.get(key) or [str(default)])[0] or default)
+    except ValueError:
+        return default
+    return max(lo, min(hi, v)) if math.isfinite(v) else default
+
+
+def _finite_float(val) -> float | None:
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _media(action: str, value=None) -> str:
     import media
     import system_control as sc
     if action == "volume" and value is not None:
-        return sc.set_volume(int(value))
+        try:
+            level = int(value)
+        except (ValueError, TypeError):
+            return "volume tidak valid"
+        return sc.set_volume(level)
     if action == "volume_up":
         return sc.volume_up(10)
     if action == "volume_down":
         return sc.volume_down(10)
+    if action == "mute":
+        return sc.volume_mute()
+    if action == "seek" and value is not None:
+        sec = _finite_float(value)
+        return media.media_control("seek", int(max(0, sec))) if sec is not None else "posisi tidak valid"
     if action in ("play", "pause", "toggle", "next", "previous", "forward", "rewind"):
         if action == "toggle":
             action = "pause" if (media.snapshot() or {}).get("playing") else "play"
@@ -690,6 +1004,25 @@ def _media(action: str, value=None) -> str:
 
 
 _phone_voice: list[float] = []         # when the phone (set to "HP saja") accepted a spoken command
+_mobile_armed_until: float = 0.0       # when the phone just heard "Digidaw" and is waiting for the user's command
+
+
+def note_mobile_armed(seconds: float | None = None):
+    global _mobile_armed_until
+    span = seconds if seconds is not None else float(getattr(config, "WAKE_LISTEN_SECONDS", 10.0) or 10.0)
+    with _lock:
+        _mobile_armed_until = time.time() + span
+
+
+def clear_mobile_armed():
+    global _mobile_armed_until
+    with _lock:
+        _mobile_armed_until = 0.0
+
+
+def is_armed() -> bool:
+    with _lock:
+        return time.time() < _mobile_armed_until
 
 
 def note_phone_voice():
@@ -755,7 +1088,7 @@ def _command(text: str, pc_voice: bool = True) -> str:
         if replies:
             return replies[-1]
         if hasattr(done, "is_set") and done.is_set():
-            _reply_info.quiet = getattr(done, "duplicate", "") == "pc"
+            _reply_info.quiet = getattr(done, "duplicate", "") == "pc" or bool(getattr(done, "quiet", False))
             return getattr(done, "reply", "") or "Perintah dikirim."
         time.sleep(0.1)
     return "Perintah dikirim."
@@ -783,6 +1116,8 @@ def _remote_state() -> dict:
 def _window_action(action: str, address: str, workspace: str = "") -> str:
     import linux_desktop as ld
     import window_manager
+    if action == "close_all":
+        return window_manager.close_all_windows()
     w = ld.window_exists(address)
     if not w:
         return "Jendela itu sudah tidak ada."
@@ -827,22 +1162,27 @@ _screen_cache = {"at": 0.0, "width": 0, "jpeg": b""}
 _screen_lock = threading.Lock()
 
 
-def _screen_jpeg(width: int) -> bytes:
+def _screen_jpeg(width: int, quality: int = 84) -> bytes:
     """The PC's screen, scaled down for the phone (cached 0.4 s: quick polls share one capture)."""
     import io
     import linux_desktop as ld
-    width = max(320, min(width, 1600))
+    width = max(320, min(width, 1920))
+    quality = max(35, min(int(quality), 95))
     with _screen_lock:
-        if time.time() - _screen_cache["at"] < 0.4 and _screen_cache["width"] == width:
+        if time.time() - _screen_cache["at"] < 0.4 and _screen_cache["width"] == width and _screen_cache.get("q") == quality:
             return _screen_cache["jpeg"]
         try:
             img = ld.grab_screen()
         except Exception:
             return b""
-        img.thumbnail((width, width * 2))
+        if img.width > width:
+            img.thumbnail((width, width * 2))
         out = io.BytesIO()
-        img.save(out, "JPEG", quality=62, optimize=True)
-        _screen_cache.update(at=time.time(), width=width, jpeg=out.getvalue())
+        save_kw = {"quality": quality, "optimize": True}
+        if quality >= 85:
+            save_kw["subsampling"] = 0
+        img.save(out, "JPEG", **save_kw)
+        _screen_cache.update(at=time.time(), width=width, q=quality, jpeg=out.getvalue())
         return _screen_cache["jpeg"]
 
 
@@ -862,17 +1202,27 @@ def _virtual_mouse():
 
 
 def _pointer(data: dict) -> bool:
+    dx = dy = scroll = None
+    if "dx" in data or "dy" in data:
+        dx = _finite_float(data.get("dx", 0))
+        dy = _finite_float(data.get("dy", 0))
+        if dx is None or dy is None:
+            return False
+    if "scroll" in data:
+        scroll = _finite_float(data["scroll"])
+        if scroll is None:
+            return False
     from evdev import ecodes as e
     try:
         ui = _virtual_mouse()
     except Exception as err:
         print(f"[HUD HP] mouse virtual tidak tersedia: {err}")
         return False
-    if "dx" in data or "dy" in data:
-        ui.write(e.EV_REL, e.REL_X, int(max(-400, min(400, float(data.get("dx", 0))))))
-        ui.write(e.EV_REL, e.REL_Y, int(max(-400, min(400, float(data.get("dy", 0))))))
-    if "scroll" in data:
-        ui.write(e.EV_REL, e.REL_WHEEL, int(max(-10, min(10, float(data["scroll"])))))
+    if dx is not None and dy is not None:
+        ui.write(e.EV_REL, e.REL_X, int(max(-400, min(400, dx))))
+        ui.write(e.EV_REL, e.REL_Y, int(max(-400, min(400, dy))))
+    if scroll is not None:
+        ui.write(e.EV_REL, e.REL_WHEEL, int(max(-10, min(10, scroll))))
     click = str(data.get("click", ""))
     buttons = {"left": e.BTN_LEFT, "right": e.BTN_RIGHT, "middle": e.BTN_MIDDLE}
     if click in buttons or click == "double":
@@ -948,23 +1298,30 @@ def _audio_data(audio: bytes):
 
 def _recognize(data, prefer_wake: bool = False) -> str:
     """Google (Indonesian) first, Whisper on this PC as fallback. prefer_wake: among Google's alternatives take one
-    that contains "Digidaw" (its top guess tends to "correct" the name to "digital")."""
+    that contains "Digidaw" or best matches a Digidaw command via `hearing.best_guess`."""
+    import hearing
     import speech_recognition as sr
     import stt
     try:
         # the PC's kept-alive connection with its 7 s limit (a fresh Recognizer has no time limit at all: the phone
         # once waited 15.7 s for "Digidaw, digidaw")
         result = stt.stt_engine._google(data)
-        options = [a.get("transcript", "") for a in result.get("alternative", [])] if isinstance(result, dict) else []
+        options = [a.get("transcript", "").strip() for a in result.get("alternative", []) if a.get("transcript")] if isinstance(result, dict) else []
         if options:
-            name = config.WAKE_WORDS[0].lower()
-            pick = next((o for o in options if name in o.lower()), options[0]) if prefer_wake else options[0]
-            return pick.strip()
-    except (sr.UnknownValueError, sr.RequestError):
+            return hearing.best_guess(options, prefer_wake=prefer_wake).strip()
+    except sr.UnknownValueError:
+        # Google was reached cleanly and heard no speech: reuse the already-loaded gate model instead of spawning a +670 MB CPU base model
+        try:
+            import local_stt
+            return local_stt.transcribe(data, local_stt.GATE_MODEL).strip() if local_stt.available(local_stt.GATE_MODEL) else ""
+        except Exception:
+            return ""
+    except sr.RequestError:
         pass
     try:
         import local_stt
-        return local_stt.transcribe(data, local_stt.OFFLINE_MODEL).strip()
+        model_size = local_stt.GATE_MODEL if local_stt._gate_on_gpu.get("size") else local_stt.OFFLINE_MODEL
+        return local_stt.transcribe(data, model_size).strip()
     except Exception:
         return ""
 
@@ -974,30 +1331,56 @@ def _transcribe(audio: bytes) -> str:
     return _recognize(data) if data is not None else ""
 
 
-MAX_STREAMS = 2                 # live screen streams at once (each costs a little CPU on the PC)
+MAX_STREAMS = 4                 # live screen streams at once (allows seamless card <-> fullscreen handoff)
 STREAM_MAX_SECONDS = 15 * 60    # a forgotten open tab doesn't stream forever
 _streams = {"count": 0, "poke": 0.0}     # poke: last touchpad / keyboard input from a phone
+_stream_gen: dict[str, int] = {}         # session_hash -> latest stream generation (supersedes prior stream immediately)
 STILL_AFTER = 3.0           # the screen hasn't changed for this long (and no input): a still picture
-STILL_INTERVAL = 0.5        # ...then only 2 checks a second instead of 8 (every check runs grim: ~80 ms of CPU)
+STILL_INTERVAL = 1.0        # ...then 1 check a second instead of 8 (every check runs grim: ~80 ms of CPU)
 _monitor = {"width": 0}
 
 
-def _grim_jpeg(width: int) -> bytes:
-    """One frame of the screen as a small JPEG, mouse pointer included. grim scales and encodes it itself
-    (~80 ms), several times faster than a full-size PNG resized in Python."""
-    import shutil
-    if not shutil.which("grim"):
-        return _screen_jpeg(width)
+def _grim_scale(width: int) -> float:
     if not _monitor["width"]:
         try:
             import linux_desktop as ld
             _monitor["width"] = sum(m.get("width", 0) for m in (ld._hypr_json("monitors") or [])) or 1920
         except Exception:
             _monitor["width"] = 1920
-    scale = max(0.2, min(1.0, width / _monitor["width"]))
+    # Snap near-native requests (>= 92% of monitor width) to 1.000 so grim skips fractional blur
+    ratio = width / max(1, _monitor["width"])
+    return 1.0 if ratio >= 0.92 else max(0.2, min(1.0, ratio))
+
+
+def _grim_jpeg(width: int, quality: int = 84) -> bytes:
+    """One frame of the screen as a crisp JPEG, mouse pointer included."""
+    import shutil
+    if not shutil.which("grim"):
+        return _screen_jpeg(width, quality=quality)
+    scale = _grim_scale(width)
+    args = ["grim", "-c", "-t", "jpeg", "-q", str(max(35, min(int(quality), 95)))]
+    if scale < 0.999:
+        args += ["-s", f"{scale:.3f}"]
+    args.append("-")
     try:
-        r = subprocess.run(["grim", "-c", "-t", "jpeg", "-q", "55", "-s", f"{scale:.3f}", "-"],
-                           capture_output=True, timeout=5)
+        r = subprocess.run(args, capture_output=True, timeout=5)
+        return r.stdout if r.returncode == 0 else b""
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+
+
+def _grim_png(width: int) -> bytes:
+    """One lossless PNG frame of the PC screen (~60 ms) for razor-sharp text in fullscreen HD mode."""
+    import shutil
+    if not shutil.which("grim"):
+        return b""
+    scale = _grim_scale(width)
+    args = ["grim", "-c", "-t", "png", "-l", "1"]
+    if scale < 0.999:
+        args += ["-s", f"{scale:.3f}"]
+    args.append("-")
+    try:
+        r = subprocess.run(args, capture_output=True, timeout=5)
         return r.stdout if r.returncode == 0 else b""
     except (OSError, subprocess.TimeoutExpired):
         return b""
@@ -1009,6 +1392,8 @@ def start() -> bool:
     if not enabled():
         return False
     _load_sessions()
+    with _lock:
+        _load_lockouts()
     import mobile_push
     mobile_push.start()
     mobile_push.forget_sessions(set(_sessions))
@@ -1058,7 +1443,8 @@ def _open_qr_page(address: str):
     page = rt.page("HUD Digidaw di HP", "Digidaw · Remote", "Kendalikan musik, agenda, dan perintah dari kasur", body)
     path = Path(tempfile.gettempdir()) / "digidaw_hud_hp.html"
     path.write_text(page, encoding="utf-8")
-    webbrowser.open(path.as_uri())
+    import oscompat
+    oscompat.open_url(path.as_uri())
 
 
 AI_TOOLS = [mobile_hud_info]

@@ -295,7 +295,7 @@ def test_no_power_off_during_an_update():
     system_control.ld.run = lambda *a, **k: called.append(a)
     try:
         for action in ("shutdown", "restart", "sleep"):
-            assert "update" in system_control._do_power_linux(action).lower()
+            assert "update" in system_control._do_power(action).lower()
         assert not called, "it would break the system halfway"
     finally:
         system_control.ld.run = kept

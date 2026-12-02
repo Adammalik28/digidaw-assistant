@@ -86,6 +86,25 @@ def exchange_rate(currency: str = "dolar", amount: float = 1) -> str:
     return f"{said} {name} sekarang sekitar {_rupiah(value)}, {T}."
 
 
+def ihsg() -> str:
+    """The Jakarta stock index now ('ihsg hari ini', 'berapa ihsg'): its level and how it moved, the last close when the market is shut."""
+    try:
+        answer = requests.get("https://query1.finance.yahoo.com/v8/finance/chart/%5EJKSE", params={"range": "1d", "interval": "1d"},
+                              headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
+        answer.raise_for_status()
+        meta = answer.json()["chart"]["result"][0]["meta"]
+        level, before = float(meta["regularMarketPrice"]), float(meta.get("previousClose") or meta["chartPreviousClose"])
+        at = time.localtime(int(meta["regularMarketTime"]))
+    except (requests.RequestException, KeyError, ValueError, TypeError, IndexError):
+        return f"IHSG tidak bisa diambil sekarang, {T}. Coba sebentar lagi."
+    number = f"{level:,.0f}".replace(",", ".")
+    change = (level - before) / before * 100 if before else 0.0
+    move = "tidak berubah" if abs(change) < 0.005 else f"{'naik' if change > 0 else 'turun'} {abs(change):.2f} persen".replace(".", ",")
+    if time.strftime("%Y-%m-%d", at) == time.strftime("%Y-%m-%d") and at.tm_hour < 16:
+        return f"IHSG sekarang di {number}, {move}, {T}."
+    return f"IHSG terakhir ditutup di {number} pada hari {HARI[at.tm_wday]}, {move}, {T}."
+
+
 def gold_price() -> str:
     """The gold price per gram now ('harga emas hari ini'): the world price in rupiah; Antam's own price is a little higher."""
     try:
@@ -109,4 +128,4 @@ def world_time(place: str) -> str:
     return f"Di {name} sekarang pukul {now:%H.%M}, hari {HARI[now.weekday()]}, {T}."
 
 
-AI_TOOLS = [coin_price, exchange_rate, gold_price, world_time]
+AI_TOOLS = [coin_price, exchange_rate, gold_price, ihsg, world_time]

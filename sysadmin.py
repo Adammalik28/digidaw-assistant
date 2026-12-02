@@ -38,12 +38,24 @@ POLL_SECONDS = 2
 GONE_CHECKS = 3
 PUBLISH_EVERY = 10
 LOW_BATTERY = 30
-UPDATE_SCRIPT = "pacman -Sy --needed --noconfirm archlinux-keyring && pacman -Su --noconfirm"     # (after weeks without updating, an old keyring refuses the new signatures)
+# (after weeks without updating, an old keyring refuses the new signatures.) A slow mirror no longer ends the update: pacman gave up on any mirror sending
+# under 1 byte/s for 10 s, and then upgraded nothing at all ("Operation too slow", 7.7 GB on 18 Nov, from a mirror in Singapore). Without that timeout it
+# waits, and when a download still fails the upgrade is run again in the same root unit (no second password): what came already stays in the cache.
+UPDATE_TRIES = 3
+RETRY_MARK = "__DIGIDAW_ULANG"
+UPDATE_SCRIPT = ("pacman -Sy --needed --noconfirm --disable-download-timeout archlinux-keyring && { "
+                 f"for try in $(seq 1 {UPDATE_TRIES}); do pacman -Su --noconfirm --disable-download-timeout; rc=$?; [ $rc -eq 0 ] && break; "
+                 f"[ \"$try\" -lt {UPDATE_TRIES} ] || break; echo {RETRY_MARK}$try; sleep 20; done; (exit $rc); }}")
 KERNELS = re.compile(r"^(?:linux|linux-zen|linux-lts|linux-hardened|nvidia.*|systemd|glibc)$")
 SUDO_SAID_RE = re.compile(r"(?:tolong |coba )?(?:jalankan |run |eksekusi )?(?:perintah )?(?:sudo|su do|pseudo|suto)\s+(.+)", re.IGNORECASE)
 # whole disks and the root folder: not by voice, whatever the answer to "yakin?" (a misheard word is enough)
-NEVER_RE = re.compile(r"\brm\s+(?:-\S+\s+)*(?:/|/\*|/(?:etc|usr|boot|home|var|bin|lib)/?)(?:\s|$)|\bmkfs\b|\bwipefs\b|\bdd\b.*\bof=/dev/|>\s*/dev/(?:sd|nvme|vd)|"
-                      r"\bchmod\s+-R\s+\S+\s+/(?:\s|$)|\bchown\s+-R\s+\S+\s+/(?:\s|$)|:\(\)\s*\{|\b(?:fdisk|parted|sgdisk|cfdisk)\b", re.IGNORECASE)
+NEVER_RE = re.compile(
+    r"\brm\s+(?:-\S+\s+)*(?:/|/\*|/(?:etc|usr|boot|home|var|bin|lib)/?|/home/[^/\s]+(?:/\*|/)?|~(?:/\*|/)?)(?:\s|$)|"
+    r"\bmkfs\b|\bwipefs\b|\bdd\b.*\bof=/dev/|>\s*/dev/(?:sd|nvme|vd)|\bshred\b.*\s/dev/|"
+    r"\b(?:chmod|chown)\s+(?:.*\s)?(?:-[a-zA-Z]*R[a-zA-Z]*|--recursive)\b.*\s/(?:\s|$)|"
+    r":\(\)\s*\{|\b(?:fdisk|parted|sgdisk|cfdisk)\b",
+    re.IGNORECASE,
+)
 NOT_ASKED_RE = re.compile(r"^Error executing command as another user|^polkit|^pkexec|^Request dismissed|^Not authorized", re.IGNORECASE)
 PACKAGES_RE = re.compile(r"Packages? \((\d+)\)")
 DOWNLOAD_RE = re.compile(r"Total Download Size:\s+([\d.]+) MiB")
@@ -78,9 +90,6 @@ def run_as_root(command: str) -> str:
         return f"Perintahnya apa, {T}?"
     if NEVER_RE.search(command):
         return f"Perintah itu bisa menghapus isi disk, {T}. Tidak saya jalankan lewat suara; kalau memang perlu, pakai terminal."
-    if oscompat.IS_WINDOWS:
-        import system_control
-        return safety.guard(f"menjalankan sebagai administrator: {command}", system_control._run_command_elevated, always=True, command=command)
     if not shutil.which("pkexec"):
         return f"pkexec tidak terpasang, {T}, jadi jendela kata sandinya tidak bisa muncul."
     return safety.guard(f"menjalankan sebagai root: {command}", _start_root, always=True, asking=f"Jalankan sebagai root: {command}. Yakin, {T}?", command=command)
@@ -124,8 +133,12 @@ def offer_install(package: str, what: str, then: str = "") -> str:
     """A skill needs a program that isn't here: say so and offer to install it, the usual "ya" and password. then: a command to run after it."""
     if not shutil.which("pkexec") or not shutil.which("pacman"):
         return f"{what} belum terpasang, {T}. Paketnya: {package}."
+    package = package.strip()
+    if not re.match(r"^[a-zA-Z0-9_\-\.\+]+$", package):
+        return f"Nama paket '{package}' tidak valid, {T}."
     command = f"pacman -S --needed --noconfirm {package}" + (f" && {then}" if then else "")
-    return safety.guard(f"memasang {what}", _start_root, always=True, asking=f"{what} belum terpasang. Pasang sekarang, {T}?", command=command)
+    return safety.guard(f"memasang {what}", _start_root, always=True, asking=f"{what} belum terpasang. Pasang sekarang, {T}?",
+                        on_cancel=lambda: f"Oke, nanti saja pasangnya, {T}.", command=command)
 
 
 # ───────────────────────────── the update ─────────────────────────────
@@ -178,7 +191,15 @@ def system_update() -> str:
     if battery and not battery.power_plugged and battery.percent < LOW_BATTERY:
         return f"Baterai tinggal {battery.percent:.0f} persen, {T}. Update yang terputus bisa merusak sistem; sambungkan charger dulu."
     heavy = ", termasuk bagian inti sistem, jadi nanti perlu restart" if any(KERNELS.fullmatch(n) for n in names) else ""
-    return safety.guard(f"memasang {len(names)} pembaruan paket", _start_update, always=True, asking=f"Ada {len(names)} pembaruan paket{heavy}. Pasang sekarang, {T}?", total=len(names), aur=aur)
+    return safety.guard(f"memasang {len(names)} pembaruan paket", _start_update, always=True, asking=f"Ada {len(names)} pembaruan paket{heavy}. Pasang sekarang, {T}?",
+                        on_cancel=lambda: f"Baik, update-nya ditunda dulu, {T}.", details=_package_list(names), total=len(names), aur=aur)
+
+
+def _package_list(names: list[str]) -> str:
+    """For "apa nama paketnya?": the first ones by name, the rest counted."""
+    shown = names[:8]
+    more = f", dan {len(names) - len(shown)} lainnya" if len(names) > len(shown) else ""
+    return f"Paketnya: {', '.join(shown)}{more}."
 
 
 def _start_update(total: int, aur: int = 0) -> str:
@@ -192,7 +213,10 @@ def _note_line(line: str):
     m = PROGRESS_RE.match(line)
     size = DOWNLOAD_RE.search(line)
     many = PACKAGES_RE.match(line)
-    if m:
+    if line.startswith(RETRY_MARK):
+        _update.update(phase="mengunduh ulang", retries=_update.get("retries", 0) + 1)
+        print(f"[admin] unduhan update gagal sebagian, dicoba lagi ({line[len(RETRY_MARK):].strip()})")
+    elif m:
         _update.update(done=_update["done"] + 1, phase="memasang")
     elif many:
         _update["total"] = int(many[1])

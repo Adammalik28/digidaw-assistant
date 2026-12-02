@@ -14,8 +14,9 @@ import storage
 import smarthome
 
 T = config.USER_TITLE
-PROTOCOLS_FILE = config.BASE_DIR / "protocols.json"
+PROTOCOLS_FILE = config.STATE_DIR / "protocols.json"
 
+SMART_SLEEP_DESCRIPTION = "Tidur cerdas: alarm & jadwal besok, lampu dan layar mati, musik berhenti sendiri setelah 1 jam"
 DEFAULT_PROTOCOLS = {
     "kerja": {
         "aliases": ["work", "mode kerja", "work mode", "kantor"],
@@ -50,15 +51,13 @@ DEFAULT_PROTOCOLS = {
         ],
     },
     "tidur": {
-        "aliases": ["sleep", "malam", "good night", "mode tidur", "selamat tidur"],
-        "description": "Hentikan musik, redupkan layar, pelankan suara, lalu sleep",
+        "aliases": ["sleep", "good night", "mode tidur", "selamat tidur"],
+        "description": SMART_SLEEP_DESCRIPTION,
         "steps": [
-            {"tool": "media_control", "args": {"action": "pause"}},
-            {"tool": "set_brightness", "args": {"level": 10}},
-            {"tool": "set_volume", "args": {"level": 10}},
-            {"tool": "lamp_power", "args": {"on": False}},
-            {"tool": "sleep_pc", "args": {}},
+            {"tool": "go_to_sleep", "args": {}},
         ],
+        "smart_sleep": True,
+        "lamp_added": True,            # (the smart sleep switches the lamp off itself)
     },
     "bersih": {
         "aliases": ["clean slate", "cleanup", "bersih-bersih", "pembersihan"],
@@ -94,9 +93,47 @@ def load() -> dict:
     protocols = storage.load_json(PROTOCOLS_FILE)
     if not isinstance(protocols, dict):
         return json.loads(json.dumps(DEFAULT_PROTOCOLS))
-    if _add_lamp_steps(protocols):
+    changed = _add_lamp_steps(protocols)
+    changed = _to_smart_sleep(protocols) or changed
+    if changed:
         save(protocols)
     return protocols
+
+
+# the built-in "tidur" before the smart sleep (sleep_assistant): its steps, with and without the lamp step added on 1 Nov
+OLD_SLEEP_TOOLS = (["media_control", "set_brightness", "set_volume", "sleep_pc"],
+                   ["media_control", "set_brightness", "set_volume", "lamp_power", "sleep_pc"])
+
+
+_names_seen = {"at": 0.0, "names": frozenset()}
+
+
+def names() -> frozenset:
+    """The routines' names, read only (no migration, nothing saved): for a route, which has to stay quick and pure."""
+    if time.time() - _names_seen["at"] > 5:
+        try:
+            data = storage.load_json(PROTOCOLS_FILE) if PROTOCOLS_FILE.exists() else DEFAULT_PROTOCOLS
+        except Exception:
+            data = DEFAULT_PROTOCOLS
+        _names_seen.update(at=time.time(), names=frozenset(str(k).lower() for k in data) if isinstance(data, dict) else frozenset())
+    return _names_seen["names"]
+
+
+def _to_smart_sleep(protocols: dict) -> bool:
+    """"mode tidur" ran the built-in routine "tidur", whose last step put the laptop to sleep: and the morning alarm with it, which only
+    rings while the laptop is on. The commands list (and "saya mau tidur") is the smart sleep: the untouched built-in becomes that, once.
+    A "tidur" the user changed stays as it is (20 Nov)."""
+    p = protocols.get("tidur")
+    if not isinstance(p, dict) or p.get("smart_sleep"):
+        return False
+    tools = [step.get("tool") for step in p.get("steps", []) if isinstance(step, dict)]
+    if tools not in OLD_SLEEP_TOOLS:
+        return False
+    p["steps"] = [{"tool": "go_to_sleep", "args": {}}]
+    p["description"] = SMART_SLEEP_DESCRIPTION
+    p["aliases"] = [a for a in p.get("aliases", []) if a.lower() != "malam"]   # ("mode malam" may well be the lamp)
+    p["smart_sleep"] = True
+    return True
 
 
 def _add_lamp_steps(protocols: dict) -> bool:
@@ -135,14 +172,74 @@ def _resolve(name: str, protocols: dict) -> str | None:
 # a new window has to appear before the next step ("buka Firefox", then "pindah ke workspace 2")
 PAUSE_AFTER = {"open_on_workspace": 0.3, "open_application": 1.5, "open_many": 2.0, "open_website": 1.0, "open_folder": 1.0, "switch_workspace": 0.4, "move_to_workspace": 0.4}
 MAX_WAIT = 30
+# Opening steps wait for their window: started almost at once (0.3 s apart), the apps' windows came up together and were moved to their
+# workspaces one after another, and the screen flicked back and forth (20 Nov, "mode gabut"). Now one app at a time: its window up, settled
+# where it belongs, then the next.
+WINDOW_WAIT = {"open_on_workspace": 15.0, "open_application": 15.0, "open_many": 20.0, "open_folder": 6.0, "open_website": 4.0}
+WINDOW_SETTLE = 1.5            # a window counts as settled when no other new one came this long (the app's splash, then its window)
+BATCH_SETTLE = 0.5             # ...or this long once every app of the workspace has its window
+STEP_GAP = 0.5                 # and a moment before the next workspace
+SAME_PLACE_GAP = 0.3           # between two apps of the same workspace: started one after another, as quickly as before
+ALREADY_OPEN_RE = re.compile(r"\b(?:ada di workspace|sudah (?:terbuka|kebuka|ada|jalan|berjalan)|dipindah)\b", re.IGNORECASE)
+
+
+def _window_ids() -> set:
+    try:
+        import window_manager as wm
+        return {w["hwnd"] for w in wm._windows()}
+    except Exception:
+        return set()
+
+
+def _wait_for_window(before: set, tool: str, result: str | None, expected: int = 1):
+    """After the opening steps of one workspace: until their windows are up (`expected` new ones, or nothing new for WINDOW_SETTLE s),
+    capped by the step's longest wait, then a short gap. An app that was open already brings no window to wait for."""
+    if result and ALREADY_OPEN_RE.search(result) and expected <= 1:
+        return
+    deadline = time.time() + WINDOW_WAIT.get(tool, 6.0)
+    seen, last_new = set(before), 0.0
+    while time.time() < deadline:
+        now = _window_ids()
+        if now - seen:
+            seen |= now
+            last_new = time.time()
+        if len(seen - before) >= expected and last_new and time.time() - last_new >= BATCH_SETTLE:
+            break
+        if last_new and time.time() - last_new >= WINDOW_SETTLE:
+            break
+        time.sleep(0.25)
+    time.sleep(STEP_GAP)
+
+
+WORKSPACE_SAID_RE = re.compile(r"\b(?:workspace|work space|ws|ruang kerja)\s*(\d{1,2})\b", re.IGNORECASE)
+
+
+def _opens(step: dict) -> bool:
+    """The step opens something (an app, a site, a folder): it may join the openings before it."""
+    if step.get("tool") in WINDOW_WAIT:
+        return True
+    said = step.get("say") or ""
+    if not said or step.get("tool"):
+        return False
+    try:
+        import brain
+        route = brain._route(said)
+    except Exception:
+        route = None
+    return bool(route and route[0] in WINDOW_WAIT) or bool(re.match(r"(?:buka|bukakan|open|jalankan)\b", said.strip(), re.IGNORECASE))
+
+
+def _step_workspace(step: dict) -> str:
+    """Where a step opens things: its workspace, or "" for where the user is."""
+    args = step.get("args") or {}
+    if args.get("workspace"):
+        return str(args["workspace"])
+    m = WORKSPACE_SAID_RE.search(step.get("say") or "")
+    return m[1] if m else ""
 
 
 def _quietly():
     """A routine opens its apps where they belong and leaves the screen where the user is."""
-    import contextlib
-    import oscompat
-    if oscompat.IS_WINDOWS:
-        return contextlib.nullcontext()
     import linux_desktop
     return linux_desktop.quiet_opening()
 
@@ -169,6 +266,13 @@ def _run_step(step: dict) -> str | None:
     return str(fn(**args))
 
 
+_running: dict = {}             # {"key", "at"} while a routine runs (core gives it longer than an ordinary command)
+
+
+def running() -> dict | None:
+    return dict(_running) if _running else None
+
+
 ROUTINE_SAID_FROM = 3
 
 
@@ -187,20 +291,93 @@ def run_protocol(name: str) -> str:
         import threading
         import tts
         threading.Thread(target=tts.speak_filler, args=(f"Menjalankan rutinitas {key}.",), daemon=True, name="routine-said").start()   # (speaking waits for the sentence: the apps don't)
+    _running.update(key=key, at=time.time())
+    try:
+        return _run_steps(key, protocols, brain, habits, safety)
+    finally:
+        _running.clear()
+
+
+def _browser_is_open() -> bool:
+    try:
+        import window_manager as wm
+        for w in wm._windows():
+            ident = f"{w.get('process', '')} {w.get('class', '')}".lower()
+            if any(b in ident for b in ("firefox", "chrome", "chromium", "brave", "msedge")):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _expected_windows_for(step: dict, tool: str, result: str | None, browser_open: bool) -> int:
+    """How many brand-new OS windows this step will spawn (0 when already open or opening tabs in an existing browser)."""
+    if result and ALREADY_OPEN_RE.search(result):
+        return 0
+    if tool == "open_website":
+        return 0 if browser_open else 1
+    if tool == "open_many":
+        args = step.get("args") or {}
+        names = args.get("names") or []
+        if not names and step.get("say"):
+            try:
+                import brain
+                rt = brain._route(step["say"].lower())
+                names = (rt[1].get("names") or []) if rt and rt[0] == "open_many" else []
+            except Exception:
+                names = []
+        if names:
+            import system_control as sc
+            app_count = sum(1 for n in names if not sc._match_key(str(n), sc.WEBSITES))
+            site_count = len(names) - app_count
+            return app_count + (1 if site_count and not browser_open else 0)
+    return 1
+
+
+def _run_steps(key: str, protocols: dict, brain, habits, safety) -> str:
+    failed = []
     with _quietly():
-        for step in protocols[key].get("steps", []):
+        steps = protocols[key].get("steps", [])
+        batch = {"before": None, "tool": "", "result": "", "expected": 0}     # the opening steps of one workspace, waited for together
+        browser_open = _browser_is_open()
+        for index, step in enumerate(steps):
             calls = len(brain._calls_this_turn)
+            if batch["before"] is None:
+                batch["before"] = _window_ids()
             try:
                 result = _run_step(step)
             except Exception as e:
                 if type(e).__name__ == "Cancelled":
                     raise
                 result = f"gagal: {e}"
-            if result and habits.FAILED_RESULT.search(result):
+            failed_step = bool(result and habits.FAILED_RESULT.search(result))
+            if failed_step:
                 failed.append(step_words(step))
             ran = brain._calls_this_turn[calls:]
-            if ran and ran[-1][0] in PAUSE_AFTER:
-                time.sleep(PAUSE_AFTER[ran[-1][0]])
+            tool = ran[-1][0] if ran else step.get("tool", "")
+            if tool in WINDOW_WAIT and not failed_step:
+                added_expected = _expected_windows_for(step, tool, result, browser_open)
+                if tool in ("open_website", "open_on_workspace", "open_application", "open_many"):
+                    if "firefox" in str(step).lower() or "chrome" in str(step).lower() or tool == "open_website":
+                        browser_open = True
+                batch.update(tool=tool, result=result or "")
+                batch["expected"] += added_expected
+                following = steps[index + 1] if index + 1 < len(steps) else None
+                if following is not None and _opens(following) and _step_workspace(following) == _step_workspace(step):
+                    if added_expected > 0:
+                        time.sleep(SAME_PLACE_GAP)
+                    continue
+                if batch["expected"]:
+                    _wait_for_window(batch["before"], batch["tool"], "", batch["expected"])
+                elif tool in ("open_website", "open_many"):
+                    time.sleep(0.15)
+                batch.update(before=None, tool="", result="", expected=0)
+            else:
+                if batch["expected"]:                # (a step of another kind after the openings: their windows first)
+                    _wait_for_window(batch["before"], batch["tool"], "", batch["expected"])
+                batch.update(before=None, tool="", result="", expected=0)
+                if tool in PAUSE_AFTER:
+                    time.sleep(0.15 if tool == "open_website" and browser_open else PAUSE_AFTER[tool])
     if safety.has_pending():                 # a step that needs "ya" is asked at the end, when the rest has run
         return safety.question()
     trouble = f" Yang tidak berhasil: {', '.join(failed)}." if failed else ""

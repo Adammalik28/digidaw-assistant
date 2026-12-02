@@ -1,0 +1,2131 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daftar Perintah Digidaw</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='8' width='48' height='48' rx='12' fill='%230c131e' stroke='%2338bdf8' stroke-width='4'/%3E%3Cpath d='M20 24l10 8-10 8M33 40h12' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #060a11;
+    --bg-elev: #0b121d;
+    --panel: rgba(13, 21, 33, 0.86);
+    --panel-solid: #0f1826;
+    --panel-hover: rgba(20, 32, 49, 0.94);
+    --surface: rgba(255, 255, 255, 0.035);
+    --line: rgba(148, 197, 240, 0.11);
+    --line-strong: rgba(148, 197, 240, 0.24);
+    --cyan: #38bdf8;
+    --cyan-soft: #bae6fd;
+    --cyan-bg: rgba(56, 189, 248, 0.12);
+    --cyan-glow: rgba(56, 189, 248, 0.28);
+    --green: #34d399;
+    --green-bg: rgba(52, 211, 153, 0.11);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.11);
+    --purple: #a78bfa;
+    --purple-bg: rgba(167, 139, 250, 0.12);
+    --red: #f87171;
+    --text: #eef5fc;
+    --text-2: #b4c4d6;
+    --muted: #7c90a6;
+    --font-display: 'Chakra Petch', 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: ui-monospace, 'JetBrains Mono', 'Fira Code', monospace;
+    --radius: 12px;
+    --radius-sm: 8px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background:
+      radial-gradient(900px 420px at 14% -8%, rgba(56, 189, 248, 0.11), transparent 62%),
+      radial-gradient(720px 380px at 88% 0%, rgba(167, 139, 250, 0.08), transparent 58%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 13.5px;
+    line-height: 1.5;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, a { font: inherit; color: inherit; }
+  button { cursor: pointer; border: none; background: none; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  /* ── App Shell ── */
+  .shell {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    width: 100%;
+  }
+
+  /* ── Top Header ── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 13px 20px;
+    background: rgba(8, 13, 22, 0.88);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(14px);
+    z-index: 20;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+  .back-link {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    text-decoration: none;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    color: var(--cyan-soft);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .back-link.visible { display: inline-flex; }
+
+  .brand-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(145deg, rgba(56, 189, 248, 0.2), rgba(56, 189, 248, 0.05));
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.2);
+    flex-shrink: 0;
+  }
+  .brand-mark svg { width: 19px; height: 19px; stroke: var(--cyan); fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .brand-text h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--text);
+    line-height: 1.15;
+  }
+  .brand-sub {
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 1px;
+  }
+  .dot-live {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    display: inline-block;
+  }
+
+  /* Spotlight Search */
+  .search-wrap {
+    position: relative;
+    flex: 1;
+    max-width: 460px;
+    min-width: 180px;
+  }
+  .search-ico {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted);
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+  }
+  .search-ico svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+  .search-input {
+    width: 100%;
+    height: 38px;
+    padding: 0 64px 0 36px;
+    background: rgba(15, 24, 38, 0.92);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 13px;
+    transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
+  }
+  .search-input::placeholder { color: var(--muted); }
+  .search-input:focus {
+    outline: none;
+    border-color: var(--cyan);
+    background: #101b2c;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+  }
+  .search-right {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .clear-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .clear-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  /* Segmented Mode Filter + Actions */
+  .top-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    background: rgba(12, 19, 30, 0.95);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg-btn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: var(--cyan-bg);
+    color: var(--cyan-soft);
+    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+  }
+
+  .stat-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--cyan-soft);
+    white-space: nowrap;
+  }
+  .close-win-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    transition: all 0.15s;
+  }
+  .close-win-btn:hover { color: var(--red); border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.08); }
+  .close-win-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+
+  /* ── Main Split Workspace ── */
+  .workspace {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: rgba(9, 15, 24, 0.72);
+    border-right: 1px solid var(--line);
+    padding: 14px 10px 12px;
+    gap: 10px;
+  }
+  .side-label {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 2px 10px;
+  }
+  .cat-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+    padding-right: 2px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  .cat-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    color: var(--text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: left;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    border: 1px solid transparent;
+  }
+  .cat-btn:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text);
+  }
+  .cat-btn.active {
+    background: var(--cyan-bg);
+    border-color: rgba(56, 189, 248, 0.34);
+    color: var(--cyan-soft);
+    font-weight: 600;
+  }
+  .cat-ico {
+    width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+  .cat-btn.active .cat-ico { color: var(--cyan); opacity: 1; }
+  .cat-ico svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .cat-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cat-num {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.045);
+    padding: 1px 6px;
+    border-radius: 99px;
+    min-width: 24px;
+    text-align: center;
+  }
+  .cat-btn.active .cat-num { background: rgba(56, 189, 248, 0.2); color: var(--cyan-soft); }
+
+  .side-divider { height: 1px; background: var(--line); margin: 4px 8px; }
+
+  /* Compact Quick Guide in Sidebar */
+  .tips-box {
+    background: rgba(15, 24, 38, 0.72);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+  .tips-head {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--cyan-soft);
+  }
+  .tip-row {
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    line-height: 1.35;
+  }
+  .tip-row code {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.11);
+    color: var(--cyan-soft);
+    white-space: nowrap;
+  }
+
+  /* ── Content Area ── */
+  .content {
+    overflow-y: auto;
+    padding: 18px 24px 48px;
+    min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  /* Quick Start Strip */
+  .quick-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px;
+  }
+  .quick-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, rgba(16, 26, 41, 0.92), rgba(11, 18, 29, 0.78));
+    border: 1px solid var(--line);
+    text-align: left;
+    transition: border-color 0.16s, transform 0.16s, background 0.16s;
+  }
+  .quick-pill:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(20, 34, 53, 0.95);
+    transform: translateY(-1px);
+  }
+  .qp-meta b { display: block; font-size: 12.5px; color: var(--text); font-weight: 600; }
+  .qp-meta span { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .qp-go {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--cyan-bg);
+    color: var(--cyan);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .qp-go svg { width: 12px; height: 12px; fill: currentColor; }
+
+  /* Sections & Grid */
+  #cmdList {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .section-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .section-wrap.deferred {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 380px;
+  }
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--line);
+  }
+  .section-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--cyan-soft);
+  }
+  .section-title svg { width: 15px; height: 15px; stroke: var(--cyan); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .section-count {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .cmd-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(335px, 1fr));
+    gap: 12px;
+  }
+
+  /* Command Card */
+  .cmd-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--cyan);
+    border-radius: var(--radius);
+    padding: 14px 15px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    transition: border-color 0.16s, transform 0.16s, background 0.16s, box-shadow 0.16s;
+  }
+  .cmd-card[data-badge="fast"] { border-left-color: var(--green); }
+  .cmd-card[data-badge="smart"] { border-left-color: var(--amber); }
+  .cmd-card[data-badge="ai"] { border-left-color: var(--purple); }
+  .cmd-card[data-badge="offline"] { border-left-color: var(--cyan); }
+  .cmd-card:hover {
+    background: var(--panel-hover);
+    border-color: var(--line-strong);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  }
+
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .voice-phrase {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .voice-phrase .ph {
+    color: var(--cyan);
+    background: rgba(56, 189, 248, 0.1);
+    padding: 0 4px;
+    border-radius: 4px;
+    font-weight: 600;
+  }
+  mark {
+    background: rgba(251, 191, 36, 0.28);
+    color: #fef08a;
+    border-radius: 3px;
+    padding: 0 2px;
+  }
+
+  .card-badges {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .badge-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+  .badge-tag.fast { background: var(--green-bg); color: var(--green); }
+  .badge-tag.smart { background: var(--amber-bg); color: var(--amber); }
+  .badge-tag.ai { background: var(--purple-bg); color: var(--purple); }
+  .badge-tag.offline { background: var(--cyan-bg); color: var(--cyan); }
+
+  .pin-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    opacity: 0.55;
+    transition: all 0.14s;
+  }
+  .cmd-card:hover .pin-btn, .pin-btn.pinned { opacity: 1; }
+  .pin-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--amber); }
+  .pin-btn.pinned { color: var(--amber); }
+  .pin-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; }
+  .pin-btn.pinned svg { fill: currentColor; }
+
+  .card-desc {
+    color: var(--text-2);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .card-variations {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .var-chip {
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid var(--line);
+    padding: 3px 8px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    color: var(--cyan-soft);
+    transition: all 0.14s;
+    text-align: left;
+  }
+  .var-chip:hover {
+    background: var(--cyan-bg);
+    border-color: rgba(56, 189, 248, 0.45);
+    color: var(--text);
+  }
+
+  .card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    margin-top: auto;
+    padding-top: 9px;
+    border-top: 1px solid rgba(148, 197, 240, 0.07);
+  }
+  .act-btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.14s;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--text-2);
+  }
+  .act-btn:hover { color: var(--text); border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
+  .act-btn.run {
+    background: var(--cyan-bg);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: var(--cyan-soft);
+  }
+  .act-btn.run:hover {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--cyan);
+    color: #fff;
+  }
+  .act-btn:disabled { opacity: 0.55; cursor: wait; }
+
+  /* ── Custom Modal (replaces window.prompt) ── */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 7, 13, 0.72);
+    backdrop-filter: blur(8px);
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    z-index: 900;
+  }
+  .modal-card {
+    width: min(460px, 100%);
+    background: #0f1826;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.15);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal-title {
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--cyan-soft);
+    text-transform: uppercase;
+  }
+  .modal-preview {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(56, 189, 248, 0.07);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    color: var(--text);
+    word-break: break-word;
+  }
+  .modal-input {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 9px;
+    background: #09101a;
+    border: 1px solid var(--line-strong);
+    color: var(--text);
+    font-size: 13.5px;
+  }
+  .modal-input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16); }
+  .modal-acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .btn-primary {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 8px;
+    background: var(--cyan);
+    color: #04131e;
+    font-weight: 700;
+    font-size: 12.5px;
+  }
+  .btn-primary:hover { background: var(--cyan-soft); }
+  .btn-ghost {
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--text-2);
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  .btn-ghost:hover { color: var(--text); border-color: var(--line-strong); }
+
+  /* ── Empty State & Toast ── */
+  .empty-state {
+    padding: 52px 24px;
+    text-align: center;
+    color: var(--muted);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius);
+    background: rgba(13, 21, 33, 0.45);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .empty-state b { color: var(--text); font-size: 15px; }
+
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 22px;
+    max-width: min(92vw, 440px);
+    padding: 11px 16px;
+    background: #101b2c;
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 16px var(--cyan-glow);
+    transform: translateY(50px);
+    opacity: 0;
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s;
+    pointer-events: none;
+    z-index: 1000;
+  }
+  .toast.show { transform: translateY(0); opacity: 1; }
+
+  /* ── Responsive (Mobile HUD / Narrow Window) ── */
+  @media (max-width: 860px) {
+    body { overflow: auto; }
+    .shell { height: auto; min-height: 100vh; }
+    .topbar { flex-wrap: wrap; padding: 12px 14px; gap: 10px; position: sticky; top: 0; }
+    .search-wrap { order: 3; flex: 1 1 100%; max-width: 100%; }
+    .top-right { gap: 6px; }
+    .seg-group { order: 4; width: 100%; justify-content: space-between; }
+    .seg-btn { flex: 1; text-align: center; }
+    .close-win-btn, .kbd { display: none; }
+    .workspace { grid-template-columns: 1fr; overflow: visible; }
+    .sidebar {
+      border-right: none;
+      border-bottom: 1px solid var(--line);
+      padding: 10px 12px;
+      gap: 0;
+    }
+    .side-label, .side-divider, .tips-box { display: none; }
+    .cat-nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; gap: 6px; }
+    .cat-btn { width: auto; flex-shrink: 0; padding: 7px 11px; background: var(--surface); border-color: var(--line); }
+    .content { padding: 14px 14px 42px; overflow: visible; }
+    .cmd-grid { grid-template-columns: 1fr; }
+    .act-btn { height: 34px; padding: 0 13px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <a href="/" class="back-link" id="backMobile" aria-label="Kembali ke HUD HP">← HUD</a>
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+      </div>
+      <div class="brand-text">
+        <h1>Daftar Perintah Digidaw</h1>
+        <div class="brand-sub"><span class="dot-live"></span> 283 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
+      </div>
+    </div>
+
+    <div class="search-wrap">
+      <span class="search-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="M20 20l-3.8-3.8"/></svg></span>
+      <input type="text" id="searchInput" class="search-input" placeholder="Cari perintah: ruang kerja, antigravity, kipas, lampu, pdf…" autocomplete="off" aria-label="Cari perintah">
+      <div class="search-right">
+        <button type="button" class="clear-btn" id="clearSearch" hidden aria-label="Hapus pencarian">✕</button>
+        <span class="kbd" id="slashHint">/</span>
+      </div>
+    </div>
+
+    <div class="top-right">
+      <div class="seg-group" id="modeFilter" role="tablist" aria-label="Filter tipe respon">
+        <button type="button" class="seg-btn active" data-mode="all">Semua</button>
+        <button type="button" class="seg-btn" data-mode="fast">Instan</button>
+        <button type="button" class="seg-btn" data-mode="smart">Cerdas</button>
+        <button type="button" class="seg-btn" data-mode="ai">AI</button>
+      </div>
+      <div class="stat-pill" id="totalPill">…</div>
+      <button type="button" class="close-win-btn" id="closeWinBtn" title="Tutup jendela (Esc)" aria-label="Tutup jendela">
+        <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="side-label">Kategori</div>
+      <nav class="cat-nav" id="catNav" aria-label="Kategori perintah">
+        <button class="cat-btn active" data-cat="all"><span class="cat-ico" data-ico="all"></span><span class="cat-label">Semua Perintah</span><span class="cat-num" data-count="all">0</span></button>
+        <button class="cat-btn" data-cat="pinned"><span class="cat-ico" data-ico="star"></span><span class="cat-label">Favorit Saya</span><span class="cat-num" data-count="pinned">0</span></button>
+        <div class="side-divider"></div>
+        <button class="cat-btn" data-cat="core"><span class="cat-ico" data-ico="core"></span><span class="cat-label">Inti &amp; Suara</span><span class="cat-num" data-count="core">0</span></button>
+        <button class="cat-btn" data-cat="desktop"><span class="cat-ico" data-ico="desktop"></span><span class="cat-label">Hyprland, Ruang Kerja &amp; Layar</span><span class="cat-num" data-count="desktop">0</span></button>
+        <button class="cat-btn" data-cat="agents"><span class="cat-ico" data-ico="agents"></span><span class="cat-label">Agen Koding &amp; Proyek</span><span class="cat-num" data-count="agents">0</span></button>
+        <button class="cat-btn" data-cat="auto"><span class="cat-ico" data-ico="auto"></span><span class="cat-label">Otomasi &amp; Rutinitas</span><span class="cat-num" data-count="auto">0</span></button>
+        <button class="cat-btn" data-cat="media"><span class="cat-ico" data-ico="media"></span><span class="cat-label">Musik &amp; Audio</span><span class="cat-num" data-count="media">0</span></button>
+        <button class="cat-btn" data-cat="time"><span class="cat-ico" data-ico="time"></span><span class="cat-label">Timer &amp; Alarm</span><span class="cat-num" data-count="time">0</span></button>
+        <button class="cat-btn" data-cat="notes"><span class="cat-ico" data-ico="notes"></span><span class="cat-label">Catatan, Memori &amp; File</span><span class="cat-num" data-count="notes">0</span></button>
+        <button class="cat-btn" data-cat="agenda"><span class="cat-ico" data-ico="agenda"></span><span class="cat-label">Agenda &amp; Kuliah</span><span class="cat-num" data-count="agenda">0</span></button>
+        <button class="cat-btn" data-cat="msg"><span class="cat-ico" data-ico="msg"></span><span class="cat-label">WhatsApp &amp; Notifikasi</span><span class="cat-num" data-count="msg">0</span></button>
+        <button class="cat-btn" data-cat="lamp"><span class="cat-ico" data-ico="lamp"></span><span class="cat-label">Smart Lampu</span><span class="cat-num" data-count="lamp">0</span></button>
+        <button class="cat-btn" data-cat="sys"><span class="cat-ico" data-ico="sys"></span><span class="cat-label">Laptop, Arch &amp; Keamanan</span><span class="cat-num" data-count="sys">0</span></button>
+        <button class="cat-btn" data-cat="info"><span class="cat-ico" data-ico="info"></span><span class="cat-label">Internet, Riset &amp; Cuaca</span><span class="cat-num" data-count="info">0</span></button>
+        <button class="cat-btn" data-cat="ai"><span class="cat-ico" data-ico="ai"></span><span class="cat-label">AI, Gambar &amp; Dokumen</span><span class="cat-num" data-count="ai">0</span></button>
+      </nav>
+
+      <div class="tips-box">
+        <div class="tips-head">Tips Cepat</div>
+        <div class="tip-row"><code>Digidaw, …</code><span>panggil sebelum perintah</span></div>
+        <div class="tip-row"><code>Ctrl+Alt+D</code><span>bicara cepat / menyela</span></div>
+        <div class="tip-row"><code>Cukup / Stop</code><span>potong suara Digidaw</span></div>
+        <div class="tip-row"><code>Mode senyap</code><span>diam sampai <code>Digidaw, aktif</code></span></div>
+      </div>
+    </aside>
+
+    <section class="content" id="contentPane">
+      <div class="quick-strip" id="quickStrip">
+        <button type="button" class="quick-pill" data-quick="status sistem">
+          <div class="qp-meta"><b>Status Sistem</b><span>CPU, suhu, RAM &amp; baterai</span></div>
+          <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+        </button>
+        <button type="button" class="quick-pill" data-quick="daftar ruang kerja">
+          <div class="qp-meta"><b>Ruang Kerja Hyprland</b><span>Lihat snapshot tersimpan</span></div>
+          <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+        </button>
+        <button type="button" class="quick-pill" data-quick="status agen">
+          <div class="qp-meta"><b>Agen Koding Terminal</b><span>Cek progres agy / Claude</span></div>
+          <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+        </button>
+        <button type="button" class="quick-pill" data-quick="buka terminal">
+          <div class="qp-meta"><b>Buka Terminal Floating</b><span>Langsung di tengah layar</span></div>
+          <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+        </button>
+      </div>
+
+      <main id="cmdList"></main>
+    </section>
+  </div>
+</div>
+
+<!-- In-app Parameter Modal -->
+<div class="modal-backdrop" id="paramModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <form class="modal-card" id="paramForm">
+    <div class="modal-title" id="modalTitle">Isi Parameter Perintah</div>
+    <div class="modal-preview" id="modalPreview"></div>
+    <input type="text" class="modal-input" id="modalInput" autocomplete="off" required>
+    <div class="modal-acts">
+      <button type="button" class="btn-ghost" id="modalCancel">Batal</button>
+      <button type="submit" class="btn-primary">Jalankan Sekarang</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const TOKEN = "__DIGIDAW_TOKEN__";
+const IS_MOBILE_HUD = TOKEN.includes("DIGIDAW_TOKEN");
+if (IS_MOBILE_HUD) {
+  document.getElementById("backMobile").classList.add("visible");
+  const closeBtn = document.getElementById("closeWinBtn");
+  if (closeBtn) closeBtn.hidden = true;
+}
+
+const ICONS = {
+  all: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>',
+  core: '<svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>',
+  desktop: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>',
+  agents: '<svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  auto: '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  media: '<svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  time: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+  notes: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  agenda: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+  msg: '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  lamp: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>',
+  sys: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 3a14 14 0 0 1 4 9 14 14 0 0 1-4 9 14 14 0 0 1-4-9 14 14 0 0 1 4-9z"/></svg>',
+  ai: '<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 10.5l-5 3.8 1.9 6.2L12 16.8l-4.9 3.7 1.9-6.2-5-3.8 6.1-1.7z"/></svg>'
+};
+
+document.querySelectorAll("[data-ico]").forEach(el => {
+  el.innerHTML = ICONS[el.dataset.ico] || ICONS.all;
+});
+
+const DATABASE = [
+  // ─────────────────────── 1. CORE, SUARA & KEHADIRAN ───────────────────────
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Digidaw, saya ingin tidur / saya akan tidur", run: "saya ingin tidur",
+    desc: "Paket Tidur Cerdas: mencatat jam mulai tidur, cek alarm & jadwal besok, matikan lampu kamar dan layar laptop, lalu istirahat senyap tanpa gangguan. Musik pengantar tidur tetap berputar dan berhenti halus sendiri setelah 1 jam.",
+    variations: ["saya mau tidur", "saya akan tidur", "mau tidur dulu", "waktunya tidur", "mode tidur"],
+    badge: "smart", badgeLabel: "Asisten"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Digidaw, saya bangun", run: "saya bangun",
+    desc: "Paket Bangun Cerdas: menghitung otomatis berapa lama Anda tidur (jam mulai hingga bangun), hentikan alarm, nyalakan layar & lampu hangat pagi, sampaikan pantauan yang selesai semalam, cuaca, dan agenda hari ini.",
+    variations: ["saya sudah bangun", "aku sudah bangun", "selamat pagi", "bangun pagi", "mode bangun"],
+    badge: "smart", badgeLabel: "Asisten"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "berapa lama saya tidur semalam", run: "berapa lama saya tidur semalam",
+    desc: "Menanyakan durasi tidur terakhir (jam mulai hingga jam bangun) beserta rata-rata waktu tidur dari catatan otomatis Digidaw.",
+    variations: ["tadi malam saya tidur berapa jam", "durasi tidur saya", "jam berapa saya tidur semalam"],
+    badge: "fast", badgeLabel: "Durasi"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Digidaw, mode senyap", run: "mode senyap",
+    desc: "Mengunci pendengaran Digidaw secara ketat agar film, musik, atau obrolan ruangan sama sekali tidak memicu respons sampai Anda memanggil 'Digidaw, aktif'.",
+    variations: ["mode diam", "istirahat dulu", "jangan dengarkan", "diam dulu"],
+    badge: "fast", badgeLabel: "Instan"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Digidaw, aktif", run: "aktif",
+    desc: "Mengaktifkan kembali Digidaw dari Mode Senyap maupun dari Mode Siaga Awal saat laptop baru menyala.",
+    variations: ["Digidaw, dengarkan lagi", "Digidaw, mode on", "Digidaw, bangun"],
+    badge: "fast", badgeLabel: "Bangun"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Digidaw, istirahat 30 menit", run: "istirahat 30 menit",
+    desc: "Mode senyap berwaktu otomatis; Digidaw diam selama durasi tersebut lalu kembali aktif sendiri.",
+    variations: ["mode senyap 1 jam", "jangan dengarkan 15 menit"],
+    badge: "fast", badgeLabel: "Timer"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Cukup / Stop", run: "cukup",
+    desc: "Menyela ucapan Digidaw seketika saat ia sedang berbicara (Barge-in pembatal gema tanpa perlu menyebut nama).",
+    variations: ["stop", "berhenti", "sudah cukup"],
+    badge: "fast", badgeLabel: "Sela"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Terima kasih / Batal", run: "terima kasih",
+    desc: "'Terima kasih' menutup jendela percakapan lanjutan; 'Batal' membatalkan pertanyaan konfirmasi atau aksi yang menunggu.",
+    variations: ["makasih", "itu saja", "batal", "batalkan", "tidak jadi"],
+    badge: "fast", badgeLabel: "Kontrol"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "kembalikan yang tadi",
+    desc: "Undo cerdas: mengembalikan aksi terakhir ke keadaan semula (warna/kecerahan lampu, volume, layar, kipas, lagu, jendela, atau workspace).",
+    variations: ["balikin seperti semula", "batalkan perintah tadi", "urungkan"],
+    badge: "fast", badgeLabel: "Undo"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "ulangi / perintah terakhir apa", run: "ulangi",
+    desc: "Meminta Digidaw mengucapkan ulang jawaban terakhirnya atau menyebutkan perintah terakhir yang dijalankan.",
+    variations: ["tadi kamu bilang apa", "coba ulangi", "perintah terakhir apa"],
+    badge: "fast", badgeLabel: "Riwayat"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "terlalu terang / berisik / kipasnya berisik", run: "terlalu terang",
+    desc: "Penyesuaian peka tanpa angka: otomatis meredupkan lampu/layar, mengecilkan suara, atau memelankan kipas. Sebut 'layarnya' atau 'lampunya' bila maksudnya yang satunya.",
+    variations: ["silau banget", "gelap banget", "suaranya kekecilan", "kipasnya kurang kencang"],
+    badge: "smart", badgeLabel: "Peka"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "aku pergi dulu / aku sudah pulang", run: "tadi saya pergi berapa lama",
+    desc: "Saat pergi: musik dijeda, lampu & layar dimatikan, notifikasi ditahan, dan diingatkan bawa payung jika akan hujan. Saat pulang: dipulihkan & dirangkumkan pesan selama pergi.",
+    variations: ["aku berangkat kuliah", "mau keluar sebentar", "aku balik", "tadi saya pergi berapa lama"],
+    badge: "smart", badgeLabel: "Kehadiran"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "latih suara panggilan saya",
+    desc: "Melatih dan memperbarui detektor akustik suara khas Anda saat memanggil 'Digidaw', atau menyegarkan adaptasi otomatisnya.",
+    variations: ["perbarui model panggilan", "segarkan deteksi panggilan", "lupakan latihan panggilan"],
+    badge: "smart", badgeLabel: "Suara"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "tampilkan HUD / tutup HUD", run: "tampilkan HUD",
+    desc: "Membuka jendela Holographic HUD Desktop di depan layar, menjadikan HUD layar penuh, atau menyembunyikannya.",
+    variations: ["buka sistem", "HUD full screen", "sembunyikan HUD"],
+    badge: "fast", badgeLabel: "HUD"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "alamat HUD HP / QR HUD HP", run: "QR HUD HP",
+    desc: "Menampilkan kode QR dan alamat HTTPS lokal agar Anda bisa mengendalikan Digidaw, melihat layar PC, dan bicara hands-free dari HP.",
+    variations: ["buka Digidaw di HP", "sambungkan HP ke Digidaw"],
+    badge: "fast", badgeLabel: "Mobile"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "daftar perintah / tutup daftar perintah", run: "daftar perintah",
+    desc: "Membuka atau menutup jendela panduan interaktif floating Daftar Perintah Digidaw ini.",
+    variations: ["buka daftar perintah", "panduan perintah", "kamu bisa apa"],
+    badge: "fast", badgeLabel: "Panduan"
+  },
+
+  // ─────────────────────── 2. HYPRLAND, RUANG KERJA & LAYAR ───────────────────────
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "simpan ruang kerja ini sebagai [nama]", run: "simpan ruang kerja ini sebagai [nama]",
+    desc: "Menyimpan snapshot lengkap Hyprland: seluruh aplikasi & workspace-nya, direktori terminal aktif, kecerahan layar, mode daya, dan RGB lampu keyboard.",
+    variations: ["simpan sesi kerja skripsi", "simpan ruang kerja ngoding", "simpan ruang kerja ini"],
+    badge: "fast", badgeLabel: "Snapshot"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "buka ruang kerja [nama] / jalankan sesi [nama]", run: "buka ruang kerja [nama]",
+    desc: "Memulihkan ruang kerja tersimpan secara aman: menata ulang jendela yang sudah ada ke workspace asalnya, membuka aplikasi yang belum jalan, serta memulihkan pengaturan laptop.",
+    variations: ["pulihkan sesi skripsi", "jalankan sesi tes", "pulihkan sesi", "ganti ruang kerja ke [nama]"],
+    badge: "fast", badgeLabel: "Pulihkan"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "kembalikan ruang kerja sebelumnya", run: "kembalikan ruang kerja sebelumnya",
+    desc: "Undo instan perpindahan ruang kerja: setiap kali Anda memulihkan sesi, layout sebelumnya dicadangkan otomatis supaya bisa dikembalikan kapan saja.",
+    variations: ["kembalikan sesi sebelumnya", "balikin ruang kerja tadi"],
+    badge: "fast", badgeLabel: "Undo WS"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "daftar ruang kerja / isi ruang kerja [nama]", run: "daftar ruang kerja",
+    desc: "Melihat daftar seluruh snapshot ruang kerja tersimpan, memeriksa aplikasi di dalamnya, atau menghapus ruang kerja lama dengan konfirmasi.",
+    variations: ["ruang kerja apa saja", "isi ruang kerja tes", "hapus ruang kerja tes"],
+    badge: "fast", badgeLabel: "Kelola WS"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "buka [aplikasi] / buka terminal", run: "buka terminal",
+    desc: "Membuka aplikasi (terminal terbuka floating & tengah layar seperti Agenda/Catatan), memfokuskan jika sudah jalan, atau membuka beberapa aplikasi sekaligus.",
+    variations: ["buka Firefox", "buka VS Code", "buka Firefox baru", "aplikasi apa yang berjalan"],
+    badge: "fast", badgeLabel: "Aplikasi"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "langsung tutup semua aplikasi",
+    desc: "Menutup semua jendela seketika tanpa menunggu konfirmasi ('langsung tutup semua aplikasi'), atau dengan konfirmasi aman ('tutup semua aplikasi').",
+    variations: ["tutup Firefox", "tutup semua kecuali Firefox", "tutup jendela yang lain"],
+    badge: "fast", badgeLabel: "Tutup"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "bagi layar Firefox dan Terminal",
+    desc: "Menyusun dua jendela berdampingan 50/50, menggeser posisi kiri/kanan, menukar letak jendela, atau merapikan tata letak Hyprland.",
+    variations: ["geser ke kanan", "tukar posisi jendela", "rapikan jendela", "kembali ke jendela tadi"],
+    badge: "fast", badgeLabel: "Hyprland"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "pindah ke workspace 2 / pindahkan ke workspace 3", run: "pindah ke workspace 2",
+    desc: "Berpindah antar workspace Hyprland, memindahkan jendela tertentu (termasuk pemutar musik), atau membuka aplikasi langsung di workspace tujuan.",
+    variations: ["buka Firefox di workspace 2", "pindahkan semua ke workspace 3", "workspace berikutnya"],
+    badge: "fast", badgeLabel: "Workspace"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "rangkum halaman ini",
+    desc: "Membaca dan merangkum isi artikel, halaman web, atau jendela yang sedang Anda lihat saat ini.",
+    variations: ["halaman apa ini", "jendela apa yang aktif", "baca teks yang diblok"],
+    badge: "ai", badgeLabel: "Konteks"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "pindah ke tab [nomor/nama] / tutup tab ini", run: "salin link ini",
+    desc: "Mengendalikan tab browser dengan suara: pindah tab, tutup tab, muat ulang, kembali ke halaman sebelumnya, buka hasil pencarian pertama, atau simpan/salin URL.",
+    variations: ["tutup tab ini", "halaman sebelumnya", "buka hasil pertama", "simpan link ini", "salin link ini"],
+    badge: "fast", badgeLabel: "Browser"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "klik [nama tombol] di layar",
+    desc: "Agen Visual Layar: mencari tombol/menu di layar menggunakan penglihatan AI lalu mengekliknya, atau mengeklik tepat di posisi kursor ('klik di sini').",
+    variations: ["klik tombol kirim di layar", "klik di sini", "klik kanan di sini"],
+    badge: "ai", badgeLabel: "Vision Klik"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "kerjakan di layar: [instruksi tugas]",
+    desc: "Menugaskan agen pengendali layar otonom untuk menyelesaikan alur multi-langkah di GUI; bisa dijeda ('hentikan tugas layar') atau dilanjutkan.",
+    variations: ["hentikan tugas layar", "lanjutkan tugas layar"],
+    badge: "ai", badgeLabel: "Screen Agent"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "ambil screenshot / rekam layar", run: "ambil screenshot",
+    desc: "Mengambil tangkapan layar penuh (grim + clipboard), membuka/menutup hasil screenshot terakhir, atau merekam video layar desktop.",
+    variations: ["buka hasil screenshot", "tutup hasil screenshot", "mulai rekam layar", "stop rekam layar"],
+    badge: "fast", badgeLabel: "Tangkap"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "kecerahan layar 60 persen / matikan layar", run: "kecerahan berapa",
+    desc: "Mengatur kecerahan layar laptop (brightnessctl), mematikan/menyalakan panel layar untuk hemat daya, atau mengganti tema desktop gelap/terang.",
+    variations: ["naikkan kecerahan", "nyalakan layar", "mode gelap", "mode terang"],
+    badge: "fast", badgeLabel: "Layar"
+  },
+
+  // ─────────────────────── 3. AGEN KODING & PROYEK DEV ───────────────────────
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "status agen",
+    desc: "Mengecek status real-time seluruh agen koding di terminal (Antigravity / agy, Claude Code, Gemini CLI, Codex, Aider, OpenCode, Goose): sedang bekerja berapa lama atau sudah selesai di workspace mana.",
+    variations: ["apakah Antigravity sudah selesai", "Claude lagi ngapain", "status Antigravity", "progres agen koding"],
+    badge: "fast", badgeLabel: "Agen CLI"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "pindah ke terminal Antigravity",
+    desc: "Melompat langsung ke workspace dan memfokuskan jendela terminal tempat agen koding berjalan. Mendukung spesifikasi workspace atau nama proyek bila ada lebih dari satu terminal.",
+    variations: ["buka terminal Antigravity", "pindah ke Antigravity workspace 5", "fokus ke Antigravity digidaw", "buka terminal Claude"],
+    badge: "fast", badgeLabel: "Workspace"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "ringkas perubahan agen",
+    desc: "Membacakan ringkasan git status & file apa saja yang baru diubah oleh agen koding pada repositori proyek aktif.",
+    variations: ["apa saja yang diubah Antigravity", "file apa yang diedit agen", "cek perubahan git"],
+    badge: "fast", badgeLabel: "Git Diff"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "ketik ke Antigravity [instruksi]",
+    desc: "Menempelkan instruksi suara atau dari HP langsung ke terminal agen koding secara aman (dengan konfirmasi sebelum menekan Enter bila diminta).",
+    variations: ["ketik ke Antigravity jalankan pytest", "kirim ke Claude rapikan komponen login dan tekan enter"],
+    badge: "smart", badgeLabel: "Bridge"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "lanjutkan proyek terakhir",
+    desc: "Membuka terminal floating baru langsung di direktori proyek koding yang terakhir kali Anda kerjakan.",
+    variations: ["buka proyek koding terakhir", "buka terminal di folder [nama]"],
+    badge: "fast", badgeLabel: "Dev"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "kabari saya kalau Antigravity selesai",
+    desc: "Memasang pantauan khusus agen (selain deteksi otomatis Digidaw saat agen atau build panjang cargo/npm/pytest/yay/docker selesai di workspace latar).",
+    variations: ["kabari kalau Claude selesai", "beritahu kalau agen beres"],
+    badge: "smart", badgeLabel: "Notif"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "buat project [deskripsi aplikasi]",
+    desc: "Mode Brief Proyek: ceritakan aplikasi/web yang ingin dibangun dalam beberapa kalimat, ucapkan 'selesai', dan agen pembangun proyek akan merancang serta membuatnya untuk Anda.",
+    variations: ["buat project aplikasi kasir toko kopi", "bangun website portofolio modern"],
+    badge: "ai", badgeLabel: "Builder"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "perbaiki project terakhir [perubahan]",
+    desc: "Meminta agen pembangun merevisi, menambah fitur, atau memperbaiki tampilan pada proyek buatan sebelumnya.",
+    variations: ["ubah tampilan project terakhir jadi mode gelap", "tambahkan grafik di project tadi"],
+    badge: "ai", badgeLabel: "Iterasi"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "buka project terakhir / daftar project saya", run: "daftar project saya",
+    desc: "Membuka hasil proyek terakhir di browser, mengecek progres pembangunan proyek, menghentikan server proyek, atau melihat daftar seluruh proyek.",
+    variations: ["status pembuatan project", "batalkan pembuatan project", "hentikan project", "lokasi folder project"],
+    badge: "fast", badgeLabel: "Kelola"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "riwayat versi project / kembalikan versi project", run: "riwayat versi project",
+    desc: "Melihat catatan versi dari proyek yang dibangun Digidaw atau mengembalikannya ke versi sebelumnya jika revisi kurang cocok.",
+    variations: ["perubahan project terakhir", "restore versi project sebelumnya"],
+    badge: "fast", badgeLabel: "Versi"
+  },
+  {
+    cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
+    voice: "buka pengelola skrip / jalankan skrip [nama]", run: "buka pengelola skrip",
+    desc: "Membuka panel skrip otomatisasi lokal (~/myskrip), menjalankan skrip pilihan di jendela terminal floating, atau menutup jendela skrip.",
+    variations: ["jalankan skrip backup", "tutup jendela skrip"],
+    badge: "fast", badgeLabel: "Skrip"
+  },
+
+  // ─────────────────────── 4. OTOMASI, RUTINITAS & PANTAUAN ───────────────────────
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "kalau [kondisi] maka [aksi]", run: "daftar aturan otomatis",
+    desc: "Membuat aturan otomasi cerdas dengan kalimat biasa: pemicu baterai (< / > %), jam terjadwal, saat aplikasi dibuka, atau saat agen koding selesai.",
+    variations: [
+      "kalau baterai di bawah 25 persen mode hemat daya",
+      "setiap kali buka Discord pindahkan ke workspace 1",
+      "kalau Antigravity selesai lampu warna hijau"
+    ],
+    badge: "smart", badgeLabel: "Otomasi"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "setiap hari kerja jam 8 pagi jalankan mode fokus",
+    desc: "Menjadwalkan rutinitas atau perintah apapun agar berjalan otomatis setiap hari, hari kerja, atau akhir pekan pada jam tertentu.",
+    variations: ["setiap malam jam 10 lampu warna putih hangat", "setiap pagi jam 7 bacakan cuaca"],
+    badge: "smart", badgeLabel: "Jadwal"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "daftar aturan otomatis",
+    desc: "Melihat seluruh aturan otomatis yang aktif, menonaktifkan/mengaktifkan aturan tertentu, atau menghapusnya.",
+    variations: ["aturan otomatis saya apa saja", "matikan aturan otomatis discord", "aktifkan aturan otomatis baterai", "hapus semua aturan otomatis"],
+    badge: "fast", badgeLabel: "Kelola"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "mode fokus / mode santai / mode kerja", run: "rutinitas saya apa saja",
+    desc: "Menjalankan paket rutinitas beruntun (mengatur workspace, membuka aplikasi & tab web paralel cepat, mengatur lampu, musik, dan timer Pomodoro).",
+    variations: ["mode kuliah", "mode pesta", "jalankan rutinitas pagi", "rutinitas saya apa saja"],
+    badge: "smart", badgeLabel: "Rutinitas"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "buat rutinitas [nama]",
+    desc: "Mengajari Digidaw rutinitas baru langkah demi langkah hanya lewat suara, atau menghapus rutinitas lama.",
+    variations: ["buat rutinitas ngoding malam", "hapus rutinitas pesta"],
+    badge: "smart", badgeLabel: "Ajari"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "lampu seperti biasa / apa kebiasaanku", run: "apa kebiasaanku",
+    desc: "Digidaw mempelajari pola harian & urutan kebiasaan Anda secara otomatis; jalankan pola jam ini atau minta rekomendasi rutinitas dari kebiasaan.",
+    variations: ["musik seperti biasa", "seperti biasa saja", "saran rutinitas baru", "apa yang kamu lakukan otomatis", "jangan lakukan itu otomatis"],
+    badge: "smart", badgeLabel: "Adaptif"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "kabari saya kalau baterai 80 persen",
+    desc: "Memasang penjaga satu kali: baterai mencapai angka tertentu, unduhan selesai, koneksi internet pulih, situs kembali online, atau pesan dari seseorang masuk.",
+    variations: ["kabari kalau download selesai", "kabari kalau pesan dari Budi masuk", "kabari kalau internet nyambung lagi"],
+    badge: "smart", badgeLabel: "Pantau"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "daftar pantauan / batalkan pantauan", run: "daftar pantauan",
+    desc: "Melihat apa saja kondisi yang sedang dipantau Digidaw di latar belakang atau membatalkannya.",
+    variations: ["apa yang sedang kamu pantau", "batalkan semua pantauan"],
+    badge: "fast", badgeLabel: "Pantau"
+  },
+
+  // ─────────────────────── 5. MUSIK, MEDIA & AUDIO ───────────────────────
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "putar lagu [judul / artis]",
+    desc: "Memutar lagu atau playlist dari YouTube (atau Spotify) dengan kontrol MPRIS otomatis dan cache judul lagu favorit.",
+    variations: ["mainkan lagu Hindia", "putar lagu favorit", "putar di Spotify Arctic Monkeys"],
+    badge: "fast", badgeLabel: "YouTube"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "jeda musik / lanjutkan musik", run: "jeda musik",
+    desc: "Menjeda atau melanjutkan musik/video. Saat musik sedang berputar, kata tunggal 'pause', 'next', atau 'play' bahkan bisa diucapkan langsung tanpa memanggil 'Digidaw'.",
+    variations: ["pause", "play", "stop lagu", "lanjutkan lagu"],
+    badge: "fast", badgeLabel: "0.1s"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "lagu selanjutnya / lagu sebelumnya", run: "lagu selanjutnya",
+    desc: "Melompat ke lagu berikutnya di antrean atau kembali ke lagu sebelumnya.",
+    variations: ["next", "ganti musik lagi", "skip lagu", "sebelumnya lagi"],
+    badge: "fast", badgeLabel: "0.1s"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "maju 30 detik / mundur 10 detik", run: "maju 30 detik",
+    desc: "Melompat maju atau mundur sekian detik/menit, atau langsung menuju menit tertentu pada lagu/video.",
+    variations: ["skip 1 menit", "majukan musik 1 menit", "lompat ke menit 2"],
+    badge: "fast", badgeLabel: "Seek"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "ini lagu siapa / simpan lagu ini ke favorit", run: "ini lagu siapa",
+    desc: "Menanyakan judul & penyanyi lagu yang sedang berputar, atau menyimpannya ke koleksi lagu kesukaan Anda.",
+    variations: ["lagu apa ini", "aku suka lagu ini", "favoritkan lagu ini"],
+    badge: "fast", badgeLabel: "Info"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "matikan musik 45 menit lagi",
+    desc: "Memasang sleep timer khusus media agar pemutaran musik atau video berhenti otomatis setelah waktu yang ditentukan.",
+    variations: ["hentikan lagu 30 menit lagi", "sleep timer musik 1 jam"],
+    badge: "fast", badgeLabel: "Timer"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "pindahkan musik ke workspace 3 / tutup musik", run: "pindahkan musik ke workspace 3",
+    desc: "Memindahkan jendela pemutar musik YouTube/Spotify ke workspace tertentu tanpa mengganggu jendela lain, atau menutup pemutar musik.",
+    variations: ["taruh musik di workspace 4", "tutup pemutar musik"],
+    badge: "fast", badgeLabel: "Jendela"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "volume 40 / volume berapa", run: "volume berapa",
+    desc: "Mengatur volume utama sistem ke persentase tepat, menaikkan/menurunkan, membisukan, atau mengecek level saat ini.",
+    variations: ["kecilkan suara", "besarkan volume", "mute suara", "bunyikan suara"],
+    badge: "fast", badgeLabel: "Volume"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "volume Firefox 30 persen",
+    desc: "Mengatur volume aplikasi tertentu secara terpisah di PipeWire/PulseAudio tanpa mengubah volume aplikasi lain.",
+    variations: ["kecilkan volume Chrome", "volume Spotify 50 persen", "bisukan suara Discord"],
+    badge: "fast", badgeLabel: "Per-App"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "pindahkan suara ke bluetooth / speaker", run: "pindahkan suara ke speaker",
+    desc: "Mengalihkan perangkat keluaran audio aktif antara speaker laptop, headset/earbud Bluetooth, atau HDMI.",
+    variations: ["ganti output suara ke headset", "pakai speaker laptop"],
+    badge: "fast", badgeLabel: "Output"
+  },
+  {
+    cat: "media", catName: "Musik, Media & Audio",
+    voice: "bisukan mikrofon / nyalakan mikrofon", run: "status mikrofon",
+    desc: "Mematikan (mute) atau menyalakan kembali mikrofon input sistem saat rapat online.",
+    variations: ["mute mic", "unmute mikrofon"],
+    badge: "fast", badgeLabel: "Mic"
+  },
+
+  // ─────────────────────── 6. TIMER, ALARM & PENGINGAT ───────────────────────
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "timer 10 menit",
+    desc: "Memasang hitung mundur dengan nama opsional (misal memasak, istirahat, fokus).",
+    variations: ["timer setengah jam rebus telur", "timer 1 jam 15 menit"],
+    badge: "fast", badgeLabel: "Timer"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "sisa timer berapa / tambah 5 menit ke timer", run: "sisa timer berapa",
+    desc: "Mengecek sisa waktu seluruh timer & alarm aktif, atau memperpanjang timer yang sedang berjalan.",
+    variations: ["cek timer", "daftar alarm", "perpanjang timer 10 menit"],
+    badge: "fast", badgeLabel: "Cek"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "mulai stopwatch / hentikan stopwatch", run: "mulai stopwatch",
+    desc: "Menjalankan penghitung waktu maju (stopwatch), mengecek durasinya, atau meresetnya.",
+    variations: ["stopwatch berapa", "reset stopwatch"],
+    badge: "fast", badgeLabel: "Stopwatch"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "alarm jam 6 pagi",
+    desc: "Memasang alarm sekali bunyi atau berulang otomatis pada hari kerja / hari tertentu.",
+    variations: ["bangunkan saya jam 5.30", "alarm jam 7 setiap hari kerja", "batalkan alarm barusan"],
+    badge: "fast", badgeLabel: "Alarm"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "tunda alarm 5 menit / matikan alarm", run: "matikan alarm",
+    desc: "Menunda (snooze) alarm yang sedang berbunyi atau mematikan pengingat dan alarm sekaligus.",
+    variations: ["snooze 10 menit", "matikan pengingat dan alarm", "stop alarm"],
+    badge: "fast", badgeLabel: "Snooze"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "ingatkan saya 20 menit lagi untuk [tugas]",
+    desc: "Membuat pengingat suara tepat waktu (sekian menit lagi, jam tertentu hari ini, atau besok).",
+    variations: ["ingatkan jam 8 malam kumpul kelompok", "ingatkan besok jam 9 bayar tagihan"],
+    badge: "fast", badgeLabel: "Pengingat"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "batalkan semua timer / hapus semua alarm", run: "batalkan semua timer",
+    desc: "Menghapus timer tertentu, alarm pada jam tertentu, atau membersihkan semuanya.",
+    variations: ["hapus alarm jam 6", "batalkan timer"],
+    badge: "fast", badgeLabel: "Batal"
+  },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "jadikan lagu ini alarm / tes suara alarm", run: "tes suara alarm",
+    desc: "Menjadikan lagu YouTube yang sedang berputar (atau judul tertentu) sebagai nada dering alarm, menguji bunyinya, atau membuka pengaturan nada alarm.",
+    variations: ["jadikan lagu Hindia sebagai alarm", "pengaturan suara alarm"],
+    badge: "fast", badgeLabel: "Nada"
+  },
+
+  // ─────────────────────── 7. CATATAN, MEMORI & BERKAS ───────────────────────
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "buka catatan",
+    desc: "Membuka jendela floating aplikasi Catatan Digidaw untuk menulis, mencari, mengedit, dan menyimpan catatan secara live.",
+    variations: ["kelola catatan", "buka jendela catatan", "daftar catatan saya"],
+    badge: "fast", badgeLabel: "Jendela"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "catat [isi catatan]",
+    desc: "Menyimpan catatan baru seketika lewat suara atau menambahkan baris ke catatan terakhir.",
+    variations: ["catat beli kopi dan roti", "tambahkan ke catatan bawa charger", "buka catatan terakhir"],
+    badge: "fast", badgeLabel: "Tulis"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "baca catatan terakhir / hapus catatan terakhir", run: "baca catatan terakhir",
+    desc: "Membacakan isi catatan terakhir dengan suara atau menghapusnya (dengan konfirmasi aman).",
+    variations: ["catatan terakhir saya apa", "buang catatan terakhir"],
+    badge: "fast", badgeLabel: "Baca"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "ada deadline apa saja",
+    desc: "Memindai seluruh catatan Anda untuk menemukan tenggat tugas terdekat dan menghitung sisa harinya.",
+    variations: ["cek deadline", "cek tugas dari catatan"],
+    badge: "fast", badgeLabel: "Deadline"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "ingat bahwa [fakta penting]", run: "apa yang kamu ingat tentang saya",
+    desc: "Menyimpan preferensi atau fakta penting ke memori jangka panjang Digidaw agar selalu diingat di percakapan berikutnya.",
+    variations: ["ingat NIM saya 123456", "apa yang kamu ingat tentang saya", "lupakan yang barusan", "lupakan soal [topik]"],
+    badge: "smart", badgeLabel: "Memori"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "mulai dikte / ketik [teks]",
+    desc: "Mode Dikte mengubah seluruh ucapan Anda langsung menjadi ketikan di aplikasi aktif sampai Anda bilang 'selesai dikte'.",
+    variations: ["mode dikte", "ketik selamat pagi semuanya", "tekan ctrl shift t"],
+    badge: "fast", badgeLabel: "Dikte"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "salin teks di layar",
+    desc: "Menjalankan OCR pada area layar untuk mengekstrak teks dari gambar, video, atau PDF terkunci langsung ke clipboard.",
+    variations: ["ambil teks dari layar", "OCR layar"],
+    badge: "smart", badgeLabel: "OCR"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "riwayat clipboard / tempel yang sebelumnya", run: "riwayat clipboard",
+    desc: "Melihat daftar teks yang baru saja disalin, membacakan isi clipboard saat ini, atau menempelkan salinan nomor sebelumnya.",
+    variations: ["baca isi clipboard", "paste yang kedua tadi", "salin semua", "tempel"],
+    badge: "fast", badgeLabel: "Clipboard"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "cari file [nama] / buka folder Unduhan", run: "buka folder Unduhan",
+    desc: "Mencari berkas di laptop, membuka folder populer (Unduhan, Dokumen, Gambar, Proyek), membaca isi file teks, atau melihat daftar isi folder.",
+    variations: ["cari file laporan skripsi", "isi folder Dokumen apa saja", "buka file [nama]", "baca file README"],
+    badge: "fast", badgeLabel: "Berkas"
+  },
+  {
+    cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
+    voice: "buat folder [nama] / ganti nama file",
+    desc: "Membuat folder baru, menyalin, memindahkan, mengganti nama, atau menghapus file dengan pengaman konfirmasi.",
+    variations: ["pindahkan file A ke Dokumen", "salin file ini", "hapus file [nama]"],
+    badge: "fast", badgeLabel: "Kelola"
+  },
+
+  // ─────────────────────── 8. AGENDA, KULIAH & KALENDER ───────────────────────
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "buka agenda",
+    desc: "Membuka jendela floating Kalender & Agenda visual Digidaw lengkap dengan jadwal acara dan alarm.",
+    variations: ["tampilkan kalender", "lihat jadwal saya"],
+    badge: "fast", badgeLabel: "Jendela"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "jadwal kuliah hari ini / besok kuliah apa", run: "jadwal kuliah hari ini",
+    desc: "Membacakan jadwal kuliah mingguan beserta jam & ruangan; Digidaw juga otomatis mengingatkan 15 menit sebelum kelas dimulai (plus info hujan).",
+    variations: ["kuliah berikutnya apa", "hari Senin kuliah apa"],
+    badge: "fast", badgeLabel: "Kuliah"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "tambah agenda [acara & waktu]", run: "tambah agenda",
+    desc: "Menambahkan acara baru ke kalender agenda (langsung satu kalimat atau dipandu bertahap oleh Digidaw).",
+    variations: ["tambah jadwal besok jam 10 bimbingan", "catat agenda Jumat rapat himpunan"],
+    badge: "fast", badgeLabel: "Acara"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "agenda minggu ini / ada acara apa hari ini", run: "ada acara apa hari ini",
+    desc: "Mendengarkan rangkuman kegiatan hari ini, besok, atau sepekan ke depan.",
+    variations: ["jadwal saya besok", "agenda bulan ini"],
+    badge: "fast", badgeLabel: "Ringkasan"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "berapa hari lagi menuju Tahun Baru",
+    desc: "Menghitung sisa hari menuju tanggal tertentu atau hari besar nasional.",
+    variations: ["berapa hari lagi ke Lebaran", "hitung hari ke 17 Agustus"],
+    badge: "fast", badgeLabel: "Hitung"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "status Google Calendar / hubungkan Google Calendar", run: "status Google Calendar",
+    desc: "Menyinkronkan acara dua arah dengan akun Google Calendar Anda atau memeriksa status koneksinya.",
+    variations: ["sinkron Google Calendar", "putuskan Google Calendar"],
+    badge: "smart", badgeLabel: "GCal"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "rekap hari ini / screen time hari ini", run: "screen time hari ini",
+    desc: "Ringkasan produktivitas harian: durasi pemakaian laptop, aplikasi yang paling lama dipakai, serta jumlah perintah hari ini.",
+    variations: ["sudah berapa lama di depan layar", "laporan aktivitas hari ini"],
+    badge: "fast", badgeLabel: "Screen Time"
+  },
+
+  // ─────────────────────── 9. WHATSAPP & NOTIFIKASI ───────────────────────
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "baca pesan WhatsApp",
+    desc: "Membacakan pesan WhatsApp atau chat terbaru yang belum dibaca, serta membedakan panggilan telepon WhatsApp tak terjawab dari chat biasa.",
+    variations: ["apakah ada pesan masuk", "baca notifikasi terbaru", "ada telepon tidak terjawab?"],
+    badge: "smart", badgeLabel: "WhatsApp"
+  },
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "balas pesan [isi balasan]",
+    desc: "Membalas pesan WhatsApp yang baru dibacakan secara langsung menggunakan suara dengan konfirmasi aman sebelum dikirim.",
+    variations: ["balas ke dia oke sebentar lagi sampai", "jawab pesan tadi"],
+    badge: "ai", badgeLabel: "Balas"
+  },
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "kirim pesan WhatsApp ke [nama kontak]",
+    desc: "Membuat dan mengirim pesan WhatsApp baru ke kontak pilihan Anda lewat draf suara interaktif.",
+    variations: ["chat WhatsApp Ibu", "WA Andi tanya posisi di mana"],
+    badge: "ai", badgeLabel: "Kirim WA"
+  },
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "rangkum notifikasi / hapus semua notifikasi", run: "rangkum notifikasi",
+    desc: "Merangkum seluruh notifikasi aplikasi dan grup yang menumpuk dalam satu kalimat ringkas, atau membersihkan daftar notifikasi.",
+    variations: ["ringkas pesan masuk", "bersihkan notifikasi"],
+    badge: "fast", badgeLabel: "Ringkas"
+  },
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "aktifkan mode jangan ganggu / matikan jangan ganggu", run: "aktifkan mode jangan ganggu",
+    desc: "Menahan pengumuman pesan & pop-up notifikasi desktop saat Anda sedang fokus ngoding atau rapat.",
+    variations: ["nyalakan do not disturb", "matikan DND"],
+    badge: "fast", badgeLabel: "Fokus DND"
+  },
+
+  // ─────────────────────── 10. SMART HOME & LAMPU ───────────────────────
+  {
+    cat: "lamp", catName: "Smart Home & Lampu Pintar",
+    voice: "nyalakan lampu / matikan lampu", run: "status lampu",
+    desc: "Mengendalikan daya listrik lampu pintar Bardi/Tuya secara instan lewat jaringan lokal tanpa jeda cloud.",
+    variations: ["hidupkan lampu kamar", "lampu off", "status lampu"],
+    badge: "smart", badgeLabel: "0.05s"
+  },
+  {
+    cat: "lamp", catName: "Smart Home & Lampu Pintar",
+    voice: "lampu 50 persen / redupkan lampu", run: "lampu 50 persen",
+    desc: "Mengatur tingkat kecerahan lampu kamar ke persentase tertentu atau menaikkan/meredupkannya bertahap.",
+    variations: ["lampu lebih terang", "lampu lebih redup", "terangkan lampu"],
+    badge: "smart", badgeLabel: "Terang"
+  },
+  {
+    cat: "lamp", catName: "Smart Home & Lampu Pintar",
+    voice: "lampu warna merah / putih hangat", run: "lampu putih hangat",
+    desc: "Mengganti warna RGB atau temperatur warna putih lampu kamar.",
+    variations: ["lampu biru", "lampu toska", "lampu ungu", "lampu putih dingin"],
+    badge: "smart", badgeLabel: "Warna"
+  },
+  {
+    cat: "lamp", catName: "Smart Home & Lampu Pintar",
+    voice: "lampu mode santai / kerja / film", run: "lampu mode santai",
+    desc: "Mengaktifkan preset suasana pencahayaan (santai, baca, kerja, fokus, film, tidur, pesta, romantis).",
+    variations: ["suasana film", "lampu mode baca", "lampu mode fokus"],
+    badge: "smart", badgeLabel: "Suasana"
+  },
+  {
+    cat: "lamp", catName: "Smart Home & Lampu Pintar",
+    voice: "kapan matahari terbenam",
+    desc: "Mengecek jadwal matahari terbit & terbenam hari ini untuk otomatisasi lampu senja.",
+    variations: ["jam berapa magrib / senja", "matahari terbit jam berapa"],
+    badge: "fast", badgeLabel: "Senja"
+  },
+
+  // ─────────────────────── 11. LAPTOP, HARDWARE, KEAMANAN & SYSADMIN ───────────────────────
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "kipas 50 persen / kipas otomatis", run: "kipas otomatis",
+    desc: "Mengatur kecepatan putaran kipas pendingin laptop (persentase manual, mode otomatis, atau kecepatan maksimal).",
+    variations: ["naikkan kipas ke 80", "kipas 5 persen", "kipas maksimal"],
+    badge: "fast", badgeLabel: "Kipas"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "nyalakan lampu keyboard / matikan lampu keyboard", run: "nyalakan lampu keyboard",
+    desc: "Menyalakan, mematikan, atau mengatur tingkat terang lampu latar RGB keyboard laptop (acer-wmi).",
+    variations: ["lampu keyboard terang", "redupkan lampu keyboard"],
+    badge: "fast", badgeLabel: "Keyboard"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "nyalakan wifi / sambungkan bluetooth", run: "status jaringan",
+    desc: "Mengaktifkan/mematikan Wi-Fi & Bluetooth, menyambungkan ke jaringan Wi-Fi tertentu, atau menghubungkan perangkat Bluetooth.",
+    variations: ["matikan wifi", "sambungkan wifi rumah", "matikan bluetooth", "nyalakan bluetooth"],
+    badge: "fast", badgeLabel: "Koneksi"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "sisa baterai berapa / mode hemat daya", run: "sisa baterai berapa",
+    desc: "Mengecek persentase baterai & status cas, atau mengganti profil daya CPU (hemat daya, seimbang, performa).",
+    variations: ["mode performa", "mode daya seimbang", "apakah sedang dicas"],
+    badge: "fast", badgeLabel: "Daya"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "status sistem / suhu CPU berapa", run: "status sistem",
+    desc: "Memeriksa kesehatan CPU, suhu prosesor, pemakaian RAM, kartu grafis (GPU), serta durasi nyala (uptime) laptop.",
+    variations: ["status lengkap", "penggunaan RAM", "status GPU", "sudah nyala berapa lama"],
+    badge: "fast", badgeLabel: "Monitor"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "aplikasi apa yang berat / tutup aplikasi paling berat", run: "aplikasi apa yang berat",
+    desc: "Mendeteksi proses yang paling menguras CPU/RAM saat laptop terasa lambat dan menutupnya dengan aman.",
+    variations: ["cek beban sistem", "tutup aplikasi yang bikin lemot"],
+    badge: "fast", badgeLabel: "Optimasi"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "sisa penyimpanan / bersihkan file sampah", run: "sisa penyimpanan",
+    desc: "Mengecek sisa ruang SSD/disk, memeriksa isi tempat sampah, mengosongkan Trash, atau membersihkan cache sementara.",
+    variations: ["cek tempat sampah", "kosongkan tempat sampah", "pembersihan sistem"],
+    badge: "fast", badgeLabel: "Disk"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "analisis keamanan / cek virus", run: "analisis keamanan",
+    desc: "Audit keamanan Arch Linux menyeluruh: firewall, port terbuka, proses mencurigakan, unit startup yatim, aplikasi akses jarak jauh, dan file berisiko, lengkap dengan laporan HTML.",
+    variations: ["buka laporan keamanan terakhir", "scan file ini", "tutup aplikasi remote access", "bersihkan startup yatim"],
+    badge: "smart", badgeLabel: "Keamanan"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "analisis sistem / diagnosa sistem", run: "diagnosa sistem",
+    desc: "Menjalankan diagnostik mendalam kesehatan OS (journalctl), layanan Digidaw, metrik respons suara ('laporan kinerja' & 'laporan mutu'), atau menjelaskan error terakhir.",
+    variations: ["buka laporan analisis sistem", "laporan kinerja", "laporan mutu", "jelaskan error terakhir"],
+    badge: "smart", badgeLabel: "Diagnosa"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "port apa yang terbuka / port 8080 dipakai siapa", run: "port apa yang terbuka",
+    desc: "Alat sysadmin cepat: mengecek port jaringan yang sedang listening, proses pemilik port tertentu, atau mengontrol service systemd.",
+    variations: ["status service bluetooth", "restart service docker"],
+    badge: "fast", badgeLabel: "Sysadmin"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "cek update / update sistem di terminal", run: "cek update",
+    desc: "Memeriksa jumlah pembaruan paket Arch Linux / AUR yang tersedia atau menjalankan upgrade sistem & paket AUR secara transparan di terminal.",
+    variations: ["update AUR", "status update", "perbarui sistem"],
+    badge: "fast", badgeLabel: "Pacman"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "jalankan perintah [shell] / restart Digidaw", run: "restart Digidaw",
+    desc: "Menjalankan perintah bash/root dengan konfirmasi keselamatan, mengunci layar, menidurkan/mematikan PC, membatalkan shutdown, atau me-restart layanan Digidaw.",
+    variations: ["kunci layar", "tidurkan laptop", "matikan laptop", "batalkan shutdown", "mulai ulang Digidaw"],
+    badge: "fast", badgeLabel: "Kontrol"
+  },
+
+  // ─────────────────────── 12. INTERNET, RISET WEB, CUACA & PASAR ───────────────────────
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "cuaca hari ini / apakah besok hujan", run: "cuaca hari ini",
+    desc: "Prakiraan cuaca lengkap: suhu saat ini, kelembapan, angin, dan jam potensi turunnya hujan.",
+    variations: ["cuaca nanti malam", "prakiraan cuaca minggu ini"],
+    badge: "fast", badgeLabel: "Cuaca"
+  },
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "cari di Google [topik] / buka [situs]",
+    desc: "Membuka situs web populer (GitHub, YouTube, ChatGPT, Gmail, dll.) atau mencari langsung di Google maupun YouTube.",
+    variations: ["buka GitHub", "cari di YouTube tutorial Hyprland", "googling resep nasi goreng"],
+    badge: "fast", badgeLabel: "Web"
+  },
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "riset tentang [topik] / bandingkan [A dan B]",
+    desc: "Agen Riset Web: menelusuri beberapa sumber internet sekaligus, menyusun sintesis terverifikasi, membacakan rincian, dan membuka tautan sumbernya.",
+    variations: ["cari tahu mendalam soal Wayland", "baca rincian hasil riset", "buka sumber pertama", "jelajahi web ke [tugas]"],
+    badge: "ai", badgeLabel: "Riset Web"
+  },
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "berita terkini / tambah topik berita [topik]", run: "berita terkini",
+    desc: "Mendengarkan rangkuman berita utama hari ini, rincian berita tertentu, atau mengatur topik berita favorit untuk briefing pagi.",
+    variations: ["rincian berita tadi", "tambah topik berita AI", "hapus topik berita politik", "topik berita saya apa saja"],
+    badge: "ai", badgeLabel: "Berita"
+  },
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "tes kecepatan internet",
+    desc: "Mengukur kecepatan unduh, unggah, ping jaringan, serta menampilkan informasi alamat IP lokal/publik.",
+    variations: ["IP saya berapa", "info jaringan"],
+    badge: "fast", badgeLabel: "Speedtest"
+  },
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "harga Bitcoin / kurs dolar / harga emas / IHSG", run: "kurs dolar hari ini",
+    desc: "Data pasar instan langsung dari sumber tanpa jeda pencarian: kripto, konversi mata uang ke Rupiah, emas Antam/dunia, dan indeks IHSG.",
+    variations: ["150 dolar berapa rupiah", "harga Ethereum", "harga emas hari ini", "IHSG hari ini"],
+    badge: "fast", badgeLabel: "Pasar"
+  },
+  {
+    cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
+    voice: "jam berapa di Tokyo / berapa 125 kali 48", run: "jam berapa sekarang di Tokyo",
+    desc: "Mengecek waktu dunia di berbagai kota/negara serta menghitung matematika cepat dengan suara.",
+    variations: ["waktu London sekarang", "jam berapa sekarang", "tanggal berapa hari ini"],
+    badge: "fast", badgeLabel: "Fakta Cepat"
+  },
+
+  // ─────────────────────── 13. AI KREATIF, GAMBAR & DOKUMEN ───────────────────────
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "buat gambar [deskripsi visual]",
+    desc: "Menghasilkan ilustrasi atau gambar baru dengan model AI, memantau progresnya, dan langsung membukanya di layar.",
+    variations: ["buat gambar pemandangan kota futuristik malam hari", "buka hasil buatan tadi", "status pembuatan"],
+    badge: "ai", badgeLabel: "Gambar AI"
+  },
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "buat dokumen PDF / Word / Excel / PowerPoint [topik]",
+    desc: "Menyusun dokumen rapi siap pakai (.pdf, .docx, .xlsx, .pptx, .md) lengkap dengan struktur isi sesuai permintaan Anda.",
+    variations: ["buat file PDF ringkasan materi jaringan komputer", "buat tabel Excel anggaran bulanan", "buat presentasi PowerPoint keamanan siber"],
+    badge: "ai", badgeLabel: "Dokumen"
+  },
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "rangkum dokumen ini / simpan hasil analisis",
+    desc: "Membaca dan menganalisis dokumen PDF, Word, Excel, atau kode yang terbuka, menjawab pertanyaan isinya, dan menyimpan rangkumannya.",
+    variations: ["apa kesimpulan PDF ini", "simpan hasil analisis dokumen"],
+    badge: "ai", badgeLabel: "RAG / Doc"
+  },
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "tanya pengetahuan, sains, atau diskusi koding", run: "kamu bisa apa",
+    desc: "Otak Hibrida (Ollama lokal cepat + Gemini Cloud): menjawab pertanyaan umum, arsitektur kode, terjemahan, hingga ide kreatif.",
+    variations: ["jelaskan cara kerja WebRTC", "apa bedanya proses dan thread", "bilang halo"],
+    badge: "ai", badgeLabel: "Hybrid AI"
+  },
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "aduh capek banget / akhirnya tugasku selesai", run: "aduh capek banget",
+    desc: "Pendamping emosional & obrolan hidup: merespons rasa lelah, ngantuk, lapar, kesal, gugup, mager, maupun kabar gembira secara empatik dan kontekstual sesuai waktu, cuaca, serta aktivitas Anda.",
+    variations: ["ngantuk banget nih", "akhirnya bugnya ketemu", "temani saya begadang", "semangati saya", "ceritakan lelucon", "masih di sana nggak"],
+    badge: "smart", badgeLabel: "Hidup"
+  }
+];
+
+const PIN_KEY = "digidaw_pinned_cmds_v1";
+const loadPins = () => {
+  try { return new Set(JSON.parse(localStorage.getItem(PIN_KEY) || "[]")); }
+  catch { return new Set(); }
+};
+const savePins = (set) => {
+  try { localStorage.setItem(PIN_KEY, JSON.stringify([...set])); } catch {}
+};
+
+const cmdList = document.getElementById("cmdList");
+const searchInput = document.getElementById("searchInput");
+const clearSearch = document.getElementById("clearSearch");
+const slashHint = document.getElementById("slashHint");
+const totalPill = document.getElementById("totalPill");
+const catNav = document.getElementById("catNav");
+const modeFilter = document.getElementById("modeFilter");
+const quickStrip = document.getElementById("quickStrip");
+const contentPane = document.getElementById("contentPane");
+const toast = document.getElementById("toast");
+
+const paramModal = document.getElementById("paramModal");
+const paramForm = document.getElementById("paramForm");
+const modalTitle = document.getElementById("modalTitle");
+const modalPreview = document.getElementById("modalPreview");
+const modalInput = document.getElementById("modalInput");
+const modalCancel = document.getElementById("modalCancel");
+
+let pinned = loadPins();
+let activeCat = "all";
+let activeMode = "all";
+let toastTimer = null;
+let pendingModal = null;
+
+function esc(str) {
+  return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function highlight(str, query) {
+  let out = esc(str).replace(/\[([^\]]+)\]/g, '<span class="ph">[$1]</span>');
+  if (!query) return out;
+  const safeQ = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  try {
+    out = out.replace(new RegExp(`(${safeQ})(?![^<]*>)`, "gi"), "<mark>$1</mark>");
+  } catch {}
+  return out;
+}
+
+function showToast(text) {
+  if (toastTimer) clearTimeout(toastTimer);
+  toast.textContent = text;
+  toast.classList.add("show");
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
+}
+
+function copyText(text) {
+  const clean = text.split(" / ")[0].replace(/^Digidaw,\s*/i, "").trim();
+  navigator.clipboard.writeText(clean).then(() => {
+    showToast(`✓ Disalin: "${clean}"`);
+  }).catch(() => {
+    showToast("Gagal menyalin ke clipboard");
+  });
+}
+
+async function sendCommandText(text, btn) {
+  if (!text) return;
+  if (btn) btn.disabled = true;
+  showToast(`⚡ Menjalankan: "${text}"…`);
+  try {
+    const headers = { "Content-Type": "application/json", "X-Digidaw": "1" };
+    if (!IS_MOBILE_HUD) headers["X-Digidaw-Token"] = TOKEN;
+    const res = await fetch("/api/command", {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify({ text })
+    });
+    if (res.status === 401 && IS_MOBILE_HUD) {
+      window.location.href = "/";
+      return;
+    }
+    const data = await res.json();
+    if (data.ok || typeof data.reply === "string") {
+      showToast(data.reply ? `✓ ${data.reply.slice(0, 110)}` : `✓ Perintah "${text}" dikirim!`);
+    } else {
+      showToast("Gagal mengirim perintah.");
+    }
+  } catch {
+    showToast("Tidak dapat menghubungi server Digidaw.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openParamModal(template, placeholder, btn) {
+  pendingModal = { template, btn };
+  modalTitle.textContent = `Isi ${placeholder}`;
+  modalInput.placeholder = `Ketik ${placeholder}…`;
+  modalInput.value = "";
+  modalPreview.textContent = template;
+  paramModal.hidden = false;
+  setTimeout(() => modalInput.focus(), 20);
+}
+
+function closeParamModal() {
+  paramModal.hidden = true;
+  pendingModal = null;
+}
+
+modalInput.addEventListener("input", () => {
+  if (!pendingModal) return;
+  const val = modalInput.value.trim();
+  modalPreview.textContent = val
+    ? pendingModal.template.replace(/\[[^\]]+\]/, val)
+    : pendingModal.template;
+});
+modalCancel.addEventListener("click", closeParamModal);
+paramModal.addEventListener("click", (e) => { if (e.target === paramModal) closeParamModal(); });
+paramForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!pendingModal) return;
+  const val = modalInput.value.trim();
+  if (!val) return;
+  const cmd = pendingModal.template.replace(/\[[^\]]+\]/, val).replace(/\s+/g, " ").trim();
+  const btn = pendingModal.btn;
+  closeParamModal();
+  sendCommandText(cmd, btn);
+});
+
+function runItem(item, btn) {
+  const base = (item.run || item.voice.split(" / ")[0]).replace(/^Digidaw,\s*/i, "").trim();
+  const match = base.match(/\[([^\]]+)\]/);
+  if (match) {
+    openParamModal(base, match[1], btn);
+    return;
+  }
+  sendCommandText(base, btn);
+}
+
+function matchesQueryAndMode(item, query) {
+  if (activeMode !== "all" && item.badge !== activeMode) return false;
+  if (!query) return true;
+  return item.voice.toLowerCase().includes(query) ||
+         item.desc.toLowerCase().includes(query) ||
+         (item.variations || []).some(v => v.toLowerCase().includes(query)) ||
+         item.catName.toLowerCase().includes(query) ||
+         (item.badgeLabel || "").toLowerCase().includes(query);
+}
+
+function updateSidebarCounts(query) {
+  const pool = DATABASE.filter(i => matchesQueryAndMode(i, query));
+  const counts = { all: pool.length, pinned: 0 };
+  pool.forEach(i => {
+    counts[i.cat] = (counts[i.cat] || 0) + 1;
+    if (pinned.has(i.voice)) counts.pinned += 1;
+  });
+  document.querySelectorAll("[data-count]").forEach(el => {
+    const key = el.dataset.count;
+    el.textContent = String(counts[key] || 0);
+  });
+}
+
+function render() {
+  const query = searchInput.value.trim().toLowerCase();
+  clearSearch.hidden = !query;
+  slashHint.hidden = !!query;
+  quickStrip.hidden = !(activeCat === "all" && activeMode === "all" && !query);
+
+  updateSidebarCounts(query);
+
+  const filtered = DATABASE.filter(item => {
+    if (!matchesQueryAndMode(item, query)) return false;
+    if (activeCat === "all") return true;
+    if (activeCat === "pinned") return pinned.has(item.voice);
+    return item.cat === activeCat;
+  });
+
+  totalPill.textContent = `${filtered.length} / ${DATABASE.length}`;
+  cmdList.textContent = "";
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const heading = document.createElement("b");
+    const sub = document.createElement("span");
+    if (activeCat === "pinned" && !query) {
+      heading.textContent = "Belum ada perintah favorit";
+      sub.textContent = "Klik ikon bintang (★) di pojok kartu perintah mana saja untuk menyematkannya ke sini.";
+    } else {
+      heading.textContent = `Tidak ditemukan perintah untuk "${searchInput.value.trim() || activeMode}"`;
+      sub.textContent = "Coba kata kunci lain seperti: ruang kerja, terminal, antigravity, otomasi, kipas, lampu, pdf.";
+    }
+    empty.append(heading, sub);
+    cmdList.appendChild(empty);
+    return;
+  }
+
+  const categories = [...new Set(filtered.map(i => i.cat))];
+
+  categories.forEach((catKey, secIdx) => {
+    const items = filtered.filter(i => i.cat === catKey);
+    const catName = items[0].catName;
+
+    const sec = document.createElement("section");
+    sec.className = secIdx >= 2 ? "section-wrap deferred" : "section-wrap";
+
+    const header = document.createElement("div");
+    header.className = "section-header";
+    header.innerHTML = `<div class="section-title">${ICONS[catKey] || ICONS.all}<span>${esc(catName)}</span></div><div class="section-count">${items.length} perintah</div>`;
+
+    const grid = document.createElement("div");
+    grid.className = "cmd-grid";
+
+    items.forEach(item => {
+      const isPinned = pinned.has(item.voice);
+      const card = document.createElement("article");
+      card.className = "cmd-card";
+      card.dataset.badge = item.badge;
+
+      const top = document.createElement("div");
+      top.className = "card-top";
+      const phrase = document.createElement("div");
+      phrase.className = "voice-phrase";
+      phrase.innerHTML = highlight(item.voice, query);
+
+      const badges = document.createElement("div");
+      badges.className = "card-badges";
+      const tag = document.createElement("span");
+      tag.className = `badge-tag ${item.badge}`;
+      tag.textContent = item.badgeLabel;
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = `pin-btn${isPinned ? " pinned" : ""}`;
+      pinBtn.title = isPinned ? "Hapus dari favorit" : "Sematkan ke favorit";
+      pinBtn.setAttribute("aria-label", pinBtn.title);
+      pinBtn.innerHTML = ICONS.star;
+      pinBtn.addEventListener("click", () => {
+        if (pinned.has(item.voice)) {
+          pinned.delete(item.voice);
+          showToast("Dihapus dari Favorit");
+        } else {
+          pinned.add(item.voice);
+          showToast("★ Disematkan ke Favorit");
+        }
+        savePins(pinned);
+        render();
+      });
+      badges.append(tag, pinBtn);
+      top.append(phrase, badges);
+
+      const desc = document.createElement("div");
+      desc.className = "card-desc";
+      desc.innerHTML = highlight(item.desc, query);
+
+      card.append(top, desc);
+
+      if (item.variations && item.variations.length) {
+        const vars = document.createElement("div");
+        vars.className = "card-variations";
+        item.variations.forEach(v => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "var-chip";
+          chip.title = `Klik untuk menyalin "${v}"`;
+          chip.innerHTML = highlight(v, query);
+          chip.addEventListener("click", () => copyText(v));
+          vars.appendChild(chip);
+        });
+        card.appendChild(vars);
+      }
+
+      const acts = document.createElement("div");
+      acts.className = "card-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "act-btn";
+      copyBtn.title = "Salin perintah";
+      copyBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Salin';
+      copyBtn.addEventListener("click", () => copyText(item.voice));
+
+      const runBtn = document.createElement("button");
+      runBtn.type = "button";
+      runBtn.className = "act-btn run";
+      runBtn.title = "Jalankan langsung di Digidaw";
+      runBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Jalankan';
+      runBtn.addEventListener("click", () => runItem(item, runBtn));
+
+      acts.append(copyBtn, runBtn);
+      card.appendChild(acts);
+      grid.appendChild(card);
+    });
+
+    sec.append(header, grid);
+    cmdList.appendChild(sec);
+  });
+}
+
+searchInput.addEventListener("input", render);
+clearSearch.addEventListener("click", () => { searchInput.value = ""; render(); searchInput.focus(); });
+
+catNav.addEventListener("click", (e) => {
+  const btn = e.target.closest(".cat-btn");
+  if (!btn) return;
+  catNav.querySelectorAll(".cat-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  activeCat = btn.dataset.cat;
+  render();
+  contentPane.scrollTop = 0;
+});
+
+modeFilter.addEventListener("click", (e) => {
+  const btn = e.target.closest(".seg-btn");
+  if (!btn) return;
+  modeFilter.querySelectorAll(".seg-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  activeMode = btn.dataset.mode;
+  render();
+});
+
+quickStrip.addEventListener("click", (e) => {
+  const pill = e.target.closest(".quick-pill");
+  if (!pill) return;
+  sendCommandText(pill.dataset.quick, pill);
+});
+
+document.getElementById("closeWinBtn")?.addEventListener("click", () => window.close());
+
+window.addEventListener("keydown", (e) => {
+  if (!paramModal.hidden) {
+    if (e.key === "Escape") closeParamModal();
+    return;
+  }
+  if (e.key === "/" && document.activeElement !== searchInput) {
+    e.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  } else if (e.key === "Escape") {
+    if (searchInput.value) {
+      searchInput.value = "";
+      render();
+    } else if (!IS_MOBILE_HUD) {
+      window.close();
+    }
+  }
+});
+
+render();
+</script>
+</body>
+</html>

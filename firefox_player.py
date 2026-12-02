@@ -232,8 +232,9 @@ def launch(url: str) -> dict:
     if not available():
         raise RuntimeError("Firefox tidak ditemukan")
     _write_prefs()
-    subprocess.Popen(["firefox", f"--remote-debugging-port={_port()}", "-profile", str(PROFILE_DIR), "-no-remote",
-                      "--name", APP_ID, "--class", APP_ID, "--new-window", url], **oscompat.detached())
+    subprocess.Popen(oscompat.scope_cmd([
+        "firefox", f"--remote-debugging-port={_port()}", "-profile", str(PROFILE_DIR), "-no-remote",
+        "--name", APP_ID, "--class", APP_ID, "--new-window", url]), **oscompat.detached())
     for _ in range(80):                  # up to ~20 s for a cold start
         time.sleep(0.25)
         _alive_cache[0] = 0.0

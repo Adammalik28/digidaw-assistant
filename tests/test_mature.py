@@ -65,13 +65,13 @@ def test_alarm_keeps_laptop_awake():
     sysadmin.updating = lambda: False            # (the machine this runs on may really be updating)
     try:
         alarms.next_ring = lambda hours=24: {"kind": "alarm", "due": time.time() + 7 * 3600}
-        reply = sc._do_power_linux("sleep")
+        reply = sc._do_power("sleep")
         assert "tidak saya tidurkan" in reply and "alarm pukul" in reply, reply
         time.sleep(4.5)
         assert ["systemctl", "suspend"] not in ran and any("dpms" in a for a in ran), ran
         alarms.next_ring = lambda hours=24: None
         ran.clear()
-        assert "sleep" in sc._do_power_linux("sleep")
+        assert "sleep" in sc._do_power("sleep")
         time.sleep(2.5)
         assert ["systemctl", "suspend"] in ran
     finally:

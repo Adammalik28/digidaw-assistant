@@ -1,7 +1,7 @@
 """
 Linux desktop integration for Digidaw (Arch Linux + Hyprland on Wayland, PipeWire audio).
 
-Everything Windows did through user32 / pycaw / SMTC / the Start Menu is done here with standard tools:
+Desktop primitives provided via standard Arch Linux / Wayland tools:
   windows ........ hyprctl (clients, focuswindow, closewindow, sendshortcut, a hidden "minimized" workspace)
   volume ......... wpctl (PipeWire), pactl as fallback; per-app ducking through pactl sink-inputs
   media sessions . playerctl (MPRIS: Spotify, Firefox, Chrome, mpv, VLC, ...)
@@ -12,12 +12,14 @@ Everything Windows did through user32 / pycaw / SMTC / the Start Menu is done he
 Every function fails softly (returns False / "" / []) when a tool is missing.
 """
 import io
+import math
+import mimetypes
 import os
 import re
 import json
-import math
 import shlex
 import shutil
+import socket
 import struct
 import hashlib
 import threading
@@ -96,7 +98,8 @@ def spawn(args: list[str], cwd: str | None = None) -> bool:
         if dispatch("exec", f"[workspace {workspace} silent] {line}"):
             return True
     try:
-        subprocess.Popen(args, cwd=cwd, **options)
+        import oscompat
+        subprocess.Popen(oscompat.scope_cmd(args), cwd=cwd, **options)
         return True
     except OSError:
         return False
@@ -112,7 +115,36 @@ def hyprland() -> bool:
     return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and bool(shutil.which("hyprctl"))
 
 
+_REAL_OUT = out
+
+
+def _hypr_socket_path() -> str | None:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        return None
+    for root in (os.environ.get("XDG_RUNTIME_DIR"), f"/run/user/{os.getuid()}", "/tmp"):
+        if root:
+            cand = f"{root}/hypr/{sig}/.socket.sock"
+            if os.path.exists(cand):
+                return cand
+    return None
+
+
 def _hypr_json(what: str):
+    if out is _REAL_OUT:
+        sock_path = _hypr_socket_path()
+        if sock_path:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(1.0)
+                    s.connect(sock_path)
+                    s.sendall(f"j/{what}".encode())
+                    chunks = []
+                    while chunk := s.recv(65536):
+                        chunks.append(chunk)
+                return json.loads(b"".join(chunks).decode("utf-8", errors="replace") or "null")
+            except (OSError, ValueError):
+                pass
     try:
         return json.loads(out(["hyprctl", "-j", what]) or "null")
     except ValueError:
@@ -272,6 +304,14 @@ def maximize(address: str) -> bool:
     return dispatch("fullscreenstate", "1 1")   # maximized: keeps bars and gaps
 
 
+def fullscreen(address: str) -> bool:
+    focus(address)
+    w = window_exists(address)
+    if w and w["fullscreen"] == 2:
+        return True
+    return dispatch("fullscreenstate", "2 2")   # true fullscreen: covers the whole screen
+
+
 def restore(address: str) -> bool:
     focus(address)
     w = window_exists(address)
@@ -332,7 +372,7 @@ _HYPR_KEYS = {"enter": "Return", "return": "Return", "esc": "Escape", "escape": 
 
 
 def send_keys(keys: list[str], address: str = "") -> bool:
-    """Press a shortcut (pyautogui-style names: 'ctrl', 'shift', 'w', 'pagedown', 'f5') in a window
+    """Press a shortcut (key names: 'ctrl', 'shift', 'w', 'pagedown', 'f5') in a window
     (default: the active one). Hyprland delivers it straight to that window."""
     keys = [k.strip().lower() for k in keys if k.strip()]
     if not keys or keys[-1] in _HYPR_MODS:       # empty or a lone modifier
@@ -346,13 +386,37 @@ def send_keys(keys: list[str], address: str = "") -> bool:
 # ───────────────────────────── clipboard ─────────────────────────────
 
 def clipboard_get(primary: bool = False) -> str:
-    r = run(["wl-paste", "--no-newline", *(["--primary"] if primary else [])], timeout=2)
-    return r.stdout if r and r.returncode == 0 else ""
+    """The text on the clipboard; "" when it holds something else. (A copied picture is bytes that are no text: typing from the phone
+    failed three times with a UnicodeDecodeError on 13 Nov, the screenshot it had just taken being on the clipboard.)"""
+    try:
+        r = subprocess.run(["wl-paste", "--no-newline", *(["--primary"] if primary else [])], capture_output=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if r.returncode != 0:
+        return ""
+    try:
+        return r.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
+def clipboard_image() -> bytes:
+    """The picture on the clipboard as PNG, b"" when there is none: so that it can be put back after the clipboard was borrowed."""
+    try:
+        kinds = subprocess.run(["wl-paste", "--list-types"], capture_output=True, timeout=2)
+        if kinds.returncode != 0 or b"image/png" not in kinds.stdout:
+            return b""
+        r = subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=3)
+        return r.stdout if r.returncode == 0 else b""
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
 
 
 def clipboard_set(text: str) -> bool:
     try:
-        subprocess.run(["wl-copy"], input=text, text=True, timeout=3, check=True)
+        import oscompat
+        subprocess.run(oscompat.scope_cmd(["wl-copy"]), input=text, text=True, timeout=3, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except (OSError, subprocess.SubprocessError):
         return False
@@ -360,7 +424,9 @@ def clipboard_set(text: str) -> bool:
 
 def clipboard_set_image(png: bytes) -> bool:
     try:
-        subprocess.run(["wl-copy", "--type", "image/png"], input=png, timeout=3, check=True)
+        import oscompat
+        subprocess.run(oscompat.scope_cmd(["wl-copy", "--type", "image/png"]), input=png, timeout=3, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except (OSError, subprocess.SubprocessError):
         return False
@@ -567,12 +633,16 @@ def play_audio(path: str) -> subprocess.Popen | None:
         return play_file(path, wait=False)
 
 
+_tone_sounds: dict = {}
+
+
 def _tone_file(tones: list[tuple[int, int]]) -> Path:
-    key = hashlib.md5(repr(tones).encode()).hexdigest()[:10]
+    rate = 48000
+    key = hashlib.md5(f"{rate}:{tones!r}".encode()).hexdigest()[:10]
     path = config.AUDIO_DIR / f"tone_{key}.wav"
     if path.exists():
         return path
-    rate, frames = 44100, bytearray()
+    frames = bytearray()
     for freq, ms in tones:
         n = int(rate * ms / 1000)
         fade = max(1, min(n // 6, int(rate * 0.006)))        # no clicks at the edges
@@ -587,25 +657,31 @@ def _tone_file(tones: list[tuple[int, int]]) -> Path:
     return path
 
 
-def play_tones(tones: list[tuple[int, int]]):
-    """Short beeps (winsound.Beep on Windows). Played through Digidaw's own audio stream (the one its voice uses)
-    when it is open, so the beeps are always exactly as loud as Digidaw's voice."""
+def play_tones(tones: list[tuple[int, int]], wait: bool = False):
+    """Short beeps played through Digidaw's own audio stream (the one its voice uses)
+    when it is open, cached in memory at 48 kHz so chimes/acks fire instantly without disk I/O or blocking sleep."""
     try:
         path = _tone_file(tones)
     except OSError:
         return
     try:
         import pygame
-        if pygame.mixer.get_init():
-            sound = pygame.mixer.Sound(str(path))
+        init = pygame.mixer.get_init()
+        if init:
+            cache_key = (init, tuple(tones))
+            sound = _tone_sounds.get(cache_key)
+            if sound is None:
+                sound = pygame.mixer.Sound(str(path))
+                _tone_sounds[cache_key] = sound
             channel = pygame.mixer.find_channel()          # a free channel: never cuts Digidaw's voice
             if channel:
                 channel.play(sound)
-                time.sleep(sound.get_length())
+                if wait:
+                    time.sleep(sound.get_length())
                 return
     except Exception:
         pass
-    play_file(str(path))
+    play_file(str(path), wait=wait)
 
 
 def sound_for(kind: str) -> str | None:
@@ -617,7 +693,7 @@ def sound_for(kind: str) -> str | None:
 
 
 class LoopingSound:
-    """An alarm sound repeated until stop() (winsound SND_LOOP)."""
+    """An alarm sound repeated until stop()."""
 
     def __init__(self, path: str | None, fallback: str | None = None):
         self._stop = threading.Event()
@@ -647,7 +723,7 @@ class LoopingSound:
 
 # ───────────────────────────── media sessions (MPRIS) ─────────────────────────────
 
-PLAYING, PAUSED, STOPPED = 4, 5, 2          # same numbers media.py uses for Windows' SMTC
+PLAYING, PAUSED, STOPPED = 4, 5, 2          # playback state constants used by media.py
 _STATUS = {"Playing": PLAYING, "Paused": PAUSED, "Stopped": STOPPED}
 # Chat apps register a media session for voice notes / calls; WasIstLos (WhatsApp) even reports "Playing"
 # all the time. They are never what "putar / pause / lagu berikutnya" means, so they are left out.
@@ -682,6 +758,37 @@ def media_sessions(timeout: float = 3.0) -> list[dict] | None:
 def media_action(instance: str, action: str) -> bool:
     op = {"pause": "pause", "play": "play", "toggle": "play-pause", "next": "next", "previous": "previous"}[action]
     r = run(["playerctl", "--player", instance, op], timeout=3)
+    return bool(r and r.returncode == 0)
+
+
+def media_can_go(instance: str, action: str = "next") -> bool | None:
+    """Does this player have a next / previous track? None when it can't be told. A YouTube tab in an ordinary browser says no: "next" was
+    accepted, nothing changed, and Digidaw said "Lagu berikutnya" (11 Nov)."""
+    prop = "CanGoNext" if action == "next" else "CanGoPrevious"
+    r = run(["busctl", "--user", "get-property", f"org.mpris.MediaPlayer2.{instance}", "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", prop], timeout=3)
+    if not r or r.returncode != 0:
+        return None
+    return (r.stdout or "").strip().endswith("true")
+
+
+def media_url(instance: str) -> str:
+    r = run(["playerctl", "--player", instance, "metadata", "xesam:url"], timeout=3)
+    return (r.stdout or "").strip() if r and r.returncode == 0 else ""
+
+
+def media_seek(seconds: float) -> bool:
+    """Jump forward (+) or back (-) in whatever is playing, in any MPRIS player, never a chat app. False when nothing could be moved."""
+    ignored = ",".join(sorted({line.split(".instance")[0] for line in out(["playerctl", "--list-all"]).splitlines()
+                               if NOT_MEDIA.search(line)}))
+    r = run(["playerctl", *(["--ignore-player", ignored] if ignored else []), "position", f"{abs(seconds):g}{'+' if seconds >= 0 else '-'}"], timeout=3)
+    return bool(r and r.returncode == 0)
+
+
+def media_set_position(seconds: float) -> bool:
+    """Jump to an absolute position (in seconds) in any active MPRIS media player, ignoring chat apps."""
+    ignored = ",".join(sorted({line.split(".instance")[0] for line in out(["playerctl", "--list-all"]).splitlines()
+                               if NOT_MEDIA.search(line)}))
+    r = run(["playerctl", *(["--ignore-player", ignored] if ignored else []), "position", f"{max(0.0, float(seconds)):g}"], timeout=3)
     return bool(r and r.returncode == 0)
 
 
@@ -752,7 +859,7 @@ def _parse_desktop(path: Path) -> dict | None:
 
 
 def desktop_apps() -> list[dict]:
-    """Apps in the application menu (the Start Menu list on Windows). The user's own entries win."""
+    """Apps in the XDG application menu (.desktop entries). The user's own entries win."""
     apps, ids = [], set()
     for folder in _application_dirs():
         for path in sorted(folder.rglob("*.desktop")):
@@ -780,7 +887,7 @@ def launch_app(app: dict) -> bool:
         # until the timeout (and then the app was started a second time)
         try:
             import oscompat
-            r = subprocess.run(["gio", "launch", app["Path"]], timeout=5, start_new_session=True,
+            r = subprocess.run(oscompat.scope_cmd(["gio", "launch", app["Path"]]), timeout=5, start_new_session=True,
                                env=oscompat.user_env(), **QUIET)
             if r.returncode == 0:
                 return True
@@ -837,6 +944,34 @@ def open_text_editor(path: str) -> bool:
     return spawn([editor, path]) if editor else spawn(["xdg-open", path])
 
 
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif", ".heic", ".tiff", ".tif", ".jxl"})
+IMAGE_VIEWERS = ("loupe", "imv", "swayimg", "feh", "ristretto", "eog", "gwenview", "viewnior", "nsxiv", "sxiv", "nomacs", "pqiv")
+_BROWSER_HANDLER_RE = re.compile(r"brave|chrome|chromium|firefox|edge|opera|vivaldi|zen", re.IGNORECASE)
+
+
+def image_viewer() -> str | None:
+    return which_first(*IMAGE_VIEWERS)
+
+
+def is_image_path(path: str) -> bool:
+    text = (path or "").strip()
+    if not text or re.match(r"^(?!file://)[a-z][a-z0-9+.-]*://", text, re.IGNORECASE):
+        return False
+    clean = text[7:] if text.lower().startswith("file://") else text
+    return Path(clean).suffix.lower() in IMAGE_EXTENSIONS
+
+
+def open_image(path: str) -> bool:
+    """Open a local image in an image viewer, avoiding web browsers when XDG lacks a dedicated default."""
+    target = path[7:] if path.lower().startswith("file://") else path
+    mime = mimetypes.guess_type(target)[0] or "image/png"
+    handler = out(["xdg-mime", "query", "default", mime])
+    if handler and not _BROWSER_HANDLER_RE.search(handler):
+        return spawn(["xdg-open", path])
+    viewer = image_viewer()
+    return spawn([viewer, target]) if viewer else spawn(["xdg-open", path])
+
+
 TERMINALS = ("kitty", "alacritty", "foot", "wezterm", "ghostty", "konsole", "gnome-terminal", "xfce4-terminal", "xterm")
 
 
@@ -845,15 +980,26 @@ def terminal() -> str | None:
     return which_first(term.split()[0] if term else "", *TERMINALS)
 
 
-def terminal_argv(cwd: str, command: str = "", title: str = "") -> list[str] | None:
+def floating_size(max_w: int = 1120, max_h: int = 760, ratio: float = 0.80) -> tuple[int, int]:
+    """Compute centered floating window dimensions proportional to the focused Hyprland monitor."""
+    monitor = next((m for m in _hypr_json("monitors") or [] if m.get("focused")), None)
+    if not monitor:
+        return max_w, max_h
+    scale = monitor.get("scale") or 1
+    w = int(min(max_w, (monitor.get("width") or max_w) / scale * ratio))
+    h = int(min(max_h, (monitor.get("height") or max_h) / scale * ratio))
+    return max(640, w), max(440, h)
+
+
+def terminal_argv(cwd: str, command: str = "", title: str = "", program: str = "") -> list[str] | None:
     """A terminal window in `cwd`, optionally running `command` and staying open afterwards."""
-    term = terminal()
+    term = (shutil.which(program) if program else None) or terminal()
     if not term:
         return None
     shell = os.environ.get("SHELL", "/bin/bash")
     inner = [shell, "-c", f"{command}; exec {shlex.quote(shell)}"] if command else [shell]
     name = os.path.basename(term)
-    title = title or "Digidaw"
+    title = title or "terminal"
     if name == "kitty":
         return [term, "--title", title, "--directory", cwd, *inner]
     if name == "alacritty":
@@ -873,9 +1019,18 @@ def terminal_argv(cwd: str, command: str = "", title: str = "") -> list[str] | N
     return [term, "-T", title, "-e", *inner]
 
 
-def open_terminal(cwd: str) -> bool:
-    argv = terminal_argv(cwd)
-    return bool(argv) and spawn(argv, cwd=cwd)
+def open_terminal(cwd: str = "", command: str = "", title: str = "", program: str = "", floating: bool = True) -> bool:
+    """Open a terminal window; floats & centers on Hyprland by default (like Agenda/Catatan)."""
+    cwd = cwd or str(Path.home())
+    argv = terminal_argv(cwd, command=command, title=title, program=program)
+    if not argv:
+        return False
+    if floating and not opening_quietly() and shutil.which("hyprctl"):
+        w, h = floating_size(1100, 740, 0.80)
+        cmd_str = " ".join(shlex.quote(a) for a in argv)
+        if dispatch("exec", f"[float;size {w} {h};center] {cmd_str}"):
+            return True
+    return spawn(argv, cwd=cwd)
 
 
 # ───────────────────────────── trash ─────────────────────────────
