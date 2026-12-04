@@ -23,6 +23,8 @@ run_one() {
     mkdir -p "$work" "$tmp"
     local out rc
     out=$(env -u DIGIDAW_NO_CONSOLE \
+        NO_PROXY=127.0.0.1,localhost \
+        no_proxy=127.0.0.1,localhost \
         SDL_AUDIODRIVER=dummy \
         OMP_NUM_THREADS=2 \
         DIGIDAW_RUNTIME_DIR="$work/runtime" \

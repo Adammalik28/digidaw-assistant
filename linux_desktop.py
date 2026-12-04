@@ -665,6 +665,11 @@ def play_tones(tones: list[tuple[int, int]], wait: bool = False):
     except OSError:
         return
     try:
+        import sys as _sys
+        _tts_mod = _sys.modules.get("tts")
+        if _tts_mod is not None and hasattr(_tts_mod, "tts_engine"):
+            _tts_mod.tts_engine._init_mixer()
+            _tts_mod.tts_engine.last_activity = time.time()
         import pygame
         init = pygame.mixer.get_init()
         if init:

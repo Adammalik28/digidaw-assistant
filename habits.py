@@ -5,6 +5,7 @@
 - aliases .... "bukan itu, maksud saya hotspot" after "buka ho" teaches ho -> hotspot; from then on the misheard
                word is replaced before the command is understood. A few known mishearings are built in.
 """
+import atexit
 import json
 import re
 import threading
@@ -29,7 +30,22 @@ BUILTIN_ALIASES = {
     "buka file mana": "buka file manager", "tutup file mana": "tutup file manager", "file menejer": "file manager",
     "tutup tuner": "tutup thunar", "buka tuner": "buka thunar", "tutup semua tuner": "tutup thunar",
     "lampu kamera": "lampu ke merah",
+    "word press": "workspace", "worps": "workspace", "warspace": "workspace",
 }
+SAVE_DEBOUNCE_SECONDS = 8.0
+
+# Pre-compiled phonetic normalizers for recurring Indonesian STT mishearings (Google + local Whisper)
+_WORKSPACE_NUM_RE = re.compile(
+    r"\b(?:word|work|wor|war)\s*(?:ps|pes|space|spes|press|pres|eks|teks)\s*(\d{1,2})\b",
+    re.IGNORECASE,
+)
+_TINDAKAN_WS_RE = re.compile(r"\btindakan\s+(.{1,40}?)\s+ke\s+workspace\b", re.IGNORECASE)
+_PERINGKAT_CTRL_RE = re.compile(r"\bperingkat(?=\s+(?:kecerahan|volume|suara|layar|kipas)\b)", re.IGNORECASE)
+_KE_ORDINAL_CTRL_RE = re.compile(
+    r"(\b(?:kecerahan|layar|volume|suara|kipas)\b[^.!?]{0,25}?)\bke-(\d{1,3})\b",
+    re.IGNORECASE,
+)
+_HAPUS_SANDI_RE = re.compile(r"^((?:digidaw[\s,]+)?(?:tolong\s+|coba\s+)?hapus\s+)sandi\s+(.{3,60})$", re.IGNORECASE)
 TRACKED = {"open_application": ("app", "name"), "open_website": ("web", "site"), "play_youtube": ("music", "query"),
            "open_many": ("app", "names")}
 
@@ -39,6 +55,9 @@ RESULT_NAME = {"open_application": re.compile(r"^(?:Membuka|Menjalankan) (.+?),"
 
 _lock = threading.Lock()
 _data: dict | None = None
+_save_timer: threading.Timer | None = None
+_save_dirty = False
+_alias_cache: tuple = (None, None, None, None)   # (learned_id, learned_snapshot, compiled_re, lower_map)
 
 
 def _load() -> dict:
@@ -52,11 +71,47 @@ def _load() -> dict:
     return _data
 
 
-def _save():
+def _save(immediate: bool = True):
+    global _save_timer, _save_dirty
+    if not immediate:
+        _save_dirty = True
+        if _save_timer is None:
+            target_file = HABITS_FILE
+
+            def _delayed():
+                global _save_timer, _save_dirty
+                with _lock:
+                    _save_timer = None
+                    if not _save_dirty or HABITS_FILE != target_file or _data is None:
+                        return
+                    _save_dirty = False
+                    try:
+                        storage.save_json(target_file, _data, backup=True, mode=storage.PRIVATE, indent=2)
+                    except OSError:
+                        pass
+
+            t = threading.Timer(SAVE_DEBOUNCE_SECONDS, _delayed)
+            t.daemon = True
+            _save_timer = t
+            t.start()
+        return
+    if _save_timer is not None:
+        _save_timer.cancel()
+        _save_timer = None
+    _save_dirty = False
     try:
         storage.save_json(HABITS_FILE, _data, backup=True, mode=storage.PRIVATE, indent=2)
     except OSError:
         pass
+
+
+def flush():
+    with _lock:
+        if _save_dirty and _data is not None:
+            _save(immediate=True)
+
+
+atexit.register(flush)
 
 
 # ───────────────────────────── usage ─────────────────────────────
@@ -82,7 +137,7 @@ def record(tool: str, kwargs: dict, result: str):
             entry["count"] += 1
             entry["last"] = int(time.time())
     with _lock:
-        _save()
+        _save(immediate=False)
 
 
 def like(kind: str, name: str):
@@ -153,11 +208,54 @@ def forget_alias(heard: str) -> bool:
     return found
 
 
+def _compiled_alias_matcher():
+    """Return (compiled_regex, lower_lookup) for all built-in + learned aliases, recompiling only when aliases change."""
+    global _alias_cache
+    with _lock:
+        learned = _load()["aliases"]
+        snap = tuple(learned.items())
+        if _alias_cache[0] == id(learned) and _alias_cache[1] == snap and _alias_cache[2] is not None:
+            return _alias_cache[2], _alias_cache[3]
+        table = {k.lower(): v for k, v in BUILTIN_ALIASES.items()}
+        for k, v in snap:
+            table[str(k).lower()] = v
+        ordered = sorted(table, key=len, reverse=True)
+        pattern = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(k) for k in ordered) + r")(?!\w)", re.IGNORECASE) if ordered else None
+        _alias_cache = (id(learned), snap, pattern, table)
+        return pattern, table
+
+
+def _agenda_matches_tail(tail: str) -> bool:
+    """True when `tail` shares a >=4-char word with an active agenda event title (disambiguates 'hapus sandi <event>' -> 'hapus agenda <event>')."""
+    import sys as _sys
+    ag = _sys.modules.get("agenda")
+    events = getattr(ag, "_events", None) if ag is not None else None
+    if not events:
+        return False
+    words = {w for w in re.findall(r"[a-z0-9]{4,}", tail.lower()) if w not in {"hari", "minggu", "bulan", "besok", "nanti", "saya", "tuan"}}
+    if not words:
+        return False
+    for ev in list(events):
+        title_words = set(re.findall(r"[a-z0-9]{4,}", str(ev.get("title") or "").lower()))
+        if words & title_words:
+            return True
+    return False
+
+
 def apply_aliases(text: str) -> str:
-    """Replace misheard words/phrases (whole words only, longest first)."""
-    table = aliases()
-    for heard in sorted(table, key=len, reverse=True):
-        text = re.sub(rf"(?<!\w){re.escape(heard)}(?!\w)", table[heard], text, flags=re.IGNORECASE)
+    """Replace misheard words/phrases (single compiled pass, whole words, longest first) + Indonesian desktop phonetic fixes."""
+    if not text:
+        return text
+    pattern, table = _compiled_alias_matcher()
+    if pattern is not None:
+        text = pattern.sub(lambda m: table[m.group(0).lower()], text)
+    text = _WORKSPACE_NUM_RE.sub(r"workspace \1", text)
+    text = _TINDAKAN_WS_RE.sub(r"pindahkan \1 ke workspace", text)
+    text = _PERINGKAT_CTRL_RE.sub("tingkatkan", text)
+    text = _KE_ORDINAL_CTRL_RE.sub(r"\1ke \2", text)
+    m = _HAPUS_SANDI_RE.match(text.strip())
+    if m and _agenda_matches_tail(m.group(2)):
+        text = f"{m.group(1)}agenda {m.group(2)}"
     return text
 
 

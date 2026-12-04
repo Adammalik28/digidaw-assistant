@@ -101,8 +101,8 @@ def check_ai():
     key = config.GEMINI_API_KEY
     if not key:
         report(WARN, "Gemini API key", "belum diisi",
-               fix="Buat gratis di https://aistudio.google.com/apikey lalu isi GEMINI_API_KEY di file .env "
-                   "(atau lewat Control Panel → AI).")
+               fix="Buat gratis di https://aistudio.google.com/apikey lalu jalankan ./setup_digidaw.sh --config "
+                   "(atau buka HUD → Control Panel → Setup Cepat).")
     else:
         try:
             import llm
@@ -138,6 +138,14 @@ def check_extras():
     have = all((local_stt.model_path(s) / "model.bin").exists() for s in (local_stt.GATE_MODEL, local_stt.OFFLINE_MODEL))
     report(OK if have else WARN, "Model pengenal suara lokal (Whisper)", "ada" if have else "belum diunduh",
            fix="Diunduh otomatis saat Digidaw pertama jalan (±220 MB), atau jalankan ulang setup.")
+    import setup_manager
+    piper_ok = setup_manager._piper_ready()
+    report(OK if piper_ok else WARN, "Suara offline lokal (Piper Neural)", "siap" if piper_ok else "belum ada",
+           fix="Opsional untuk suara 100% offline yang natural (tanpa Piper memakai espeak-ng saat offline).")
+    gc = setup_manager.gcal_status()
+    report(OK if gc["connected"] else WARN, "Google Calendar (opsional)",
+           "tersambung" if gc["connected"] else ("OAuth siap, belum login" if gc["configured"] else "belum diatur"),
+           fix="Bisa diunggah & dihubungkan langsung lewat HUD → Control Panel → Setup Cepat.")
     import media
     browser = "Firefox" if media._firefox() else media.browser_exe()
     report(OK if browser else WARN, "Browser pemutar YouTube", str(browser or "tidak ditemukan"),

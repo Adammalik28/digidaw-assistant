@@ -49,6 +49,9 @@ _OFFLINE_FIXES = [
     (re.compile(r"\bvolum\b", re.IGNORECASE), "volume"),
     (re.compile(r"\bbatre\b|\bbateray\b", re.IGNORECASE), "baterai"),
     (re.compile(r"\bter\s+minal\b", re.IGNORECASE), "terminal"),
+    (re.compile(r"\b(?:word|work|wor|war)\s*(?:ps|pes|space|spes|press|pres)\s*(\d{1,2})\b", re.IGNORECASE), r"workspace \1"),
+    (re.compile(r"\btindakan\s+(.{1,40}?)\s+ke\s+workspace\b", re.IGNORECASE), r"pindahkan \1 ke workspace"),
+    (re.compile(r"\bperingkat(?=\s+(?:kecerahan|volume|suara|layar|kipas)\b)", re.IGNORECASE), "tingkatkan"),
 ]
 
 
@@ -321,6 +324,41 @@ def prompt_echo(text: str) -> bool:
     return plain in _PROMPT_SENTENCES
 
 
+_hotwords_cache: dict = {"at": 0.0, "value": ""}
+
+
+def _dynamic_hotwords() -> str:
+    """Build a concise 60s-cached vocabulary hint from active apps, workspace sessions, and agenda items for offline Whisper."""
+    now = time.time()
+    if now - _hotwords_cache["at"] < 60.0:
+        return _hotwords_cache["value"]
+    terms: list[str] = ["Digidaw", "workspace", "agenda", "catatan", "ruang kerja"]
+    try:
+        import sys as _sys
+        hb = _sys.modules.get("habits")
+        if hb is not None:
+            for app in hb.favourites("app", 5):
+                if app and app not in terms:
+                    terms.append(app)
+        ws = _sys.modules.get("workspace_sessions")
+        if ws is not None and hasattr(ws, "snapshot"):
+            for item in ws.snapshot()[:5]:
+                name = str(item.get("name") or "").strip()
+                if name and not item.get("auto") and name not in terms:
+                    terms.append(name)
+        ag = _sys.modules.get("agenda")
+        if ag is not None:
+            for ev in list(getattr(ag, "_events", ()) or ())[:6]:
+                title = str(ev.get("title") or "").strip()
+                if title and len(title) <= 32 and title not in terms:
+                    terms.append(title)
+    except Exception:
+        pass
+    val = ", ".join(terms[:18])
+    _hotwords_cache.update(at=now, value=val)
+    return val
+
+
 def transcribe(audio, size: str = GATE_MODEL) -> str:
     """audio: speech_recognition.AudioData (any rate) -> text."""
     raw = audio.get_raw_data(convert_rate=16000, convert_width=2)
@@ -329,10 +367,16 @@ def transcribe(audio, size: str = GATE_MODEL) -> str:
         return ""
     samples = _normalize_audio(samples)
     beam = 2 if size == OFFLINE_MODEL else 1
+    hotwords = _dynamic_hotwords() if size == OFFLINE_MODEL else None
     def work(model):
         with _run_lock:     # one at a time: keeps CPU use modest and predictable
-            segments, _ = model.transcribe(samples, language="id", beam_size=beam, initial_prompt=PROMPT,
-                                           vad_filter=False, condition_on_previous_text=False, without_timestamps=True)
+            kw = {"hotwords": hotwords} if hotwords else {}
+            try:
+                segments, _ = model.transcribe(samples, language="id", beam_size=beam, initial_prompt=PROMPT,
+                                               vad_filter=False, condition_on_previous_text=False, without_timestamps=True, **kw)
+            except TypeError:
+                segments, _ = model.transcribe(samples, language="id", beam_size=beam, initial_prompt=PROMPT,
+                                               vad_filter=False, condition_on_previous_text=False, without_timestamps=True)
             return " ".join(s.text for s in segments).strip()
     text = _with_model(size, work)
     # Whisper sometimes "hears" the prompt itself in near-silence

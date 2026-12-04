@@ -233,6 +233,7 @@ def snapshot() -> dict:
         "shortcuts": __import__("habits").shortcuts(),
         "routines": __import__("protocols").for_hud(),
         "ai_status": _ai_status(),
+        "setup_needed": __import__("setup_manager").is_setup_needed(),
     }
 
 
@@ -431,6 +432,9 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/settings":
             import settings
             return self._json(200, {"fields": settings.schema(), "base_dir": str(config.BASE_DIR)})
+        if parsed.path == "/api/setup/status":
+            import setup_manager
+            return self._json(200, setup_manager.readiness_status(probe_ollama=True))
         if parsed.path == "/api/agenda":
             import agenda
             return self._json(200, agenda.page_data())
@@ -477,6 +481,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad content-length"})
         if self.path == "/api/alarm-sounds/upload":
             return self._upload_alarm_sound(length)
+        if self.path == "/api/setup/gcal-upload":
+            return self._upload_gcal_client(length)
         if length > 20_000:
             return self._json(413, {"error": "too large"})
         try:
@@ -519,6 +525,12 @@ class _Handler(BaseHTTPRequestHandler):
                 oscompat.open_folder(folder)
             elif action == "open_hud":
                 open_window()
+            elif action.startswith("open_setup_link:"):
+                import setup_manager
+                url_target = setup_manager.SETUP_LINKS.get(action.split(":", 1)[1])
+                if url_target:
+                    oscompat.open_url(url_target)
+                return self._json(200, {"ok": bool(url_target)})
             elif action.startswith("focus_agent:"):
                 import agent_monitor
                 return self._json(200, {"ok": True, "message": agent_monitor.focus_agent(action.split(":", 1)[1])})
@@ -590,7 +602,58 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/api/pick-folder":
             import settings
             return self._json(200, {"path": settings.pick_folder(str(data.get("initial") or ""))})
+        if self.path == "/api/setup/apply":
+            import setup_manager
+            try:
+                result = setup_manager.apply_quick_setup(data)
+            except (ValueError, TypeError) as e:
+                return self._json(400, {"ok": False, "error": str(e)})
+            events.emit("settings", changed=result["changed"])
+            return self._json(200, result)
+        if self.path == "/api/setup/test-gemini":
+            import setup_manager
+            return self._json(200, setup_manager.test_gemini_key(str(data.get("key") or "")))
+        if self.path == "/api/setup/gemini-key":
+            import setup_manager
+            try:
+                res = setup_manager.save_gemini_keys(str(data.get("key") or ""), mode=str(data.get("mode") or "replace"))
+            except (ValueError, TypeError) as e:
+                return self._json(400, {"ok": False, "error": str(e)})
+            events.emit("settings", changed=["GEMINI_API_KEY"])
+            return self._json(200, res)
+        if self.path == "/api/setup/test-ollama":
+            import setup_manager
+            return self._json(200, setup_manager.ollama_status(timeout=2.5))
+        if self.path == "/api/setup/gcal":
+            import setup_manager
+            return self._json(200, setup_manager.gcal_action(str(data.get("op") or "")))
+        if self.path == "/api/setup/lamp":
+            import setup_manager
+            op = str(data.get("op") or "")
+            try:
+                if op == "save":
+                    return self._json(200, setup_manager.save_lamp(data))
+                if op == "delete":
+                    return self._json(200, setup_manager.delete_lamp(str(data.get("id") or "")))
+                if op == "test":
+                    return self._json(200, setup_manager.test_lamp(str(data.get("id") or "")))
+                if op == "scan":
+                    return self._json(200, setup_manager.scan_lamps())
+                return self._json(400, {"ok": False, "error": f"Aksi lampu tidak dikenal: {op}"})
+            except (ValueError, TypeError) as e:
+                return self._json(400, {"ok": False, "error": str(e)})
         self._json(404, {"error": "not found"})
+
+    def _upload_gcal_client(self, length: int):
+        import setup_manager
+        if length > 65_536:
+            self.close_connection = True
+            return self._json(413, {"ok": False, "error": "File terlalu besar (maks 64 KB)."})
+        try:
+            res = setup_manager.save_gcal_client_json(self.rfile.read(length))
+        except (ValueError, OSError) as e:
+            return self._json(400, {"ok": False, "error": str(e)})
+        return self._json(200, res)
 
     def _upload_alarm_sound(self, length: int):
         import alarm_sounds

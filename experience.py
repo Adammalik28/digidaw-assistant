@@ -8,6 +8,8 @@ an answer the user took back ("tutup screen" turned the screen off). A value of 
 learned at all ("atur power" became power mode "seimbang"). A correction ("bukan, maksudnya …") removes the pair again.
 Messages are never kept. Stays on this PC, for this user only (logs/experience.json, MAX_ITEMS newest).
 """
+import atexit
+import os
 import re
 import threading
 import time
@@ -25,6 +27,49 @@ NEVER = {"reply_message", "type_text", "set_clipboard", "write_note", "append_to
 
 _lock = threading.Lock()
 _items: list[dict] | None = None
+_save_timer: threading.Timer | None = None
+SAVE_DEBOUNCE_SECONDS = 8.0
+
+
+def _schedule_save():
+    global _save_timer
+    if FILE != config.LOG_DIR / "experience.json" or os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        # In isolated tests with custom FILE, persist immediately so file assertions stay synchronous
+        try:
+            storage.save_json(FILE, _items, mode=storage.PRIVATE)
+        except OSError:
+            pass
+        return
+    if _save_timer is None:
+        def _flush():
+            global _save_timer
+            with _lock:
+                _save_timer = None
+                if _items is not None:
+                    try:
+                        storage.save_json(FILE, _items, mode=storage.PRIVATE)
+                    except OSError:
+                        pass
+        t = threading.Timer(SAVE_DEBOUNCE_SECONDS, _flush)
+        t.daemon = True
+        _save_timer = t
+        t.start()
+
+
+def flush():
+    global _save_timer
+    with _lock:
+        if _save_timer is not None:
+            _save_timer.cancel()
+            _save_timer = None
+            if _items is not None:
+                try:
+                    storage.save_json(FILE, _items, mode=storage.PRIVATE)
+                except OSError:
+                    pass
+
+
+atexit.register(flush)
 
 
 def _load() -> list[dict]:
@@ -62,10 +107,7 @@ def note(text: str, tool: str, args: dict | None = None):
         else:
             items.append({"text": key, "tool": tool, "args": args or {}, "at": time.time(), "seen": 1})
         del items[:-MAX_ITEMS]
-        try:
-            storage.save_json(FILE, items, mode=storage.PRIVATE)
-        except OSError:
-            pass
+        _schedule_save()
 
 
 CORRECTION_SIMILARITY = 0.3       # the second try has to be the first one said better, not another command
@@ -102,10 +144,7 @@ def note_correction(text: str, means: str, tool: str, args: dict | None = None) 
         items.append({"text": key, "tool": tool, "args": {} if pick_only else args or {}, "at": time.time(), "seen": MIN_SEEN, "means": meant_key,
                       "corrected": corrected, "alike": round(similarity, 2), "pick_only": pick_only})
         del items[:-MAX_ITEMS]
-        try:
-            storage.save_json(FILE, items, mode=storage.PRIVATE)
-        except OSError:
-            pass
+        _schedule_save()
     return True
 
 

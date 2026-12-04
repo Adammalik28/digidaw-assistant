@@ -2,12 +2,15 @@
 # DIGIDAW setup for Linux (Arch, Debian/Ubuntu, Fedora). Safe to run again at any time (updates everything).
 #
 #   ./setup_digidaw.sh                 install / update everything, asking before optional parts
+#   ./setup_digidaw.sh --config        buka wizard pengaturan saja (API key, profil, suara, integrasi)
+#   ./setup_digidaw.sh --status        cek ringkasan kesiapan konfigurasi tanpa ubah apa pun
 #   ./setup_digidaw.sh --yes           don't ask: accept the recommended choices
 #   ./setup_digidaw.sh --autostart     also start Digidaw quietly at login
 #   ./setup_digidaw.sh --no-ollama     skip the local AI (Ollama); everything then goes through Gemini
 #
-# What it does: system packages -> Python 3.12 environment (uv) -> Gemini API key (.env) -> speech models ->
-# optional local AI (Ollama + qwen3) -> app-menu entry -> setup check.
+# What it does: system packages -> Python 3.12 environment (uv) -> speech models ->
+# optional local AI (Ollama + qwen3) -> interactive setup wizard (.env + settings.json) ->
+# app-menu entry -> setup check.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 DIR="$PWD"
@@ -15,16 +18,28 @@ VENV="${DIGIDAW_VENV:-${XDG_DATA_HOME:-$HOME/.local/share}/digidaw/venv}"
 PY_VERSION=3.12
 LOCAL_MODEL="qwen3:4b-instruct"
 
-YES=0; AUTOSTART=0; OLLAMA=1
+YES=0; AUTOSTART=0; OLLAMA=1; CONFIG_ONLY=0; STATUS_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         --yes|-y) YES=1 ;;
         --autostart) AUTOSTART=1 ;;
         --no-ollama) OLLAMA=0 ;;
-        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        --config|--wizard) CONFIG_ONLY=1 ;;
+        --status) STATUS_ONLY=1 ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
         *) echo "Opsi tidak dikenal: $arg (lihat --help)"; exit 1 ;;
     esac
 done
+
+if ((CONFIG_ONLY || STATUS_ONLY)); then
+    PY="$VENV/bin/python"
+    [[ -x "$PY" ]] || PY="python3"
+    if ((STATUS_ONLY)); then
+        exec "$PY" "$DIR/setup_wizard.py" --status
+    else
+        exec "$PY" "$DIR/setup_wizard.py"
+    fi
+fi
 
 say()  { printf '\n\033[1;36m[DIGIDAW]\033[0m %s\n' "$*"; }
 info() { printf '          %s\n' "$*"; }
@@ -105,20 +120,8 @@ if ! uv pip install --python "$VENV/bin/python" -r requirements.txt; then
 fi
 PY="$VENV/bin/python"
 
-# ───────────────────────── 3. Gemini API key ─────────────────────────
+# ───────────────────────── 3. .env preparation ─────────────────────────
 [[ -f .env ]] || cp .env.example .env
-if ! grep -qE '^GEMINI_API_KEY=.+' .env; then
-    say "Gemini API key (untuk pertanyaan online, berita, analisis layar, dll.)"
-    info "Gratis: buka https://aistudio.google.com/apikey → 'Create API key', lalu salin ke sini."
-    info "Boleh dikosongkan sekarang dan diisi nanti di file .env atau Control Panel → AI."
-    if [[ -t 0 ]] && ((!YES)); then
-        read -r -s -p "          Tempel API key (Enter = lewati): " KEY; echo
-        if [[ -n "${KEY// }" ]]; then
-            sed -i "s|^GEMINI_API_KEY=.*|GEMINI_API_KEY=${KEY// }|" .env
-            info "Tersimpan di .env (file ini tidak ikut ter-upload ke GitHub)."
-        fi
-    fi
-fi
 chmod 600 .env
 
 # ───────────────────────── 4. speech recognition models ─────────────────────────
@@ -154,6 +157,14 @@ if ((OLLAMA)); then
             ollama pull "$LOCAL_MODEL" || warn "Unduhan model gagal; jalankan nanti: ollama pull $LOCAL_MODEL"
         fi
     fi
+fi
+
+# ───────────────────────── 5b. Interactive setup wizard ─────────────────────────
+if [[ -t 0 ]] && ((!YES)); then
+    say "Wizard konfigurasi awal (API key, otak AI, profil, suara, integrasi)..."
+    "$PY" "$DIR/setup_wizard.py" --first-run || warn "Wizard konfigurasi dilewati; jalankan kapan saja: ./setup_digidaw.sh --config"
+else
+    info "Konfigurasi interaktif dilewati (--yes). Atur kapan saja lewat HUD → Setup Cepat atau ./setup_digidaw.sh --config"
 fi
 
 # ───────────────────────── 6. app menu entry / autostart ─────────────────────────
@@ -192,4 +203,5 @@ say "Selesai! Jalankan Digidaw:"
 info "• dari menu aplikasi (cari 'Digidaw'), atau"
 info "• ./start_digidaw.sh            (tanpa terminal, log di logs/digidaw.log)"
 info "• ./start_digidaw_console.sh    (dengan log langsung di terminal)"
+info "• ./setup_digidaw.sh --config   (ubah API key, suara, atau integrasi kapan saja)"
 info "Lalu ucapkan: \"Digidaw, jam berapa sekarang?\""

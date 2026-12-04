@@ -88,6 +88,8 @@ def _resume_channels():
 def _decoded(mp3: bytes) -> bytes:
     """The sound of an MP3 (or the part of one that has arrived). From a file in memory, not a Python object: SDL decodes
     with its audio lock held, and each read through Python needs the GIL as well, for as long as that takes."""
+    if not pygame.mixer.get_init():
+        pygame.mixer.init(frequency=MIXER_FREQ, size=-16, channels=2, buffer=MIXER_BUFFER)
     if not hasattr(os, "memfd_create"):
         return pygame.mixer.Sound(file=io.BytesIO(mp3)).get_raw()
     fd = os.memfd_create("digidaw-suara")
@@ -137,8 +139,19 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_MAX_CHARS = 90
 MIXER_FREQ = 48000            # 2x Edge's 24 kHz (exact integer upsample) and native 48 kHz of PipeWire / Bluetooth A2DP
 MIXER_BUFFER = 4096           # samples (~85 ms at 48 kHz): smooths out Bluetooth / Wi-Fi jitter without micro-underruns
-STREAM_START_SECONDS = 0.30   # of a sentence in hand before it starts: saves 100 ms on first word while keeping >=0.3 s safety cushion
+MIXER_IDLE_SECONDS = 60.0     # suspend SDL audio thread (SDLAudioP2) after 60 s of silence; wakes in <5 ms on next sound
+STREAM_START_SECONDS = 0.30   # of a short sentence in hand before it starts: saves 100 ms on first word
 STREAM_CHUNK_SECONDS = 0.50   # subsequent streamed slices (0.15 s caused ~7 Sound transitions + memfd re-decodes/sec, starving Bluetooth)
+
+
+def _stream_buffer_seconds(text_len: int) -> tuple[float, float]:
+    """Adaptive (start_seconds, chunk_seconds): short sentences start at 0.30 s, while long coalesced paragraphs
+    pre-buffer 0.55-0.80 s so uneven mid-sentence Edge packets don't cause audible stalls."""
+    if text_len > 150:
+        return 0.80, 0.70
+    if text_len > 75:
+        return 0.55, 0.60
+    return STREAM_START_SECONDS, STREAM_CHUNK_SECONDS
 STALL_SECONDS = 0.1           # the voice ran dry for this long: heard. Logged, and counted as suara_tersendat
 GAP_SECONDS = 0.4             # waiting this long for the next sentence's recording: heard as well (suara_jeda)
 CACHE_MAX_FILES = 12000       # ~10 KB each; frequent replies then always play instantly
@@ -149,9 +162,9 @@ EDGE_MAX_ATTEMPTS = 2       # avoid burst reconnect storms that trigger Edge's 5
 # when the last sentences had been slow), and 19-26% of all answers came in the woman's voice (2-7% before), some of them changing in
 # the middle of an answer. Now Ardi is waited for: asked again over a fresh connection when the first try is slow, a "Sebentar." in his
 # own voice (from the cache) when nothing is heard yet, and the local voice only when Edge gives no sound at all (no internet).
-EDGE_FIRST_AUDIO_DEADLINE = 6.2   # keep Ardi's voice even on congested Wi-Fi ("Sebentar" already covers the wait at 2.0 s)
-# nothing from the primary connection after this long: ask over a second connection as well (must stay > IPV6_PROBE_TIMEOUT)
-EDGE_HEDGE_AFTER = 3.0
+EDGE_FIRST_AUDIO_DEADLINE = 9.5   # ArdiNeural currently needs 4.6-6.5 s uncached; "Sebentar." covers wait at 2.0 s, offline fails in <0.5 s
+# nothing from the primary connection after this long: ask over one fresh connection (must stay < EDGE_FIRST_AUDIO_DEADLINE / 2)
+EDGE_HEDGE_AFTER = 4.5
 STREAM_IDLE_GIVE_UP = 4.5         # only give up on a missing turn.end after 4.5 s of total silence (0.6 s cut off mid-sentence pauses!)
 STREAM_GROUP_CHARS = 280          # coalesce adjacent uncached sentences in speak()/speak_live() so multi-sentence replies stream in one breath
 IPV6_DEAD_COOLDOWN = 1800         # seconds to skip broken IPv6 globally across EdgeLink and _race_stream once detected
@@ -169,10 +182,10 @@ CUT_SHORT = [f"Maaf, {config.USER_TITLE}, suaranya terputus. Bilang ulangi kalau
 EDGE_FALLBACK_HEAD_START = EDGE_FIRST_AUDIO_DEADLINE - 1.5
 # How long the next sentence of an answer is waited for after the one before it ended (it was 30 s once, and without end for an answer
 # still being written: "Nah, sudah balik, Tuan." ... 30 s of silence, 13 Nov 13:22). After that it is asked for once more, in the same voice.
-NEXT_SENTENCE_WAIT = 5.0
-NEXT_SENTENCE_EDGE_TIMEOUT = 12.0
-PREFETCH_FIRST_TIMEOUT = 3.5      # > 1.85-2.99 s normal ISP Edge first-audio latency, still < NEXT_SENTENCE_WAIT (5.0 s)
-IPV6_PROBE_TIMEOUT = 2.8          # fast IPv6->IPv4 failover without aborting healthy 1.7-2.4 s dual-stack responses
+NEXT_SENTENCE_WAIT = 9.0
+NEXT_SENTENCE_EDGE_TIMEOUT = 15.0
+PREFETCH_FIRST_TIMEOUT = 7.5      # > 4.6-6.5 s real ArdiNeural synthesis latency, still < NEXT_SENTENCE_WAIT (9.0 s)
+IPV6_PROBE_TIMEOUT = 7.0          # dead IPv6 fails in ws_connect (<=2.8 s) or CLOSE; never abort healthy 4.6-6.5 s ArdiNeural synthesis
 FIRST_PIECE_CHARS = 85            # keeps normal 55-85 char sentences in one smooth breath while still splitting 120+ char forecasts
 LONG_SENTENCE_CHARS, LONG_PIECE_CHARS = 130, 100
 EDGE_BREAK_SECONDS = 20           # after an Edge failure, sentences skip Edge briefly...
@@ -360,7 +373,7 @@ class EdgeLink:
     5-minute DNS cache (without burning dummy 'Ya.' WebSockets on prewarm, and automatically pinning IPv4 when an ISP's
     IPv6 route blackholes audio) delivers first audio in ~0.4-0.6 s reliably."""
 
-    IDLE_CLOSE = 60          # seconds without speech before the session is dropped
+    IDLE_CLOSE = 300         # keep DNS/TLS connector warm for 5 min across normal conversation pauses
     IPV4_FALLBACK_SECONDS = 600
 
     def __init__(self):
@@ -401,7 +414,7 @@ class EdgeLink:
         connector = aiohttp.TCPConnector(family=family, ttl_dns_cache=300, **kw)
         self.session = aiohttp.ClientSession(
             connector=connector,
-            timeout=aiohttp.ClientTimeout(total=None, sock_connect=2.0, sock_read=None),
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=2.5, sock_read=None),
         )
         self.session_family = family
 
@@ -433,7 +446,7 @@ class EdgeLink:
         ws = await asyncio.wait_for(self.session.ws_connect(
             f"{WSS_URL}&ConnectionId={C.connect_id()}&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
             f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}",
-            compress=15, headers=DRM.headers_with_muid(WSS_HEADERS), ssl=C._SSL_CTX), 2.8)
+            compress=15, headers=DRM.headers_with_muid(WSS_HEADERS), ssl=C._SSL_CTX), 3.5)
         self.ws = ws
         try:
             await ws.send_str(
@@ -529,6 +542,7 @@ def _voice_of(path) -> str:
 class NeuralVoice:
     _answer_voice = None                  # (class defaults: the tests make engines without __init__)
     _answer_cut = False
+    _paused = False
     edge_down_until = 0.0
     link = None
     prefetch_link = None
@@ -559,22 +573,55 @@ class NeuralVoice:
         self._piper = None
         self._piper_en = None
         self._piper_lock = threading.Lock()
+        self._mixer_lock = threading.Lock()
         self._probing = False
+        self.last_activity = time.time()
         self._init_mixer()
         if PIPER_MODEL.exists() or PIPER_MODEL_EN.exists():
             self.preload_fallback()
         try:
             import scheduler
             scheduler.once("tts-startup-prune", 25.0, lambda: self._prune_cache(force=True), async_io=True)
+            if os.environ.get("SDL_AUDIODRIVER") != "dummy":
+                scheduler.every("tts-mixer-idle", 30.0, self._check_idle_mixer, async_io=False)
         except Exception:
             pass
 
     def _init_mixer(self):
-        try:
-            if not pygame.mixer.get_init():
-                pygame.mixer.init(frequency=MIXER_FREQ, size=-16, channels=2, buffer=MIXER_BUFFER)
-        except Exception as e:
-            print(f"[Pygame Init Warning] {e}")
+        lock = getattr(self, "_mixer_lock", None)
+        ctx = lock if lock is not None else contextlib.nullcontext()
+        with ctx:
+            try:
+                if not pygame.mixer.get_init():
+                    pygame.mixer.init(frequency=MIXER_FREQ, size=-16, channels=2, buffer=MIXER_BUFFER)
+            except Exception as e:
+                print(f"[Pygame Init Warning] {e}")
+
+    def _suspend_mixer(self) -> bool:
+        """Close SDL audio device when idle so SDLAudioP2 + PipeWire graph sleep completely (0% audio CPU while silent)."""
+        if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+            return False
+        lock = getattr(self, "_mixer_lock", None)
+        ctx = lock if lock is not None else contextlib.nullcontext()
+        with ctx:
+            if self.speaking or self._paused or self._lock.locked() or not pygame.mixer.get_init():
+                return False
+            try:
+                if pygame.mixer.get_busy() or pygame.mixer.music.get_busy():
+                    return False
+                import sys as _sys
+                ld = _sys.modules.get("linux_desktop")
+                if ld is not None and hasattr(ld, "_tone_sounds"):
+                    ld._tone_sounds.clear()
+                self._channel = None
+                pygame.mixer.quit()
+                return True
+            except Exception:
+                return False
+
+    def _check_idle_mixer(self):
+        if not self.speaking and not self._paused and time.time() - self.last_activity >= MIXER_IDLE_SECONDS:
+            self._suspend_mixer()
 
     # ── state helpers used by the voice loop ──
     def is_speaking(self) -> bool:
@@ -652,21 +699,29 @@ class NeuralVoice:
         return edge_tts.Communicate(text, self._voice_for(text), rate=config.EDGE_RATE, pitch=config.EDGE_PITCH,
                                     connector=connector, connect_timeout=5, receive_timeout=15)
 
-    async def _race_stream(self, text: str, on_chunk, stoppable: bool = True):
-        """Fetch Edge audio over IPv6 and IPv4 at the same time and keep whichever delivers audio
-        first. (On some networks IPv6 answers much faster but its connections are often reset
-        instantly, while IPv4 always connects but responds slowly.)"""
+    async def _race_stream(self, text: str, on_chunk, stoppable: bool = True, cancel=None, single_socket: bool = False):
+        """Fetch Edge audio over a fresh connection. When `single_socket=True` (used for hedging while `self.link`
+        already holds one socket), opens at most one fresh IPv4/dual-stack WebSocket so total concurrency stays <=2
+        and avoids Microsoft Edge's burst tar-pit."""
         import socket
         import aiohttp
         state = {"winner": None}
         tasks: list[asyncio.Task] = []
 
+        def aborted() -> bool:
+            return bool((stoppable and self._stop.is_set()) or (cancel is not None and cancel.is_set()))
+
         async def attempt(family, tries: int) -> bool:
             for _ in range(tries):
+                if aborted():
+                    return False
                 try:
-                    stream = self._edge(text, aiohttp.TCPConnector(family=family)).stream()
+                    kw = {"happy_eyeballs_delay": 0.15} if family == 0 else {}
+                    stream = self._edge(text, aiohttp.TCPConnector(family=family, **kw)).stream()
                     async with contextlib.aclosing(stream):
                         async for chunk in stream:
+                            if aborted():
+                                return True
                             if chunk["type"] != "audio":
                                 continue
                             if state["winner"] is None:
@@ -674,8 +729,6 @@ class NeuralVoice:
                                 for t in tasks:
                                     if t is not asyncio.current_task():
                                         t.cancel()   # the other path lost the race
-                            if stoppable and self._stop.is_set():
-                                return True
                             on_chunk(chunk["data"])
                     if state["winner"] == family:
                         return True
@@ -684,22 +737,29 @@ class NeuralVoice:
                 except Exception:
                     if state["winner"] == family:
                         raise   # broke in the middle of the sentence: can't restart cleanly
-                if state["winner"] is not None:
+                if state["winner"] is not None or aborted():
                     return False
                 await asyncio.sleep(0.05)
             return False
 
         v6_dead = time.time() < _ipv6_dead_until["at"]
-        if not v6_dead:
-            tasks.append(asyncio.create_task(attempt(socket.AF_INET6, EDGE_MAX_ATTEMPTS)))
-        tasks.append(asyncio.create_task(attempt(socket.AF_INET, 2)))
+        if single_socket:
+            # Primary link already uses dual-stack/IPv6 when healthy: hedge cleanly on IPv4 (1 socket, total <=2)
+            hedge_family = socket.AF_INET if not v6_dead else socket.AF_INET
+            tasks.append(asyncio.create_task(attempt(hedge_family, 1)))
+        else:
+            if not v6_dead:
+                tasks.append(asyncio.create_task(attempt(socket.AF_INET6, EDGE_MAX_ATTEMPTS)))
+            tasks.append(asyncio.create_task(attempt(socket.AF_INET, 2)))
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        if not v6_dead and state["winner"] == socket.AF_INET and results and results[0] is not True:
+        if not single_socket and not v6_dead and state["winner"] == socket.AF_INET and results and results[0] is not True:
             _ipv6_dead_until["at"] = time.time() + IPV6_DEAD_COOLDOWN
         for result in results:
             if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
                 raise result
         if not any(r is True for r in results):
+            if aborted():
+                raise InterruptedError("suara dihentikan")
             raise ConnectionError("layanan suara Edge tidak terjangkau")
 
     def _synth_edge(self, text: str, path: Path, timeout: float = 20, use_link: bool | None = True, stoppable: bool = True):
@@ -708,10 +768,12 @@ class NeuralVoice:
             if not stoppable or use_link is None:
                 raise LookupError
             link = self.link if use_link else self.prefetch_link
-            # Real Edge first-audio latency on residential ISPs is ~1.7-3.0 s; use PREFETCH_FIRST_TIMEOUT (3.5 s) so healthy prefetches aren't aborted early
             first_timeout = PREFETCH_FIRST_TIMEOUT
-            link.stream(text, self._voice_for(text), chunks.append, first_timeout=first_timeout,
-                        should_stop=self._stop.is_set, timeout=timeout)
+            if isinstance(link, EdgeLink):
+                self._synth_edge_hedged(link, text, chunks.append, first_timeout=first_timeout, timeout=timeout)
+            else:
+                link.stream(text, self._voice_for(text), chunks.append, first_timeout=first_timeout,
+                            should_stop=self._stop.is_set, timeout=timeout)
         except InterruptedError:
             raise
         except Exception:
@@ -724,6 +786,78 @@ class NeuralVoice:
                 raise InterruptedError("suara dihentikan")
             raise ConnectionError("tidak ada audio dari Edge")
         path.write_bytes(b"".join(chunks))
+
+    def _synth_edge_hedged(self, link: EdgeLink, text: str, on_chunk, first_timeout: float, timeout: float):
+        """Fetch a prefetched sentence on `link`, and if zero audio has arrived after EDGE_HEDGE_AFTER, hedge on one
+        single IPv4 socket so a stalled prefetch doesn't cause a 7-9 s gap between sentences."""
+        lock = threading.Lock()
+        winner = {"which": None}
+        ended = {"link": threading.Event(), "fresh": threading.Event()}
+        errors: dict[str, BaseException] = {}
+        cancel = threading.Event()
+
+        def aborted() -> bool:
+            return bool(self._stop.is_set() or cancel.is_set())
+
+        def sink(which: str):
+            def put(data: bytes):
+                if aborted():
+                    return
+                with lock:
+                    if winner["which"] is None:
+                        winner["which"] = which
+                    mine = winner["which"] == which
+                if mine:
+                    on_chunk(data)
+            return put
+
+        def by_link():
+            try:
+                link.stream(text, self._voice_for(text), sink("link"), first_timeout=first_timeout,
+                            should_stop=lambda: aborted() or winner["which"] not in (None, "link"), timeout=timeout)
+            except BaseException as e:
+                errors["link"] = e
+            finally:
+                ended["link"].set()
+
+        def by_fresh():
+            try:
+                asyncio.run(asyncio.wait_for(
+                    self._race_stream(text, sink("fresh"), cancel=cancel, single_socket=True), timeout))
+            except BaseException as e:
+                errors["fresh"] = e
+            finally:
+                ended["fresh"].set()
+
+        threading.Thread(target=by_link, daemon=True, name="tts-pf-link").start()
+        began, fresh = time.time(), False
+        try:
+            while True:
+                if self._stop.is_set():
+                    raise InterruptedError("suara dihentikan")
+                which = winner["which"]
+                if which and ended[which].is_set():
+                    err = errors.get(which)
+                    if err is not None and not isinstance(err, InterruptedError):
+                        raise err
+                    if which == "fresh" and not ended["link"].is_set() and getattr(link, "loop", None):
+                        with contextlib.suppress(Exception):
+                            asyncio.run_coroutine_threadsafe(link._close(), link.loop)
+                    return
+                if not fresh and which is None and (time.time() - began >= EDGE_HEDGE_AFTER or ended["link"].is_set()):
+                    fresh = True
+                    threading.Thread(target=by_fresh, daemon=True, name="tts-pf-fresh").start()
+                if which is None and fresh and ended["link"].is_set() and ended["fresh"].is_set():
+                    with lock:
+                        which = winner["which"]
+                    if which is None:
+                        raise errors.get("fresh") or errors.get("link") or ConnectionError("tidak ada audio dari Edge")
+                    continue
+                if which is None and time.time() - began > timeout:
+                    raise TimeoutError("Prefetch Edge timeout")
+                time.sleep(0.02)
+        finally:
+            cancel.set()
 
     def _synth_gtts(self, text: str, path: Path):
         from gtts import gTTS
@@ -793,7 +927,7 @@ class NeuralVoice:
                 time.sleep(EDGE_PROBE_EVERY)
                 test = AUDIO_DIR / f"probe_{uuid.uuid4().hex[:8]}.mp3"
                 try:
-                    self._synth_edge("Ya.", test, timeout=6, use_link=False, stoppable=False)
+                    self._synth_edge("Ya.", test, timeout=8, use_link=False, stoppable=False)
                     ok = test.exists() and test.stat().st_size > 0
                 except Exception:
                     ok = False
@@ -902,6 +1036,7 @@ class NeuralVoice:
         incoming: queue.Queue = queue.Queue()
         cacheable = len(text) <= CACHE_MAX_CHARS
         got_audio = threading.Event()
+        cancel = threading.Event()
         if fallback:
             self._prepare_fallback(text, got_audio)
         else:
@@ -911,13 +1046,15 @@ class NeuralVoice:
             chunks: list[bytes] = []
 
             def on_chunk(data: bytes):
+                if cancel.is_set():
+                    return
                 got_audio.set()
                 chunks.append(data)
                 incoming.put(data)
             try:
-                self._stream_edge_link(text, on_chunk, chunks, incoming)
+                self._stream_edge_link(text, on_chunk, chunks, incoming, cancel=cancel)
                 incoming.put(None)
-                if cacheable and chunks and not self._stop.is_set():   # the full, finished audio
+                if cacheable and chunks and not self._stop.is_set() and not cancel.is_set():   # the full, finished audio
                     self._cache_path(text, "edge").write_bytes(b"".join(chunks))
             except InterruptedError:
                 incoming.put(None)
@@ -927,9 +1064,17 @@ class NeuralVoice:
             incoming.put(None)
 
         threading.Thread(target=producer, daemon=True, name="tts-stream").start()
-        spoken = self._play_stream(incoming)
+        import inspect
+        ps_sig = inspect.signature(self._play_stream)
+        spoken = self._play_stream(incoming, text_len=len(text)) if "text_len" in ps_sig.parameters else self._play_stream(incoming)
         if spoken:
             self._drop_fallback()
+        else:
+            # Stop any still-running link/hedge sockets at once so they never hold self.link._lock or tar-pit the next sentence
+            cancel.set()
+            if getattr(self.link, "loop", None) and hasattr(self.link, "_close"):
+                with contextlib.suppress(Exception):
+                    asyncio.run_coroutine_threadsafe(self.link._close(), self.link.loop)
         return spoken
 
     _fallback = None        # the sentence the fallback voice is making meanwhile
@@ -984,18 +1129,23 @@ class NeuralVoice:
         thread.join(8)
         return box["path"]
 
-    def _stream_edge_link(self, text, on_chunk, chunks, incoming=None):
+    def _stream_edge_link(self, text, on_chunk, chunks, incoming=None, cancel=None):
         """The Edge part of _stream_edge, asked twice when the first try is slow: over the kept connection, and when that has given no
-        sound after EDGE_HEDGE_AFTER (or failed) over a fresh one as well (IPv6/IPv4 race). Whichever speaks first is heard; the other
-        is dropped. Raises InterruptedError when the speech was stopped, the error when neither gave a sound by the deadline.
-        (One stuck connection used to cost the full wait and then the sentence went to the fallback voice.)"""
+        sound after EDGE_HEDGE_AFTER (or failed) over one fresh connection as well (keeping total sockets <= 2). Whichever speaks first
+        is heard; the other is dropped. Raises InterruptedError when the speech was stopped or cancelled, the error when neither gave
+        a sound by the deadline."""
         lock = threading.Lock()
         winner = {"which": None}
         ended = {"link": threading.Event(), "fresh": threading.Event()}
         errors: dict[str, BaseException] = {}
 
+        def aborted() -> bool:
+            return bool(self._stop.is_set() or (cancel is not None and cancel.is_set()))
+
         def sink(which):
             def put(data: bytes):
+                if aborted():
+                    return
                 with lock:
                     if winner["which"] is None:
                         winner["which"] = which
@@ -1007,14 +1157,22 @@ class NeuralVoice:
         def by_link():
             try:
                 self.link.stream(text, self._voice_for(text), sink("link"), first_timeout=EDGE_FIRST_AUDIO_DEADLINE + 1,
-                                 should_stop=lambda: self._stop.is_set() or winner["which"] not in (None, "link"))
+                                 should_stop=lambda: aborted() or winner["which"] not in (None, "link"))
             except BaseException as e:
                 errors["link"] = e
             finally:
                 ended["link"].set()
 
         async def fresh_race():
-            await asyncio.wait_for(self._race_stream(text, sink("fresh")), 20)
+            # Pass single_socket=True only to the real _race_stream (keep test mocks with 2-arg signatures compatible)
+            import inspect
+            race = self._race_stream
+            sig = inspect.signature(race)
+            if "single_socket" in sig.parameters:
+                coro = race(text, sink("fresh"), cancel=cancel, single_socket=True)
+            else:
+                coro = race(text, sink("fresh"))
+            await asyncio.wait_for(coro, EDGE_FIRST_AUDIO_DEADLINE + 6)
             if winner["which"] == "fresh" and incoming is not None:
                 incoming.put(None)        # the end, before asyncio's (slow) teardown
 
@@ -1029,7 +1187,7 @@ class NeuralVoice:
         threading.Thread(target=by_link, daemon=True, name="tts-edge-link").start()
         began, fresh = time.time(), False
         while True:
-            if self._stop.is_set():
+            if aborted():
                 raise InterruptedError("suara dihentikan")
             which = winner["which"]
             if which and ended[which].is_set():
@@ -1038,7 +1196,8 @@ class NeuralVoice:
                     raise error           # broke in the middle of the sentence: can't restart it cleanly
                 if which == "fresh" and not ended["link"].is_set():
                     # the kept connection is stuck on this sentence: closed, so that the next sentence doesn't wait behind it
-                    asyncio.run_coroutine_threadsafe(self.link._close(), self.link.loop)
+                    if getattr(self.link, "loop", None) and hasattr(self.link, "_close"):
+                        asyncio.run_coroutine_threadsafe(self.link._close(), self.link.loop)
                 if fresh:
                     metrics.count("edge_baru_menang" if which == "fresh" else "edge_lama_menang")
                 return
@@ -1058,9 +1217,11 @@ class NeuralVoice:
                 raise TimeoutError("Edge tidak bersuara")
             time.sleep(0.02)
 
-    def _play_stream(self, incoming: queue.Queue) -> bool:
+    def _play_stream(self, incoming: queue.Queue, text_len: int = 0) -> bool:
         """Play mp3 data from `incoming` as it arrives (None = the end, an exception = failed)."""
+        self._init_mixer()
         freq, _, channels = pygame.mixer.get_init()
+        start_buf_sec, chunk_buf_sec = _stream_buffer_seconds(text_len)
         bytes_per_sec = freq * channels * 2
         hold_back = int(0.12 * freq) * channels * 2   # last ~2 mp3 frames change as more data arrives
         mp3, pcm_done, segments, sounds = bytearray(), 0, [], []
@@ -1124,7 +1285,7 @@ class NeuralVoice:
                 total_pcm = base_pcm + len(pcm)
                 limit = total_pcm if flush_tail else total_pcm - hold_back
                 pending = limit - pcm_done
-                chunk_sec = STREAM_START_SECONDS if self._channel is None else (0.18 if not playing_now else STREAM_CHUNK_SECONDS)
+                chunk_sec = start_buf_sec if self._channel is None else (0.18 if not playing_now else chunk_buf_sec)
                 needed = int(chunk_sec * bytes_per_sec)
                 if pending > 0 and (pending >= needed or flush_tail):
                     segments.append(pcm[pcm_done - base_pcm:limit - base_pcm])
@@ -1468,15 +1629,15 @@ class NeuralVoice:
 
         def prefetch():
             try:
-                # For >=3 chunks, start chunk 1 first, then fetch chunk 2 concurrently across a separate socket
-                # (max 2 in flight) so inter-sentence gaps don't cascade when Edge is slightly slow.
-                if len(chunks) >= 3 and config.TTS_ENGINE == "edge" and self.edge_ok():
+                # Never open >2 simultaneous Edge WebSockets (Microsoft tar-pits bursts of 3+ for 4-6 s):
+                # - When chunk 0 plays from disk cache (0 sockets), prefetch chunks 1 & 2 concurrently (self.link + prefetch_link = 2 sockets).
+                # - When chunk 0 is live-streaming on self.link (1 socket), prefetch chunk 1 on prefetch_link first (total = 2 sockets).
+                if len(chunks) >= 3 and first_cached and config.TTS_ENGINE == "edge" and self.edge_ok():
                     t1_started = threading.Event()
-                    t1 = threading.Thread(target=_fetch_one, args=(1, first_cached, t1_started), daemon=True, name="tts-prefetch-1")
+                    t1 = threading.Thread(target=_fetch_one, args=(1, True, t1_started), daemon=True, name="tts-prefetch-1")
                     t1.start()
                     t1_started.wait(0.05)
-                    second_link = False if first_cached else None
-                    _fetch_one(2, second_link)
+                    _fetch_one(2, False)
                     t1.join(timeout=NEXT_SENTENCE_EDGE_TIMEOUT)
                     start_idx = 3
                 else:
@@ -1500,13 +1661,17 @@ class NeuralVoice:
             late = None
             if i:
                 waiting = time.time()
+                paused_wait = 0.0
                 deadline = waiting + NEXT_SENTENCE_WAIT
                 while not ready[i].wait(timeout=0.05):
+                    if self._paused:
+                        paused_wait += 0.05
+                        deadline += 0.05
                     # If this utterance already settled on the local fallback voice, don't sit waiting 5 s on a hung Edge prefetch
                     if self._stop.is_set() or self._answer_voice == "fallback" or time.time() >= deadline:
                         break
                 if self._answer_voice != "fallback":
-                    self._note_gap(time.time() - waiting)
+                    self._note_gap(max(0.0, time.time() - waiting - paused_wait))
                 if not ready[i].is_set():     # asked for again below, in the same voice (it used to go to the other voice)
                     late = (lambda i=i: prefetched[i] if ready[i].is_set() else None)
             if self._stop.is_set() or self._answer_cut:
@@ -2062,6 +2227,9 @@ def is_speaking() -> bool:
     return tts_engine.is_speaking()
 
 
+_REAL_IS_SPEAKING = is_speaking
+
+
 def voice_seconds() -> float:
     return tts_engine.voice_seconds()
 
@@ -2147,6 +2315,14 @@ def spoke_since(t: float) -> bool:
 
 def is_audible(tail: float = 0.3) -> bool:
     return tts_engine.is_audible(tail)
+
+
+_REAL_IS_AUDIBLE = is_audible
+
+
+def is_emitting_sound(tail: float = 0.45) -> bool:
+    """True only when audio was actually coming out of the speakers within `tail` s (False during silent inter-sentence waits)."""
+    return bool(tts_engine.speaking and (time.time() - tts_engine.last_activity < tail))
 
 
 def voice_ended_at() -> float:

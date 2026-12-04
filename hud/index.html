@@ -478,6 +478,60 @@
   .toast.info, .toast.reminder, .toast.message { background: var(--surface-3); border-color: var(--line-2); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); }
   .proj-name { font-size: 13.5px; } .proj-sub, .build-step { font-family: var(--sans); font-size: 12px; }
   .gal-item { border-radius: 9px; }
+  /* ── first-time setup banner, search & setup wizard ── */
+  .setup-banner[hidden] { display: none; }
+  .setup-banner { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 20px; background: linear-gradient(90deg, rgba(63, 216, 255, 0.14), rgba(255, 181, 71, 0.12)); border-bottom: 1px solid var(--line-strong); font-size: 13.5px; color: var(--text); }
+  .setup-banner .sb-text { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .setup-banner .sb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warm); box-shadow: 0 0 8px var(--warm); flex: 0 0 auto; }
+  .setup-banner .sb-btns { display: flex; gap: 8px; flex: 0 0 auto; }
+  .cp-head-right { display: flex; align-items: center; gap: 10px; flex: 1; justify-content: flex-end; min-width: 0; }
+  .cp-search { width: min(320px, 100%); background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 9px; color: var(--text); font-family: var(--sans); font-size: 13.5px; padding: 8px 12px; outline: none; }
+  .cp-search:focus { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+  .cp-search-tag { display: inline-block; font: 600 10.5px var(--tech); color: var(--cyan-soft); background: rgba(63, 216, 255, 0.1); border-radius: 6px; padding: 2px 7px; margin-left: 8px; vertical-align: middle; }
+  .setup-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 12px 0 18px; }
+  .setup-check { background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 13px; display: flex; flex-direction: column; gap: 4px; }
+  .setup-check.ok { border-color: rgba(82, 229, 166, 0.45); }
+  .setup-check.warn { border-color: rgba(255, 180, 79, 0.45); }
+  .setup-check .sc-top { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--text); }
+  .setup-check .sc-pill { font: 600 10px var(--tech); padding: 2px 7px; border-radius: 999px; background: rgba(255, 180, 79, 0.16); color: var(--warm); }
+  .setup-check.ok .sc-pill { background: rgba(82, 229, 166, 0.16); color: var(--good); }
+  .setup-check .sc-detail { font-size: 12px; color: var(--text-2); line-height: 1.35; }
+  .setup-card { background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+  .setup-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .setup-step-title { font-size: 15px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .setup-step-num { width: 24px; height: 24px; border-radius: 50%; background: rgba(63, 216, 255, 0.18); color: var(--cyan-soft); font: 700 12px var(--tech); display: inline-flex; align-items: center; justify-content: center; }
+  .setup-desc { font-size: 13px; color: var(--text-2); margin: 0 0 12px; line-height: 1.45; }
+  .setup-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 10px; }
+  .setup-field { display: flex; flex-direction: column; gap: 5px; }
+  .setup-field label { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .setup-field input[type=text], .setup-field input[type=password], .setup-field select { width: 100%; background: var(--panel-strong); border: 1px solid var(--line-2); border-radius: 9px; color: var(--text); font-family: var(--sans); font-size: 14px; padding: 8px 11px; outline: none; }
+  .setup-field input:focus, .setup-field select:focus { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+  .setup-field select option { background: #06192a; }
+  .setup-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .setup-inline input { flex: 1; min-width: 180px; }
+  .key-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .key-pill { font: 600 11.5px var(--font-mono); color: var(--good); background: rgba(82, 229, 166, 0.12); border: 1px solid rgba(82, 229, 166, 0.35); border-radius: 7px; padding: 3px 9px; }
+  .key-pill.empty { color: var(--warm); background: rgba(255, 180, 79, 0.12); border-color: rgba(255, 180, 79, 0.35); }
+  .model-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .model-chip { font: 600 11.5px var(--font-mono); background: var(--surface-3); border: 1px solid var(--line-2); color: var(--text); border-radius: 7px; padding: 4px 9px; cursor: pointer; }
+  .model-chip.on, .model-chip:hover { border-color: var(--cyan); color: var(--cyan-soft); background: rgba(63, 216, 255, 0.12); }
+  .setup-msg { font-size: 13px; margin-top: 8px; padding: 8px 11px; border-radius: 9px; background: var(--surface-3); color: var(--text-2); display: none; line-height: 1.4; }
+  .setup-msg.show { display: block; }
+  .setup-msg.ok { background: rgba(82, 229, 166, 0.12); color: var(--good); border: 1px solid rgba(82, 229, 166, 0.3); }
+  .setup-msg.err { background: rgba(255, 93, 93, 0.12); color: #ff9b9b; border: 1px solid rgba(255, 93, 93, 0.3); }
+  .setup-msg.warn { background: rgba(255, 180, 79, 0.12); color: var(--warm); border: 1px solid rgba(255, 180, 79, 0.3); }
+  .setup-subcard { background: rgba(2, 10, 18, 0.45); border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; margin-top: 10px; }
+  .setup-subcard h4 { margin: 0 0 6px; font-size: 13.5px; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .setup-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 13.5px; color: var(--text); }
+  .setup-details { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
+  .setup-details summary { cursor: pointer; color: var(--cyan-soft); font-weight: 600; }
+  .setup-details ol { margin: 6px 0 0 18px; padding: 0; line-height: 1.5; }
+  .lamp-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); margin-top: 6px; }
+  .lamp-meta { font-size: 12px; color: var(--text-2); }
+  .secret-wrap { display: flex; flex-direction: column; gap: 7px; }
+  .secret-top { display: flex; gap: 6px; align-items: center; }
+  .secret-top input { flex: 1; min-width: 0; }
+  .secret-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .job { border-top-style: solid; } .proj-row { border-top-style: solid; }
   .curtain b { letter-spacing: 0.2em; font-size: 22px; color: var(--text); }
   .sub-title { font: 600 12px var(--sans); letter-spacing: 0; color: var(--text-3); margin: 11px 0 2px; }
@@ -536,6 +590,14 @@
       <div class="clock"><div id="clock">00:00:00</div><div id="date">—</div></div>
     </div>
   </header>
+
+  <div class="setup-banner" id="setupBanner" hidden role="region" aria-label="Setup awal Digidaw">
+    <div class="sb-text"><span class="sb-dot"></span><span><b>Setup awal belum lengkap:</b> tambahkan Gemini API key (gratis) atau atur otak lokal, suara, dan profil Anda dalam 1 menit.</span></div>
+    <div class="sb-btns">
+      <button class="btn primary" type="button" id="setupBannerBtn">BUKA SETUP CEPAT</button>
+      <button class="btn" type="button" id="setupBannerDismiss">NANTI</button>
+    </div>
+  </div>
 
   <main class="main">
     <!-- LEFT: today, the machine, the room -->
@@ -721,10 +783,13 @@
 <div class="overlay" id="cpOverlay" role="dialog" aria-modal="true" aria-labelledby="cpTitle">
   <div class="cp">
     <div class="cp-head">
-      <div><div class="cp-title" id="cpTitle">CONTROL PANEL</div><div class="cp-sub">Atur cara Digidaw mendengar, berbicara, dan bekerja untuk Anda.</div></div>
-      <button class="top-btn" id="cpClose" title="Tutup (Esc)" aria-label="Tutup Control Panel">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
+      <div><div class="cp-title" id="cpTitle">CONTROL PANEL</div><div class="cp-sub">Atur API key, otak AI, suara, integrasi, dan cara Digidaw bekerja untuk Anda.</div></div>
+      <div class="cp-head-right">
+        <input type="search" class="cp-search" id="cpSearch" placeholder="Cari pengaturan… (API key, suara, kota, PIN)" aria-label="Cari pengaturan">
+        <button class="top-btn" id="cpClose" title="Tutup (Esc)" aria-label="Tutup Control Panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
     </div>
     <nav class="cp-nav" id="cpNav"></nav>
     <div class="cp-body" id="cpBody"><div class="empty">Memuat pengaturan…</div></div>
@@ -755,6 +820,7 @@
     paused:    { label: "DIJEDA", hint: 'Tidak mendengarkan — ucapkan "Digidaw, aktif", tekan Esc / Ctrl+Alt+D, atau ▶ di atas' },
   };
   let paused = false;
+  let setupNeeded = false, setupBannerDismissed = false;
   let escToTalk = "off", lastEsc = 0;
   function renderUpdate(u) {
     const on = !!(u && u.running);
@@ -827,11 +893,16 @@
   document.querySelectorAll("[data-lamp-color]").forEach((b) => b.addEventListener("click", () => sendAction(`lamp:color:${b.dataset.lampColor}`)));
   document.querySelectorAll("[data-lamp-scene]").forEach((b) => b.addEventListener("click", () => sendAction(`lamp:scene:${b.dataset.lampScene}`)));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "/" && document.activeElement !== $("cmdInput")) { e.preventDefault(); $("cmdInput").focus(); }
+    const tag = (document.activeElement && document.activeElement.tagName) || "";
+    const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (e.key === "/" && !cp.open && !typing && document.activeElement !== $("cmdInput")) { e.preventDefault(); $("cmdInput").focus(); }
     if (e.key === "Escape") {
       if (e.repeat) return;
       if (!$("alarmBanner").hidden) { sendAction("alarm_stop"); return; }
-      if (cp.open) { closeSettings(); return; }
+      if (cp.open) {
+        if (cp.search) { cp.search = ""; $("cpSearch").value = ""; renderSettings(cp.section || "Setup Cepat"); return; }
+        closeSettings(); return;
+      }
       const zoom = document.querySelector(".preview-zoom");
       if (zoom) { zoom.remove(); return; }
       const input = $("cmdInput");
@@ -1376,7 +1447,9 @@
       const actions = document.createElement("div"); actions.className = "mini-actions";
       const check = document.createElement("button"); check.className = "btn"; check.type = "button"; check.textContent = "PERIKSA ULANG";
       check.addEventListener("click", () => { renderAi({ state: "checking", detail: "" }); sendAction("ai_check"); setTimeout(refreshDeck, 2500); });
-      actions.appendChild(check); box.appendChild(actions);
+      const cfgKey = document.createElement("button"); cfgKey.className = "btn"; cfgKey.type = "button"; cfgKey.textContent = "ATUR API KEY";
+      cfgKey.addEventListener("click", () => { closeAiDetail(); openSettings("Setup Cepat"); });
+      actions.append(check, cfgKey); box.appendChild(actions);
     }
   }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && deck.open) closeAiDetail(); });
@@ -1443,6 +1516,8 @@
   function handle(ev) {
     switch (ev.type) {
       case "hello":
+        setupNeeded = !!ev.setup_needed;
+        if (!setupBannerDismissed) $("setupBanner").hidden = !setupNeeded;
         if (ev.open_settings) openSettings(ev.open_settings);
         renderDeck(ev.ai_status);
         if (!ev.ai_status || !ev.ai_status.providers) refreshDeckSoon();
@@ -1513,7 +1588,7 @@
                                              ev.high ? "danger" : ev.medium ? "warning" : "info");
         break;
       case "ai": renderAi(ev); refreshDeckSoon(); break;
-      case "settings": refreshWorkspaceSoon(); if (!cp.open) toast("Pengaturan Digidaw diperbarui.", "info"); break;
+      case "settings": refreshWorkspaceSoon(); if (cp.open && cp.section === "Setup Cepat") renderSettings("Setup Cepat"); if (!cp.open) toast("Pengaturan Digidaw diperbarui.", "info"); break;
       case "shutdown":
         $("curtainTitle").textContent = ev.restart ? "MEMULAI ULANG…" : "DIGIDAW DIMATIKAN";
         $("curtainText").textContent = ev.restart ? "HUD akan tersambung kembali otomatis." : "Jalankan lagi dari shortcut Digidaw di Desktop.";
@@ -1991,12 +2066,14 @@
   }
 
   // ── control panel ──
-  const cp = { open: false, fields: [], section: "", dirty: {} };
+  const cp = { open: false, fields: [], section: "", dirty: {}, search: "", setupSaveFn: null };
   function cpStatus(text, kind = "") { const el = $("cpStatus"); el.textContent = text; el.className = `cp-status ${kind}`; }
 
   async function openSettings(section) {
-    if (typeof section === "string") cp.section = section;
-    cp.open = true; cp.dirty = {};
+    if (typeof section === "string" && section) cp.section = section;
+    else if (!cp.section || setupNeeded) cp.section = "Setup Cepat";
+    cp.open = true; cp.dirty = {}; cp.search = ""; cp.setupSaveFn = null;
+    $("cpSearch").value = "";
     $("cpOverlay").classList.add("open");
     $("cpRestart").hidden = true;
     cpStatus("");
@@ -2004,37 +2081,61 @@
       const r = await fetch(`/api/settings?token=${encodeURIComponent(TOKEN)}`);
       const data = await r.json();
       cp.fields = data.fields;
-      renderSettings(cp.section || cp.fields[0].section);
+      renderSettings(cp.section || "Setup Cepat");
     } catch (e) { cpStatus("Tidak bisa memuat pengaturan.", "err"); }
   }
-  function closeSettings() { cp.open = false; stopSound(); $("cpOverlay").classList.remove("open"); }
+  function closeSettings() { cp.open = false; cp.setupSaveFn = null; stopSound(); $("cpOverlay").classList.remove("open"); }
 
   function renderSettings(section) {
     cp.section = section;
-    const sections = [...new Set(cp.fields.map((f) => f.section)), "Tentang & Daya"];
+    cp.setupSaveFn = null;
+    const sections = ["Setup Cepat", ...new Set(cp.fields.map((f) => f.section)), "Tentang & Daya"];
     sections.splice(sections.indexOf("Alarm") + 1, 0, "Rutinitas", "Ruang Kerja");
     const nav = $("cpNav"); nav.textContent = "";
     sections.forEach((name) => {
       const b = document.createElement("button");
       b.textContent = name;
-      b.className = name === section ? "active" : "";
-      b.addEventListener("click", () => renderSettings(name));
+      b.className = !cp.search && name === section ? "active" : "";
+      b.addEventListener("click", () => { cp.search = ""; $("cpSearch").value = ""; renderSettings(name); });
       nav.appendChild(b);
     });
     const body = $("cpBody"); body.textContent = "";
+    if (cp.search) {
+      const q = cp.search.toLowerCase();
+      const matches = cp.fields.filter((f) => `${f.label} ${f.help || ""} ${f.section} ${f.key}`.toLowerCase().includes(q));
+      const title = document.createElement("div");
+      title.className = "cp-section-title"; title.textContent = `Hasil pencarian "${cp.search}" (${matches.length})`;
+      body.appendChild(title);
+      if (!matches.length) {
+        const empty = document.createElement("div"); empty.className = "empty";
+        empty.textContent = "Tidak ada pengaturan yang cocok. Coba kata kunci lain seperti: API, suara, kota, PIN, atau hotkey.";
+        body.appendChild(empty);
+        return;
+      }
+      matches.forEach((f) => body.appendChild(renderField(f, true)));
+      return;
+    }
     const title = document.createElement("div");
     title.className = "cp-section-title"; title.textContent = section;
     body.appendChild(title);
+    if (section === "Setup Cepat") return renderQuickSetup(body);
     if (section === "Tentang & Daya") return renderPower(body);
     if (section === "Rutinitas") return renderRoutines(body);
     if (section === "Ruang Kerja") return renderWorkspaceSessions(body);
-    cp.fields.filter((f) => f.section === section).forEach((f) => body.appendChild(renderField(f)));
+    cp.fields.filter((f) => f.section === section).forEach((f) => body.appendChild(renderField(f, false)));
   }
 
-  function renderField(f) {
+  const setupPost = (path, body) => fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+    body: JSON.stringify(body || {}),
+  }).then((r) => r.json());
+
+  function renderField(f, showSection = false) {
     const row = document.createElement("div"); row.className = "field";
     const info = document.createElement("div");
     const label = document.createElement("div"); label.className = "field-label"; label.textContent = f.label;
+    if (showSection) { const st = document.createElement("span"); st.className = "cp-search-tag"; st.textContent = f.section; label.appendChild(st); }
     if (f.restart) { const r = document.createElement("span"); r.className = "field-restart"; r.textContent = "· perlu restart"; label.appendChild(r); }
     info.appendChild(label);
     if (f.help) { const h = document.createElement("div"); h.className = "field-help"; h.textContent = f.help; info.appendChild(h); }
@@ -2061,27 +2162,500 @@
       const input = document.createElement("input"); input.type = "text"; input.value = current || ""; input.placeholder = "Belum diatur";
       input.setAttribute("aria-label", f.label);
       input.addEventListener("change", () => set(input.value));
-      const pick = document.createElement("button"); pick.className = "btn"; pick.textContent = "PILIH…";
+      const pick = document.createElement("button"); pick.className = "btn"; pick.type = "button"; pick.textContent = "PILIH…";
       pick.addEventListener("click", async () => {
         cpStatus("Pilih folder di jendela yang muncul…");
         const r = await fetch("/api/pick-folder", { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify({ initial: input.value }) });
         const { path } = await r.json();
         if (path) { input.value = path; set(path); } else cpStatus("");
       });
-      const clear = document.createElement("button"); clear.className = "btn"; clear.textContent = "✕"; clear.title = "Kosongkan";
+      const clear = document.createElement("button"); clear.className = "btn"; clear.type = "button"; clear.textContent = "✕"; clear.title = "Kosongkan";
       clear.addEventListener("click", () => { input.value = ""; set(""); });
       control.append(input, pick, clear);
+    } else if (f.type === "secret") {
+      control = document.createElement("div"); control.className = "secret-wrap";
+      const pills = document.createElement("div"); pills.className = "key-pills";
+      const masked = f.masked || [];
+      if (masked.length) {
+        masked.forEach((m, idx) => { const p = document.createElement("span"); p.className = "key-pill"; p.textContent = `Key ${idx + 1}: ${m}`; pills.appendChild(p); });
+      } else {
+        const p = document.createElement("span"); p.className = "key-pill empty"; p.textContent = "Belum ada key"; pills.appendChild(p);
+      }
+      const top = document.createElement("div"); top.className = "secret-top";
+      const input = document.createElement("input");
+      input.type = "password";
+      input.value = cp.dirty[f.key] || "";
+      input.placeholder = f.has_value ? "Isi untuk mengganti / tambah cadangan" : "Tempel API key di sini…";
+      input.setAttribute("aria-label", f.label);
+      input.addEventListener("input", () => set(input.value));
+      const eye = document.createElement("button"); eye.type = "button"; eye.className = "btn"; eye.textContent = "LIHAT";
+      eye.addEventListener("click", () => {
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        eye.textContent = show ? "SEMBUNYI" : "LIHAT";
+      });
+      top.append(input, eye);
+      const acts = document.createElement("div"); acts.className = "secret-actions";
+      const testBtn = document.createElement("button"); testBtn.type = "button"; testBtn.className = "btn"; testBtn.textContent = "UJI KEY";
+      testBtn.addEventListener("click", async () => {
+        cpStatus("Menguji koneksi Gemini API key…");
+        const res = await setupPost("/api/setup/test-gemini", { key: input.value.trim() });
+        cpStatus(res.message || (res.ok ? "API key valid." : "API key gagal."), res.ok ? "ok" : "err");
+      });
+      const getBtn = document.createElement("button"); getBtn.type = "button"; getBtn.className = "btn"; getBtn.textContent = "BUAT KEY GRATIS ↗";
+      getBtn.addEventListener("click", () => sendAction("open_setup_link:gemini_apikey"));
+      acts.append(testBtn, getBtn);
+      if (f.has_value) {
+        const addBtn = document.createElement("button"); addBtn.type = "button"; addBtn.className = "btn"; addBtn.textContent = "+ CADANGAN";
+        addBtn.addEventListener("click", async () => {
+          if (!input.value.trim()) return cpStatus("Tempel API key cadangan dulu di kolom di atas.", "warn");
+          const res = await setupPost("/api/setup/gemini-key", { key: input.value.trim(), mode: "append" });
+          if (res.ok) { input.value = ""; delete cp.dirty[f.key]; await openSettings(cp.section); cpStatus(`Key cadangan ditambahkan (${res.count} key aktif).`, "ok"); }
+          else cpStatus(res.error || "Gagal menambah key.", "err");
+        });
+        const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "btn danger"; delBtn.textContent = "HAPUS";
+        delBtn.addEventListener("click", async () => {
+          if (!confirm("Hapus semua Gemini API key dari file .env?")) return;
+          const res = await setupPost("/api/setup/gemini-key", { mode: "clear" });
+          if (res.ok) { input.value = ""; delete cp.dirty[f.key]; await openSettings(cp.section); cpStatus("API key dihapus dari .env.", "ok"); }
+        });
+        acts.append(addBtn, delBtn);
+      }
+      control.append(pills, top, acts);
     } else {
       control = document.createElement("input");
-      control.type = f.type === "secret" ? "password" : f.type === "int" ? "number" : "text";
+      control.type = f.type === "int" ? "number" : "text";
       if (f.type === "int") { control.min = f.min; control.max = f.max; }
-      control.value = f.type === "secret" ? (cp.dirty[f.key] || "") : (current ?? "");
-      if (f.type === "secret") control.placeholder = f.has_value ? "•••••••• (tersimpan — isi untuk mengganti)" : "Tempel API key di sini";
+      control.value = current ?? "";
       control.setAttribute("aria-label", f.label);
       control.addEventListener("input", () => set(control.value));
     }
     row.appendChild(control);
     return row;
+  }
+
+  async function renderQuickSetup(body) {
+    const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const loading = mk("div", "empty", "Memeriksa kesiapan API key, Ollama, suara, dan integrasi…");
+    body.appendChild(loading);
+    let st;
+    try {
+      st = await fetch(`/api/setup/status?token=${encodeURIComponent(TOKEN)}`).then((r) => r.json());
+    } catch (e) {
+      loading.textContent = "Gagal memuat status setup. Coba klik lagi.";
+      return;
+    }
+    body.textContent = "";
+    const topHead = mk("div", "setup-card-head");
+    topHead.append(mk("div", "cp-section-title", `Setup Cepat (${st.ready_count}/${st.total_checks} siap)`));
+    const recheck = mk("button", "btn", "PERIKSA ULANG"); recheck.type = "button";
+    recheck.addEventListener("click", () => renderSettings("Setup Cepat"));
+    topHead.appendChild(recheck);
+    body.appendChild(topHead);
+
+    const grid = mk("div", "setup-summary");
+    (st.checks || []).forEach((c) => {
+      const card = mk("div", `setup-check ${c.ok ? "ok" : "warn"}`);
+      const top = mk("div", "sc-top");
+      top.append(mk("span", "", c.label), mk("span", "sc-pill", c.ok ? "SIAP" : "PERLU ATUR"));
+      card.append(top, mk("div", "sc-detail", c.detail || ""));
+      grid.appendChild(card);
+    });
+    body.appendChild(grid);
+
+    const p = st.profile || {};
+    const draft = {
+      USER_TITLE: p.USER_TITLE || "Sir",
+      ADDRESS_STYLE: p.ADDRESS_STYLE || "anda",
+      DEFAULT_CITY: p.DEFAULT_CITY || "",
+      BRAIN_MODE: p.BRAIN_MODE || "hybrid",
+      LOCAL_MODEL: p.LOCAL_MODEL || "qwen3:4b-instruct",
+      TTS_ENGINE: p.TTS_ENGINE || "edge",
+      EDGE_VOICE_ID: p.EDGE_VOICE_ID || "id-ID-ArdiNeural",
+      PROJECT_DIR: p.PROJECT_DIR || "",
+      PROJECTS_ROOT: p.PROJECTS_ROOT || "",
+      START_WITH_WINDOWS: !!p.START_WITH_WINDOWS,
+      BOOT_STANDBY: !!p.BOOT_STANDBY,
+      MOBILE_HUD: !!p.MOBILE_HUD,
+      MOBILE_PIN: "",
+    };
+    let pendingApiKey = "";
+    const markDirty = () => cpStatus("Klik 'SIMPAN & SELESAIKAN SETUP' di bawah untuk menerapkan.", "warn");
+    const showMsg = (el, text, kind) => { el.textContent = text; el.className = `setup-msg show ${kind || ""}`; };
+
+    // ── Langkah 1: Otak AI & API Key ──
+    const s1 = mk("div", "setup-card");
+    const s1h = mk("div", "setup-card-head");
+    const s1t = mk("div", "setup-step-title"); s1t.append(mk("span", "setup-step-num", "1"), "Otak AI & Gemini API Key");
+    const getKeyBtn = mk("button", "btn", "BUAT GEMINI API KEY GRATIS ↗"); getKeyBtn.type = "button";
+    getKeyBtn.addEventListener("click", () => sendAction("open_setup_link:gemini_apikey"));
+    s1h.append(s1t, getKeyBtn);
+    s1.append(s1h, mk("p", "setup-desc", "Gemini dipakai untuk pencarian internet, berita, analisis layar, dan pertanyaan mendalam. Disimpan aman di file .env (izin 600, tidak di-upload ke GitHub). Boleh masukkan beberapa key dipisahkan koma untuk cadangan otomatis."));
+
+    const pills = mk("div", "key-pills");
+    const maskedKeys = (st.gemini && st.gemini.masked) || [];
+    if (maskedKeys.length) {
+      maskedKeys.forEach((m, i) => pills.appendChild(mk("span", "key-pill", `Key ${i + 1}: ${m}`)));
+    } else {
+      pills.appendChild(mk("span", "key-pill empty", "Belum ada Gemini API key tersimpan"));
+    }
+    s1.appendChild(pills);
+
+    const keyRow = mk("div", "setup-inline");
+    const keyInput = mk("input"); keyInput.type = "password";
+    keyInput.placeholder = maskedKeys.length ? "Tempel API key baru untuk mengganti / tambah cadangan…" : "Tempel Gemini API key Anda di sini…";
+    keyInput.setAttribute("aria-label", "Gemini API key");
+    keyInput.style.cssText = "background:var(--panel-strong);border:1px solid var(--line-2);border-radius:9px;color:var(--text);font-size:14px;padding:8px 11px;";
+    keyInput.addEventListener("input", () => { pendingApiKey = keyInput.value.trim(); markDirty(); });
+    const eyeBtn = mk("button", "btn", "LIHAT"); eyeBtn.type = "button";
+    eyeBtn.addEventListener("click", () => {
+      const show = keyInput.type === "password";
+      keyInput.type = show ? "text" : "password";
+      eyeBtn.textContent = show ? "SEMBUNYI" : "LIHAT";
+    });
+    const testKeyBtn = mk("button", "btn", "UJI KONEKSI"); testKeyBtn.type = "button";
+    const keyMsg = mk("div", "setup-msg");
+    testKeyBtn.addEventListener("click", async () => {
+      showMsg(keyMsg, "Menguji koneksi ke Gemini…", "");
+      const res = await setupPost("/api/setup/test-gemini", { key: keyInput.value.trim() });
+      showMsg(keyMsg, res.message || (res.ok ? "Valid." : "Gagal."), res.ok ? (res.kind === "ok" ? "ok" : "warn") : "err");
+    });
+    const saveKeyBtn = mk("button", "btn primary", maskedKeys.length ? "GANTI KEY" : "SIMPAN KEY"); saveKeyBtn.type = "button";
+    saveKeyBtn.addEventListener("click", async () => {
+      if (!keyInput.value.trim()) return showMsg(keyMsg, "Tempel Gemini API key terlebih dahulu.", "warn");
+      const res = await setupPost("/api/setup/gemini-key", { key: keyInput.value.trim(), mode: "replace" });
+      if (res.ok) { showMsg(keyMsg, `Tersimpan (${res.count} key aktif di .env).`, "ok"); pendingApiKey = ""; renderSettings("Setup Cepat"); }
+      else showMsg(keyMsg, res.error || "Gagal menyimpan key.", "err");
+    });
+    keyRow.append(keyInput, eyeBtn, testKeyBtn, saveKeyBtn);
+    if (maskedKeys.length) {
+      const addBackup = mk("button", "btn", "+ CADANGAN"); addBackup.type = "button";
+      addBackup.addEventListener("click", async () => {
+        if (!keyInput.value.trim()) return showMsg(keyMsg, "Tempel key cadangan di kolom dulu.", "warn");
+        const res = await setupPost("/api/setup/gemini-key", { key: keyInput.value.trim(), mode: "append" });
+        if (res.ok) { pendingApiKey = ""; renderSettings("Setup Cepat"); cpStatus(`Key cadangan tersimpan (${res.count} key).`, "ok"); }
+        else showMsg(keyMsg, res.error || "Gagal menambah key.", "err");
+      });
+      const clearKey = mk("button", "btn danger", "HAPUS KEY"); clearKey.type = "button";
+      clearKey.addEventListener("click", async () => {
+        if (!confirm("Hapus Gemini API key dari file .env?")) return;
+        await setupPost("/api/setup/gemini-key", { mode: "clear" });
+        renderSettings("Setup Cepat");
+      });
+      keyRow.append(addBackup, clearKey);
+    }
+    s1.append(keyRow, keyMsg);
+
+    // Brain mode + Ollama model picker
+    const aiRow = mk("div", "setup-row"); aiRow.style.marginTop = "12px";
+    const fBrain = mk("div", "setup-field");
+    fBrain.appendChild(mk("label", "", "Mode Otak Utama"));
+    const brainSel = mk("select");
+    [["hybrid", "Gabungan (Ollama lokal + Gemini online)"], ["gemini", "Selalu Gemini"], ["local", "Utamakan Lokal (Offline-first)"]].forEach(([v, l]) => {
+      const o = mk("option", "", l); o.value = v; if (v === draft.BRAIN_MODE) o.selected = true; brainSel.appendChild(o);
+    });
+    brainSel.addEventListener("change", () => { draft.BRAIN_MODE = brainSel.value; markDirty(); });
+    fBrain.appendChild(brainSel);
+
+    const fModel = mk("div", "setup-field");
+    const ol = st.ollama || {};
+    fModel.appendChild(mk("label", "", `Model Lokal Ollama (${ol.running ? `${(ol.models || []).length} terpasang` : "tidak aktif"})`));
+    const modelWrap = mk("div", "setup-inline");
+    const modelIn = mk("input"); modelIn.type = "text"; modelIn.value = draft.LOCAL_MODEL; modelIn.placeholder = "qwen3:4b-instruct";
+    modelIn.addEventListener("input", () => { draft.LOCAL_MODEL = modelIn.value.trim(); markDirty(); });
+    const checkOlBtn = mk("button", "btn", "CEK OLLAMA"); checkOlBtn.type = "button";
+    const olMsg = mk("div", "setup-msg");
+    checkOlBtn.addEventListener("click", async () => {
+      showMsg(olMsg, "Memeriksa layanan Ollama…", "");
+      const res = await setupPost("/api/setup/test-ollama", {});
+      if (res.running) {
+        const list = (res.models || []).join(", ") || "belum ada model";
+        showMsg(olMsg, `Ollama aktif! Model terpasang: ${list}.`, res.model_ready ? "ok" : "warn");
+      } else {
+        showMsg(olMsg, res.installed ? "Ollama terpasang tapi belum berjalan. Jalankan: systemctl start ollama" : "Ollama belum terpasang (opsional). Pasang dari ollama.com agar bisa mode offline cepat.", "warn");
+      }
+    });
+    modelWrap.append(modelIn, checkOlBtn);
+    if (!ol.installed) {
+      const dlOl = mk("button", "btn", "UNDUH OLLAMA ↗"); dlOl.type = "button";
+      dlOl.addEventListener("click", () => sendAction("open_setup_link:ollama"));
+      modelWrap.appendChild(dlOl);
+    }
+    fModel.appendChild(modelWrap);
+    if ((ol.models || []).length) {
+      const chips = mk("div", "model-chips");
+      ol.models.forEach((m) => {
+        const c = mk("button", `model-chip${m === draft.LOCAL_MODEL ? " on" : ""}`, m); c.type = "button";
+        c.addEventListener("click", () => {
+          modelIn.value = m; draft.LOCAL_MODEL = m;
+          chips.querySelectorAll(".model-chip").forEach((x) => x.classList.toggle("on", x.textContent === m));
+          markDirty();
+        });
+        chips.appendChild(c);
+      });
+      fModel.appendChild(chips);
+    }
+    aiRow.append(fBrain, fModel);
+    s1.append(aiRow, olMsg);
+    body.appendChild(s1);
+
+    // ── Langkah 2: Profil & Suara ──
+    const s2 = mk("div", "setup-card");
+    const s2h = mk("div", "setup-card-head");
+    const s2t = mk("div", "setup-step-title"); s2t.append(mk("span", "setup-step-num", "2"), "Profil & Suara");
+    const testVoiceBtn = mk("button", "btn", "▶ TES SUARA"); testVoiceBtn.type = "button";
+    testVoiceBtn.addEventListener("click", () => sendAction("test_voice"));
+    s2h.append(s2t, testVoiceBtn);
+    s2.appendChild(s2h);
+
+    const profRow = mk("div", "setup-row");
+    const addText = (parent, lbl, key, ph) => {
+      const box = mk("div", "setup-field"); box.appendChild(mk("label", "", lbl));
+      const inp = mk("input"); inp.type = "text"; inp.value = draft[key] || ""; inp.placeholder = ph || "";
+      inp.addEventListener("input", () => { draft[key] = inp.value; markDirty(); });
+      box.appendChild(inp); parent.appendChild(box);
+    };
+    const addSelect = (parent, lbl, key, opts) => {
+      const box = mk("div", "setup-field"); box.appendChild(mk("label", "", lbl));
+      const sel = mk("select");
+      opts.forEach(([v, l]) => { const o = mk("option", "", l); o.value = v; if (String(v) === String(draft[key])) o.selected = true; sel.appendChild(o); });
+      sel.addEventListener("change", () => { draft[key] = sel.value; markDirty(); });
+      box.appendChild(sel); parent.appendChild(box);
+    };
+    addText(profRow, "Sapaan untuk Anda", "USER_TITLE", "Tuan, Sir, Bos, Kak…");
+    addSelect(profRow, "Gaya Bicara", "ADDRESS_STYLE", [["anda", "Sopan santai (saya / Anda)"], ["kamu", "Akrab (aku / kamu)"]]);
+    addText(profRow, "Kota untuk Cuaca & Hujan", "DEFAULT_CITY", "Kosong = deteksi otomatis");
+    s2.appendChild(profRow);
+
+    const voiceRow = mk("div", "setup-row");
+    addSelect(voiceRow, "Mesin Suara (TTS)", "TTS_ENGINE", [
+      ["edge", "Edge Neural (online, paling natural)"],
+      ["piper", "Piper Neural (100% lokal / offline, instan)"],
+      ["gtts", "Google TTS (online)"],
+      ["sapi", "espeak-ng (offline darurat)"],
+    ]);
+    const voicesId = ((st.voice && st.voice.voices_id) || []).map((v) => [v.value, v.label]);
+    addSelect(voiceRow, "Suara Bahasa Indonesia (Edge)", "EDGE_VOICE_ID", voicesId.length ? voicesId : [["id-ID-ArdiNeural", "Ardi (pria, Indonesia)"]]);
+    s2.appendChild(voiceRow);
+    body.appendChild(s2);
+
+    // ── Langkah 3: Folder & Startup ──
+    const s3 = mk("div", "setup-card");
+    const s3t = mk("div", "setup-step-title"); s3t.style.marginBottom = "10px";
+    s3t.append(mk("span", "setup-step-num", "3"), "Folder Kerja & Startup");
+    s3.appendChild(s3t);
+
+    const addFolder = (lbl, key, ph) => {
+      const box = mk("div", "setup-field"); box.style.marginBottom = "10px";
+      box.appendChild(mk("label", "", lbl));
+      const row = mk("div", "folder-row");
+      const inp = mk("input"); inp.type = "text"; inp.value = draft[key] || ""; inp.placeholder = ph;
+      inp.addEventListener("change", () => { draft[key] = inp.value.trim(); markDirty(); });
+      const pick = mk("button", "btn", "PILIH…"); pick.type = "button";
+      pick.addEventListener("click", async () => {
+        cpStatus("Pilih folder di jendela yang muncul…");
+        const r = await fetch("/api/pick-folder", { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify({ initial: inp.value }) });
+        const { path } = await r.json();
+        if (path) { inp.value = path; draft[key] = path; markDirty(); } else cpStatus("");
+      });
+      const clr = mk("button", "btn", "✕"); clr.type = "button"; clr.title = "Kosongkan";
+      clr.addEventListener("click", () => { inp.value = ""; draft[key] = ""; markDirty(); });
+      row.append(inp, pick, clr); box.appendChild(row); s3.appendChild(box);
+    };
+    addFolder("Folder Project Fokus (\"buka project\", \"cari file\")", "PROJECT_DIR", "Belum diatur");
+    addFolder("Folder Induk Project Baru (Project Builder)", "PROJECTS_ROOT", "Default: ~/Projects");
+
+    const addToggle = (parent, lbl, key) => {
+      const t = mk("div", "setup-toggle");
+      t.appendChild(mk("span", "", lbl));
+      const sw = mk("label", "switch");
+      const cb = mk("input"); cb.type = "checkbox"; cb.checked = !!draft[key];
+      cb.addEventListener("change", () => { draft[key] = cb.checked; markDirty(); });
+      sw.append(cb, mk("span")); t.appendChild(sw); parent.appendChild(t);
+    };
+    addToggle(s3, "Jalankan Digidaw otomatis saat login (systemd user service)", "START_WITH_WINDOWS");
+    addToggle(s3, "Mode siaga senyap saat laptop baru nyala (tunggu \"Digidaw aktif\")", "BOOT_STANDBY");
+    body.appendChild(s3);
+
+    // ── Langkah 4: Integrasi Opsional ──
+    const s4 = mk("div", "setup-card");
+    const s4t = mk("div", "setup-step-title"); s4t.style.marginBottom = "6px";
+    s4t.append(mk("span", "setup-step-num", "4"), "Integrasi Opsional (Bisa Diatur Kapan Saja)");
+    s4.append(s4t);
+
+    // 4a. Mobile HUD
+    const mobBox = mk("div", "setup-subcard");
+    mobBox.appendChild(mk("h4", "", "HUD di HP (Wi-Fi Rumah)"));
+    addToggle(mobBox, `Aktifkan HUD HP di port ${p.MOBILE_HUD_PORT || 8766} (butuh restart)`, "MOBILE_HUD");
+    const pinField = mk("div", "setup-field");
+    pinField.appendChild(mk("label", "", p.MOBILE_PIN_SET ? "PIN Masuk HP (sudah diatur — isi untuk mengganti)" : "PIN Masuk HP (4–12 angka)"));
+    const pinIn = mk("input"); pinIn.type = "password"; pinIn.placeholder = p.MOBILE_PIN_SET ? "•••• (biarkan kosong jika tetap)" : "Contoh: 123456";
+    pinIn.addEventListener("input", () => { draft.MOBILE_PIN = pinIn.value.trim(); markDirty(); });
+    pinField.appendChild(pinIn); mobBox.appendChild(pinField);
+    s4.appendChild(mobBox);
+
+    // 4b. Google Calendar
+    const gcBox = mk("div", "setup-subcard");
+    const gc = st.gcal || {};
+    const gcHead = mk("h4");
+    gcHead.append("Google Calendar (Sinkron Agenda ke HP)", mk("span", `key-pill${gc.connected ? "" : " empty"}`, gc.connected ? "TERSAMBUNG" : gc.configured ? "OAUTH SIAP" : "BELUM DIATUR"));
+    gcBox.appendChild(gcHead);
+    const gcFile = mk("input"); gcFile.type = "file"; gcFile.accept = ".json,application/json"; gcFile.hidden = true;
+    const gcMsg = mk("div", "setup-msg");
+    gcFile.addEventListener("change", async () => {
+      const f = gcFile.files[0]; gcFile.value = "";
+      if (!f) return;
+      showMsg(gcMsg, `Mengunggah ${f.name}…`, "");
+      const r = await fetch("/api/setup/gcal-upload", { method: "POST", headers: { "X-Digidaw-Token": TOKEN, "Content-Type": "application/json" }, body: await f.text() });
+      const res = await r.json();
+      showMsg(gcMsg, res.message || res.error || "Selesai.", res.ok ? "ok" : "err");
+      if (res.ok) renderSettings("Setup Cepat");
+    });
+    const gcActs = mk("div", "setup-inline");
+    const upBtn = mk("button", "btn", gc.configured ? "GANTI FILE OAUTH JSON" : "UPLOAD FILE OAUTH JSON"); upBtn.type = "button";
+    upBtn.addEventListener("click", () => gcFile.click());
+    gcActs.appendChild(upBtn);
+    if (gc.configured && !gc.connected) {
+      const connBtn = mk("button", "btn primary", "HUBUNGKAN AKUN GOOGLE"); connBtn.type = "button";
+      connBtn.addEventListener("click", async () => {
+        const res = await setupPost("/api/setup/gcal", { op: "connect" });
+        showMsg(gcMsg, res.message || "Membuka halaman login Google…", res.ok ? "ok" : "err");
+      });
+      gcActs.appendChild(connBtn);
+    }
+    if (gc.connected) {
+      const syncBtn = mk("button", "btn", "SINKRON SEKARANG"); syncBtn.type = "button";
+      syncBtn.addEventListener("click", async () => {
+        showMsg(gcMsg, "Menyinkronkan agenda…", "");
+        const res = await setupPost("/api/setup/gcal", { op: "sync" });
+        showMsg(gcMsg, res.message || "", res.ok ? "ok" : "err");
+      });
+      const discBtn = mk("button", "btn danger", "PUTUSKAN"); discBtn.type = "button";
+      discBtn.addEventListener("click", async () => {
+        if (!confirm("Hentikan sinkronisasi Google Calendar?")) return;
+        await setupPost("/api/setup/gcal", { op: "disconnect" });
+        renderSettings("Setup Cepat");
+      });
+      gcActs.append(syncBtn, discBtn);
+    }
+    const gcDet = mk("details", "setup-details");
+    const gcSum = mk("summary", "", "Cara mendapatkan file OAuth Desktop JSON (3 langkah)");
+    const gcOl = mk("ol");
+    ["Aktifkan Google Calendar API di Google Cloud Console.", "Buat OAuth Client ID bertipe 'Desktop app' lalu unduh file JSON-nya.", "Klik 'UPLOAD FILE OAUTH JSON' di atas lalu klik 'HUBUNGKAN AKUN GOOGLE'."].forEach((tx) => gcOl.appendChild(mk("li", "", tx)));
+    const gcLinks = mk("div", "setup-inline"); gcLinks.style.marginTop = "8px";
+    const bApi = mk("button", "btn", "BUKA CALENDAR API ↗"); bApi.type = "button"; bApi.addEventListener("click", () => sendAction("open_setup_link:gcal_api"));
+    const bCred = mk("button", "btn", "BUKA CREDENTIALS ↗"); bCred.type = "button"; bCred.addEventListener("click", () => sendAction("open_setup_link:gcal_console"));
+    gcLinks.append(bApi, bCred);
+    gcDet.append(gcSum, gcOl, gcLinks);
+    gcBox.append(gcFile, gcActs, gcMsg, gcDet);
+    s4.appendChild(gcBox);
+
+    // 4c. Smart Home Lamps (Bardi / Tuya)
+    const lampBox = mk("div", "setup-subcard");
+    const lampHead = mk("h4");
+    const lamps = st.lamps || [];
+    lampHead.append("Lampu Smart Home (Bardi / Tuya Wi-Fi Lokal)", mk("span", `key-pill${lamps.length ? "" : " empty"}`, lamps.length ? `${lamps.length} LAMPU` : "BELUM ADA"));
+    lampBox.appendChild(lampHead);
+    const lampMsg = mk("div", "setup-msg");
+
+    lamps.forEach((l) => {
+      const it = mk("div", "lamp-item");
+      const meta = mk("div");
+      meta.append(mk("b", "", l.name), mk("div", "lamp-meta", `ID: ${l.id} · IP: ${l.ip} · v${l.version} · Key: ${l.has_key ? l.masked_key : "BELUM ADA"}`));
+      const btns = mk("div", "setup-inline");
+      const tBtn = mk("button", "btn", "TES"); tBtn.type = "button";
+      tBtn.addEventListener("click", async () => {
+        showMsg(lampMsg, `Mengecek ${l.name}…`, "");
+        const res = await setupPost("/api/setup/lamp", { op: "test", id: l.id });
+        showMsg(lampMsg, res.message || "", res.ok ? "ok" : "warn");
+      });
+      const dBtn = mk("button", "btn danger", "✕"); dBtn.type = "button"; dBtn.title = "Hapus lampu";
+      dBtn.addEventListener("click", async () => {
+        if (!confirm(`Hapus lampu "${l.name}" dan Local Key-nya?`)) return;
+        await setupPost("/api/setup/lamp", { op: "delete", id: l.id });
+        renderSettings("Setup Cepat");
+      });
+      btns.append(tBtn, dBtn); it.append(meta, btns); lampBox.appendChild(it);
+    });
+
+    const lampFormRow1 = mk("div", "setup-row"); lampFormRow1.style.marginTop = "10px";
+    const mkLampIn = (parent, lbl, ph, type = "text") => {
+      const f = mk("div", "setup-field"); f.appendChild(mk("label", "", lbl));
+      const i = mk("input"); i.type = type; i.placeholder = ph; f.appendChild(i); parent.appendChild(f); return i;
+    };
+    const lName = mkLampIn(lampFormRow1, "Nama Lampu", "lampu kamar");
+    const lId = mkLampIn(lampFormRow1, "Tuya Device ID", "bfxxxxxxxxxxxxxx");
+    const lIp = mkLampIn(lampFormRow1, "IP Lokal (opsional)", "192.168.1.50");
+    const lampFormRow2 = mk("div", "setup-row");
+    const lKey = mkLampIn(lampFormRow2, "Local Key Tuya (disimpan di .env)", "16 karakter Local Key", "password");
+    const lVerBox = mk("div", "setup-field"); lVerBox.appendChild(mk("label", "", "Versi Protokol"));
+    const lVer = mk("select");
+    [["3.4", "3.4 (umum Bardi baru)"], ["3.5", "3.5"], ["3.3", "3.3"], ["3.1", "3.1"]].forEach(([v, tx]) => {
+      const o = mk("option", "", tx); o.value = v; lVer.appendChild(o);
+    });
+    lVerBox.appendChild(lVer); lampFormRow2.appendChild(lVerBox);
+
+    const lampActs = mk("div", "setup-inline");
+    const scanBtn = mk("button", "btn", "SCAN WI-FI OTOMATIS"); scanBtn.type = "button";
+    const scanHits = mk("div", "model-chips");
+    scanBtn.addEventListener("click", async () => {
+      showMsg(lampMsg, "Memindai perangkat Tuya/Bardi di Wi-Fi lokal (±5 detik)…", "");
+      scanHits.textContent = "";
+      const res = await setupPost("/api/setup/lamp", { op: "scan" });
+      showMsg(lampMsg, res.message || "", (res.found || []).length ? "ok" : "warn");
+      (res.found || []).forEach((dev) => {
+        const chip = mk("button", "model-chip", `${dev.id} · ${dev.ip} (v${dev.version})`); chip.type = "button";
+        chip.addEventListener("click", () => {
+          lId.value = dev.id; lIp.value = dev.ip; lVer.value = String(dev.version || "3.4");
+          if (!lName.value.trim()) lName.value = "lampu kamar";
+          showMsg(lampMsg, "ID & IP terisi otomatis. Tinggal tempel Local Key lalu klik SIMPAN LAMPU.", "ok");
+        });
+        scanHits.appendChild(chip);
+      });
+    });
+    const addLampBtn = mk("button", "btn primary", "SIMPAN LAMPU"); addLampBtn.type = "button";
+    addLampBtn.addEventListener("click", async () => {
+      const res = await setupPost("/api/setup/lamp", {
+        op: "save", name: lName.value.trim() || "lampu kamar", id: lId.value.trim(),
+        ip: lIp.value.trim(), version: lVer.value, local_key: lKey.value.trim(),
+      });
+      if (res.ok) { renderSettings("Setup Cepat"); cpStatus(res.message || "Lampu tersimpan.", "ok"); }
+      else showMsg(lampMsg, res.error || res.message || "Gagal menyimpan lampu.", "err");
+    });
+    lampActs.append(scanBtn, addLampBtn);
+    lampBox.append(lampFormRow1, lampFormRow2, lampActs, scanHits, lampMsg);
+    s4.appendChild(lampBox);
+    body.appendChild(s4);
+
+    // ── Primary Save Action ──
+    const finishRow = mk("div", "cp-actions");
+    const finishBtn = mk("button", "btn primary", "SIMPAN & SELESAIKAN SETUP"); finishBtn.type = "button";
+    const runQuickSave = async () => {
+      cpStatus("Menyimpan pengaturan setup…");
+      const res = await setupPost("/api/setup/apply", {
+        values: draft,
+        gemini_api_key: pendingApiKey,
+        gemini_key_mode: "replace",
+        mark_completed: true,
+      });
+      if (!res.ok) { cpStatus(res.error || "Gagal menyimpan setup.", "err"); return; }
+      setupNeeded = false;
+      $("setupBanner").hidden = true;
+      pendingApiKey = "";
+      const fresh = await fetch(`/api/settings?token=${encodeURIComponent(TOKEN)}`).then((r) => r.json());
+      cp.fields = fresh.fields; cp.dirty = {};
+      renderSettings("Setup Cepat");
+      if (res.restart && res.restart.length) {
+        cpStatus(`Setup tersimpan! Aktif penuh setelah restart: ${res.restart.join(", ")}.`, "warn");
+        $("cpRestart").hidden = false;
+      } else {
+        cpStatus("Setup selesai & langsung aktif!", "ok");
+      }
+    };
+    finishBtn.addEventListener("click", runQuickSave);
+    cp.setupSaveFn = runQuickSave;
+    finishRow.appendChild(finishBtn);
+    body.appendChild(finishRow);
   }
 
   /* the user's alarm sounds: choosing, hearing, adding and removing take effect at once (no Save) */
@@ -2304,6 +2878,9 @@
   }
 
   async function saveSettings() {
+    if (cp.section === "Setup Cepat" && !cp.search && typeof cp.setupSaveFn === "function") {
+      return cp.setupSaveFn();
+    }
     if (!Object.keys(cp.dirty).length) { cpStatus("Tidak ada perubahan.", ""); return; }
     cpStatus("Menyimpan…");
     try {
@@ -2320,6 +2897,9 @@
   }
 
   $("cpBtn").addEventListener("click", () => openSettings());
+  $("setupBannerBtn").addEventListener("click", () => openSettings("Setup Cepat"));
+  $("setupBannerDismiss").addEventListener("click", () => { setupBannerDismissed = true; $("setupBanner").hidden = true; });
+  $("cpSearch").addEventListener("input", () => { cp.search = $("cpSearch").value.trim(); renderSettings(cp.section || "Setup Cepat"); });
   $("pauseBtn").addEventListener("click", () => sendAction(paused ? "resume_listening" : "pause_listening"));
   $("cpClose").addEventListener("click", closeSettings);
   $("cpCancel").addEventListener("click", closeSettings);

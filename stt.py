@@ -557,9 +557,17 @@ class SpeechToText:
         while self._running.is_set():
             time.sleep(2)
             now = time.time()
-            if now - last_tick > 30:             # the laptop slept (suspend): every stream starts over quietly
+            if now - last_tick > 30:             # the laptop slept (suspend): reopen a fresh stream on the awakened PipeWire session
                 last_tick = self.last_frame_at = now
-                print("[STT] laptop bangun dari tidur: mikrofon diperiksa lagi")
+                print("[STT] laptop bangun dari tidur: aliran mikrofon disegarkan")
+                self._capture_gen += 1
+                try:
+                    self.vad_microphone = _keep_portaudio(sr.Microphone(device_index=self.device_index,
+                                                                        sample_rate=16000, chunk_size=480))
+                    threading.Thread(target=self._capture_loop_vad, args=(is_muted,), daemon=True,
+                                     name="stt-capture").start()
+                except Exception as e:
+                    print(f"[STT] mikrofon pasca-bangun belum siap ({e}); akan dicoba lagi")
                 continue
             last_tick = now
             if not reported and now - started > 20:

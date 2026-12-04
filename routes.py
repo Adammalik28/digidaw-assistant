@@ -189,6 +189,15 @@ ASSISTANT = [
      lambda m: ("song_as_alarm", {"title": m[1]})),
     (r"(?:ganti|ubah|atur|pilih|setel|tambah|tambahkan)(?: suara| nada| bunyi| lagu| audio| musik)+ alarm(?:nya)?|"
      r"(?:pengaturan|setelan) alarm", lambda m: ("sound_settings", {})),
+    # ── Digidaw quick setup, API keys, and Control Panel sections (instant, works offline) ──
+    (r"(?:buka |tampilkan |mulai )?(?:panduan setup|setup cepat|setup awal|setup digidaw|pengaturan awal|wizard setup)(?: digidaw)?|"
+     r"(?:atur|isi|ganti|ubah|tambah|buka pengaturan|pengaturan|setelan) (?:api key|kunci api|gemini api key|kunci gemini)(?: digidaw)?",
+     lambda m: ("open_setup_settings", {"section": "Setup Cepat"})),
+    (r"(?:buka|tampilkan) (?:control panel|kontrol panel|pengaturan digidaw|setelan digidaw|pengaturan cepat)(?: digidaw)?|"
+     r"(?:buka|tampilkan) (?:pengaturan|setelan) (ai|suara|pendengaran|folder|media|hp|hud hp|lampu|rutinitas|ruang kerja|umum|proaktif)(?: digidaw)?",
+     lambda m: ("open_setup_settings", {"section": m[1] if m[1] else "Setup Cepat"})),
+    (r"(?:cek|periksa|status) (?:kesiapan setup|setup digidaw|konfigurasi digidaw|kesiapan digidaw|pengaturan awal)",
+     lambda m: ("check_setup_status", {})),
     # ── prices and the time elsewhere: straight from the source, not through a web search and an AI (13 s at the median) ──
     (rf"(?:cek |berapa )?harga (?:koin |crypto |kripto )?({_COIN})(?: (?:hari ini|sekarang|saat ini|berapa))*|({_COIN}) (?:sekarang |hari ini )?(?:harganya )?berapa",
      lambda m: ("coin_price", {"coin": m[1] or m[2]})),

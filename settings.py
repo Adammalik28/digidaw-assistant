@@ -224,7 +224,11 @@ def schema() -> list[dict]:
         item = {"section": section, "key": key, "label": label, "type": kind,
                 "help": extra.get("help", ""), "restart": extra.get("restart", False)}
         if kind == "secret":
-            item["value"], item["has_value"] = "", bool(value)
+            import setup_manager
+            keys = setup_manager.parse_api_keys(str(value or ""))
+            item["value"], item["has_value"] = "", bool(keys)
+            item["count"] = len(keys)
+            item["masked"] = [setup_manager.mask_secret(k) for k in keys]
         elif kind == "list":
             item["value"] = ", ".join(value or [])
         else:
@@ -289,14 +293,8 @@ def _saved() -> dict:
 
 
 def _save_api_key(key: str):
-    env = config.ENV_FILE
-    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
-    lines = [l for l in lines if not l.strip().startswith(("GEMINI_API_KEY=", "GOOGLE_API_KEY="))]
-    lines.append(f"GEMINI_API_KEY={key}")
-    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    config.GEMINI_API_KEY = key
-    import llm
-    llm.reset_keys()     # reconnect with the new key(s)
+    import setup_manager
+    setup_manager.save_gemini_keys(key, mode="replace")
 
 
 def save(values: dict) -> dict:

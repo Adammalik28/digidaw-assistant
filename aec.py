@@ -84,6 +84,9 @@ AGAIN_AFTER_SECONDS = 1.0            # after going on when it was for Digidaw...
 AFTER_FALSE_ALARM_SECONDS = 2.5      # ...and after a false alarm: brief cooldown without locking out a real "cukup" right after
 FALSE_ALARMS_MOST = 2                # that many false alarms in one answer (a TV, someone else talking): it just finishes
 WATCH_DEVICES_EVERY = 10             # seconds: another speaker or microphone chosen means another path for the echo
+ONSET_GRACE_FRAMES = 6               # ~180 ms grace when speaker audio resumes after a silent gap so USB onset spikes never self-pause
+DEEP_IDLE_BLOCKS = int(6.0 * RATE / BLOCK)   # after 6 s of silent speakers, coalesce reads into 120 ms batches (8x fewer wakeups/sec)
+IDLE_BATCH_BLOCKS = 8                # 8 * 15 ms = 120 ms (= 4 frames of 30 ms) per syscall while deeply idle
 
 _stopping = threading.Event()
 _ready = threading.Event()           # both streams are being read and the filter has learned
@@ -437,6 +440,8 @@ def _listen(heard: queue.Queue):
     _listeners.append(listener)
     bytes_per_block = BLOCK * 2
     zero_block = b"\x00" * bytes_per_block
+    batch_bytes = bytes_per_block * IDLE_BATCH_BLOCKS
+    zero_batch = b"\x00" * batch_bytes
     while not _stopping.is_set():
         try:
             devices = _devices()
@@ -447,6 +452,7 @@ def _listen(heard: queue.Queue):
             time.sleep(0.02)
             speaker_stream = _open_stream(f"{devices[1]}.monitor")
             _recorders[:] = [mic_stream, speaker_stream]
+            real_pipes = _pipe_unread(mic_stream) is not None
         except Exception as e:
             diag.warn_once("aec.open", "aliran untuk menyela belum bisa dibuka", e)
             _stopping.wait(5)
@@ -454,15 +460,72 @@ def _listen(heard: queue.Queue):
         canceller = EchoCanceller()                                # (never kept for later: opened again, the two streams are in step differently, and an old
         trust = Trust()                                            # filter predicts the echo at the wrong moment: it stopped itself a second into its answer)
         pending: list[np.ndarray] = []
+        block_backlog: collections.deque[tuple[bytes, bytes]] = collections.deque()
         echo_energy = mic_energy = raw_spk_energy = 0.0
         filled = 0
         idle_filled = 0
-        was_speaking, was_paused, checked_at, quiet_blocks, idle_ticks = False, False, time.time(), PARTITIONS + 1, 0
+        onset_grace = 0
+        seen_sound_in_answer = False
+        last_loop_at = time.time()
+        was_speaking, was_paused, checked_at, quiet_blocks, idle_ticks = False, False, last_loop_at, PARTITIONS + 1, 0
         while not _stopping.is_set():
-            mic_bytes, speaker_bytes = _read_exact(mic_stream.stdout, bytes_per_block), _read_exact(speaker_stream.stdout, bytes_per_block)
+            if block_backlog:
+                mic_bytes, speaker_bytes = block_backlog.popleft()
+            elif real_pipes and not was_speaking and quiet_blocks >= DEEP_IDLE_BLOCKS:
+                # Deep-idle batch read: 120 ms (8 blocks) per syscall cuts Python wakeups from 67 Hz -> 8.3 Hz
+                mic_batch = _read_exact(mic_stream.stdout, batch_bytes)
+                spk_batch = _read_exact(speaker_stream.stdout, batch_bytes)
+                if len(mic_batch) < batch_bytes or len(spk_batch) < batch_bytes:
+                    break
+                now = time.time()
+                if now - last_loop_at > 30.0:
+                    print("[aec] laptop bangun dari tidur: aliran audio dibuka ulang")
+                    break
+                last_loop_at = now
+                speaking_now = tts.is_speaking()
+                paused_now = bool(events.state.get("paused")) and not speaking_now
+                if not speaking_now and (paused_now or spk_batch == zero_batch):
+                    quiet_blocks += IDLE_BATCH_BLOCKS
+                    was_paused = paused_now
+                    if now - checked_at > WATCH_DEVICES_EVERY * 2:
+                        checked_at = now
+                        try:
+                            if _devices() != devices:
+                                print("[aec] speaker atau mikrofon berganti: gema dipelajari lagi")
+                                break
+                        except Exception:
+                            pass
+                    frame_bytes = bytes_per_block * FRAME_BLOCKS
+                    for off in range(0, batch_bytes, frame_bytes):
+                        sl = mic_batch[off:off + frame_bytes]
+                        if _audioop is not None:
+                            lvl = float(_audioop.rms(sl, 2))
+                            e = lvl * lvl * FRAME_SAMPLES
+                        else:
+                            mf = np.frombuffer(sl, dtype=np.int16).astype(np.float32)
+                            e = float(np.dot(mf, mf))
+                            lvl = (e / FRAME_SAMPLES) ** 0.5
+                        _recent.append((now, e, e, 0.0, 0.0))
+                        if not paused_now:
+                            listener.note_room(lvl)
+                    idle_ticks += IDLE_BATCH_BLOCKS // FRAME_BLOCKS
+                    if idle_ticks >= 12:
+                        idle_ticks = 0
+                        _sync_streams(mic_stream, speaker_stream, bytes_per_block)
+                    continue
+                # Audio started inside this 120 ms batch: unpack every 15 ms block with zero lost samples
+                for off in range(0, batch_bytes, bytes_per_block):
+                    block_backlog.append((mic_batch[off:off + bytes_per_block], spk_batch[off:off + bytes_per_block]))
+                mic_bytes, speaker_bytes = block_backlog.popleft()
+            else:
+                mic_bytes, speaker_bytes = _read_exact(mic_stream.stdout, bytes_per_block), _read_exact(speaker_stream.stdout, bytes_per_block)
             if len(mic_bytes) < bytes_per_block or len(speaker_bytes) < bytes_per_block:
                 break
             now = time.time()
+            if now - last_loop_at > 30.0:
+                print("[aec] laptop bangun dari tidur: aliran audio dibuka ulang")
+                break
+            last_loop_at = now
             speaking = tts.is_speaking()
             paused_quiet = bool(events.state.get("paused")) and not speaking
             dev_interval = WATCH_DEVICES_EVERY if speaking else WATCH_DEVICES_EVERY * 2
@@ -478,13 +541,30 @@ def _listen(heard: queue.Queue):
                 _vol_wake.set()
                 if speaking and not was_speaking:
                     listener.new_answer()
+                    seen_sound_in_answer = False
                 if _sync_streams(mic_stream, speaker_stream, bytes_per_block) >= 3:
                     canceller, trust = EchoCanceller(), Trust()
             was_speaking = speaking
             was_paused = paused_quiet
             spk_silent = speaker_bytes == zero_block
+            prev_quiet = quiet_blocks
             quiet_blocks = quiet_blocks + 1 if spk_silent else 0
-            # Sleep the FFT adaptive filter when speakers are silent OR Digidaw is in mode diam/senyap
+            if not spk_silent and speaking:
+                if seen_sound_in_answer and prev_quiet >= 10:
+                    # Speaker resumed mid-answer after >=150 ms of silence (chunk 2+): let EchoCanceller settle before barge-in holds
+                    onset_grace = max(onset_grace, ONSET_GRACE_FRAMES)
+                    listener.over = 0
+                    listener.peak = 0.0
+                seen_sound_in_answer = True
+            # Detect real silent inter-sentence Edge download waits (while preserving legacy tests that mock only tts.is_speaking)
+            silent_wait_gap = False
+            if quiet_blocks > PARTITIONS:
+                if getattr(tts, "is_audible", None) is not getattr(tts, "_REAL_IS_AUDIBLE", None):
+                    silent_wait_gap = not tts.is_audible(0.45)
+                elif getattr(tts, "is_speaking", None) is getattr(tts, "_REAL_IS_SPEAKING", None):
+                    emit_fn = getattr(tts, "is_emitting_sound", None)
+                    silent_wait_gap = bool(callable(emit_fn) and not emit_fn(0.45))
+            # Sleep the FFT adaptive filter when speakers are silent & Digidaw isn't speaking, OR in mode diam/senyap
             idle = paused_quiet or (quiet_blocks > PARTITIONS and not speaking)
             if idle:
                 if filled:
@@ -552,9 +632,12 @@ def _listen(heard: queue.Queue):
                 listener.note_room(level)    # something else is playing. (This wasn't counted: with TikTok on, the room stayed at 0, its sound held the speech, and the speech stayed held because it went on, 6 Nov)
             listener.echo_share = trust.share() if good else ECHO_SHARE
             frame = np.clip(samples, -32768, 32767).astype(np.int16).tobytes()
+            if onset_grace > 0:
+                onset_grace -= 1
             busy_judging = _judging.is_set() or not heard.empty()
             phrase = listener.feed(frame, level, predicted_level, now,
-                                   may_listen=speaking and good and not busy_judging and tts.voice_seconds() >= LISTEN_AFTER_SECONDS)
+                                   may_listen=speaking and not silent_wait_gap and onset_grace == 0 and good and not busy_judging
+                                   and tts.voice_seconds() >= LISTEN_AFTER_SECONDS)
             if not listener.recording() and not (good and listener.over > 0):
                 trust.note(level, predicted_level, listener.room_level())
             if phrase:

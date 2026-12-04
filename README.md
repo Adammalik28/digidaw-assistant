@@ -43,13 +43,16 @@ cd digidaw-assistant
 Script setup akan:
 1. memasang program sistem yang dibutuhkan lewat `pacman` (minta password sudo),
 2. menyiapkan Python 3.12 + semua modul di `~/.local/share/digidaw/venv` (lewat [uv](https://docs.astral.sh/uv/)),
-3. menanyakan **Gemini API key** Anda (disimpan di `.env`, tidak pernah ikut ter-upload),
-4. mengunduh model pengenal suara lokal (Whisper, ±220 MB),
-5. menawarkan pemasangan **Ollama + qwen3:4b-instruct** (±2,5 GB, otak lokal),
+3. mengunduh model pengenal suara lokal (Whisper, ±220 MB),
+4. menawarkan pemasangan **Ollama + qwen3:4b-instruct** (±2,5 GB, otak lokal),
+5. menjalankan **wizard konfigurasi interaktif** (`setup_wizard.py`) untuk mengisi & langsung menguji **Gemini API key** (`.env` berizin `0600`), memilih mode otak & model Ollama, sapaan, kota cuaca, suara, folder kerja, serta integrasi opsional (HUD HP, Google Calendar, lampu Tuya/Bardi),
 6. menambahkan **Digidaw** ke menu aplikasi (dan opsional: jalan otomatis saat login via systemd user service),
 7. menjalankan **pemeriksaan setup** yang menjelaskan apa yang sudah siap dan apa yang perlu diperbaiki.
 
-Opsi: `--yes` (tanpa tanya, pakai pilihan yang disarankan) · `--autostart` · `--no-ollama`.
+Opsi cepat:
+- `./setup_digidaw.sh --config` — buka wizard pengaturan saja kapan pun (ubah API key, profil, suara, integrasi tanpa install ulang)
+- `./setup_digidaw.sh --status` — tampilkan tabel ringkasan kesiapan konfigurasi
+- `--yes` (tanpa tanya, pakai pilihan yang disarankan) · `--autostart` · `--no-ollama`
 Jalankan lagi kapan saja untuk memperbarui.
 
 ### Menjalankan
@@ -115,13 +118,13 @@ menyimpan dan saat Gemini menjawab. Matikan dengan `LEARN_FACTS = False`.
 
 ---
 
-## ⚙️ Control Panel
+## ⚙️ Control Panel & Setup Cepat
 
-Tombol ⚙ di HUD membuka Control Panel. Semua perubahan tersimpan di `settings.json`, dan sebagian besar
-langsung aktif tanpa restart (yang perlu restart diberi tanda; ada tombol **Restart sekarang**).
+Tombol ⚙ di HUD (atau ucapkan *"Digidaw, buka setup cepat"* / *"atur API key"*) membuka Control Panel lengkap dengan **kotak pencarian pengaturan** di bagian atas. Semua perubahan tersimpan di `settings.json` (kunci rahasia tetap di `.env` berizin `0600`), dan sebagian besar langsung aktif tanpa restart.
 
 | Bagian | Isi |
 | :--- | :--- |
+| **Setup Cepat** | Panduan 4 langkah untuk setup pertama kali: kartu kesiapan sistem, **Gemini API key** (lihat/sembunyi, **Uji Koneksi**, tambah key cadangan, link buat key gratis), deteksi & pilih model **Ollama**, profil & tes suara, folder kerja, **HUD HP + PIN**, upload OAuth **Google Calendar**, dan scan/tambah **Lampu Bardi/Tuya** |
 | **Umum** | Sapaan untuk Anda, kota cuaca, jalankan otomatis saat login, buka HUD saat mulai |
 | **Folder & Project** | **Folder project fokus**: dipakai saat Anda bilang *"buka project"*, *"cari file …"*, *"buat folder …"*. Juga editor project (VS Code / Explorer / Terminal), folder catatan, folder screenshot |
 | **Pendengaran** | Mode percakapan & durasinya, wajib wake word, filter kebisingan, jeda akhir kalimat, hotkey |

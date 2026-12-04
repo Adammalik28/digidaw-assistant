@@ -1185,8 +1185,9 @@ def test_qa_bugfixes_2dec():
     pieces_bj = tts.in_clauses(bj)
     assert any("B.J. Habibie" in p for p in pieces_bj), pieces_bj
 
-    # BUG-01b: tightened Edge deadline (>= 6s contract kept) & no 5s NEXT_SENTENCE_WAIT stall once fallback settled
-    assert 6.0 <= tts.EDGE_FIRST_AUDIO_DEADLINE <= 6.5 and tts.EDGE_HEDGE_AFTER < tts.EDGE_FIRST_AUDIO_DEADLINE / 2
+    # BUG-01b: Edge deadline accommodates real 4.6-6.5s ArdiNeural latency while still hedging before deadline/2,
+    # & no NEXT_SENTENCE_WAIT stall once fallback settled
+    assert 6.0 <= tts.EDGE_FIRST_AUDIO_DEADLINE <= 10.5 and tts.EDGE_HEDGE_AFTER < tts.EDGE_FIRST_AUDIO_DEADLINE / 2
     eng = tts.NeuralVoice.__new__(tts.NeuralVoice)
     eng._stop = threading.Event()
     eng._answer_cut = False

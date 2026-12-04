@@ -192,52 +192,77 @@ def test_tts_parallel_prefetch_and_force_prune():
     import config
     import tts
 
-    assert 6.0 <= tts.EDGE_FIRST_AUDIO_DEADLINE <= 6.5
+    assert 6.0 <= tts.EDGE_FIRST_AUDIO_DEADLINE <= 10.5
     assert 3.0 <= tts.EDGE_HEDGE_AFTER < tts.EDGE_FIRST_AUDIO_DEADLINE / 2
+    assert tts.IPV6_PROBE_TIMEOUT >= 6.0 and tts.PREFETCH_FIRST_TIMEOUT >= 6.0
     assert tts.PREFETCH_FIRST_TIMEOUT < tts.NEXT_SENTENCE_WAIT
     assert tts.CACHE_MAX_MB <= 200
 
-    # Parallel 2-sentence lookahead on >=3 chunks runs chunk 1 and chunk 2 concurrently
-    active = {"now": 0, "peak": 0}
-    lock = threading.Lock()
-    eng = object.__new__(tts.NeuralVoice)
-    eng._lock = threading.Lock()
-    eng._stop = threading.Event()
-    eng._speak_count = 0
-    eng.speaking = False
-    eng._paused = False
-    eng._saying_filler = False
-    eng._answer_voice = None
-    eng._answer_cut = False
-    eng.edge_down_until = 0.0
-    eng.saying = ""
-    eng.last_activity = 0.0
-    eng.voice_since = 0.0
-    eng.first_audio_delay = None
-    eng._spoken_at = 0.0
-    eng.before_speak = None
-    eng.after_speak = None
-    eng.prefetch_link = SimpleNamespace(prewarm=lambda: None)
+    # Parallel 2-sentence lookahead runs chunks 1 & 2 concurrently when chunk 0 plays from cache (total <=2 WebSockets, no tar-pit),
+    # and stays sequential (chunk 1 only alongside live chunk 0) when chunk 0 is uncached (still <=2 WebSockets total)
+    def run_prefetch_case(first_cached: bool):
+        active = {"now": 0, "peak": 0}
+        lock = threading.Lock()
+        eng = object.__new__(tts.NeuralVoice)
+        eng._lock = threading.Lock()
+        eng._stop = threading.Event()
+        eng._speak_count = 0
+        eng.speaking = False
+        eng._paused = False
+        eng._saying_filler = False
+        eng._answer_voice = None
+        eng._answer_cut = False
+        eng.edge_down_until = 0.0
+        eng.saying = ""
+        eng.last_activity = 0.0
+        eng.voice_since = 0.0
+        eng.first_audio_delay = None
+        eng._spoken_at = 0.0
+        eng.before_speak = None
+        eng.after_speak = None
+        eng.prefetch_link = SimpleNamespace(prewarm=lambda: None)
 
-    def fake_fetch_ahead(text, use_link=False):
-        with lock:
-            active["now"] += 1
-            active["peak"] = max(active["peak"], active["now"])
-        time.sleep(0.12)
-        with lock:
-            active["now"] -= 1
-        return None, False
+        def fake_fetch_ahead(text, use_link=False):
+            with lock:
+                active["now"] += 1
+                active["peak"] = max(active["peak"], active["now"])
+            time.sleep(0.12)
+            with lock:
+                active["now"] -= 1
+            return None, False
 
-    played = []
-    with replaced(config, TTS_ENGINE="edge"), \
-         replaced(eng,
-                  _is_cached=lambda ch: False,
-                  _coalesce_stream_chunks=lambda chs: chs,
-                  _fetch_ahead=fake_fetch_ahead,
-                  _speak_one=lambda ch, prefetched=None, late=None: played.append(ch)):
-        eng._speak_chunks(["Kalimat pertama yang panjang.", "Kalimat kedua yang panjang.", "Kalimat ketiga yang panjang."])
-    assert played and len(played) == 3, played
-    assert active["peak"] >= 2, f"Expected chunk 1 & 2 to prefetch concurrently, peak={active['peak']}"
+        played = []
+        with replaced(config, TTS_ENGINE="edge"), \
+             replaced(eng,
+                      _is_cached=lambda ch: first_cached and ch.startswith("Kalimat pertama"),
+                      _coalesce_stream_chunks=lambda chs: chs,
+                      _fetch_ahead=fake_fetch_ahead,
+                      _speak_one=lambda ch, prefetched=None, late=None: played.append(ch)):
+            eng._speak_chunks(["Kalimat pertama yang panjang.", "Kalimat kedua yang panjang.", "Kalimat ketiga yang panjang."])
+        assert played and len(played) == 3, played
+        return active["peak"]
+
+    assert run_prefetch_case(True) >= 2, "Cached chunk 0 should prefetch chunks 1 & 2 concurrently (2 sockets)"
+    assert run_prefetch_case(False) == 1, "Uncached chunk 0 must keep prefetch to 1 socket (<=2 total, no Edge tar-pit)"
+
+    # Cancelling _stream_edge when _play_stream times out immediately signals cancel to stop zombie sockets
+    cancel_seen = []
+    eng2 = object.__new__(tts.NeuralVoice)
+    eng2._stop = threading.Event()
+    eng2._saying_filler = False
+    eng2.link = SimpleNamespace(loop=None)
+
+    def fake_stream_edge_link(text, on_chunk, chunks, incoming=None, cancel=None):
+        assert cancel is not None
+        assert cancel.wait(2.0), "cancel event must be set when _play_stream returns False"
+        cancel_seen.append(True)
+        raise InterruptedError("cancelled")
+
+    with replaced(eng2, _stream_edge_link=fake_stream_edge_link, _play_stream=lambda inc: False,
+                  _prepare_fallback=lambda t, ev: None, _drop_fallback=lambda: None):
+        assert eng2._stream_edge("Tes batal zombie.") is False
+    time.sleep(0.05)
+    assert cancel_seen == [True], "Timed-out _stream_edge must cancel background Edge sockets immediately"
 
     # force=True prunes stale temp speech files immediately even when _speak_count % 25 != 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -248,9 +273,9 @@ def test_tts_parallel_prefetch_and_force_prune():
         stale.write_bytes(b"old")
         old_t = time.time() - 1200
         os.utime(stale, (old_t, old_t))
-        eng._speak_count = 1
+        eng2._speak_count = 1
         with replaced(tts, AUDIO_DIR=audio_dir, CACHE_DIR=cache_dir):
-            eng._prune_cache(force=True)
+            eng2._prune_cache(force=True)
         assert not stale.exists(), "force=True should remove stale temp speech files immediately"
 
 

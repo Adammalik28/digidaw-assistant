@@ -12,6 +12,7 @@ AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 # User Profile
 USER_TITLE = "Sir"
 ASSISTANT_NAME = "DIGIDAW"
+SETUP_COMPLETED = False               # flipped True once the first-time setup wizard has been completed
 
 # ── Voice output (TTS) ──────────────────────────────────────────────
 TTS_ENGINE = "edge"                   # "edge" (online neural) | "piper" (100% lokal offline) | "gtts" | "espeak"
