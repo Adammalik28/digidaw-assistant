@@ -46,6 +46,7 @@ CATALOG = {
     "type_text": "ketik teks ke jendela yang aktif", "press_keys": "tekan tombol / shortcut keyboard",
     "get_clipboard": "baca isi clipboard", "set_clipboard": "salin teks ke clipboard",
     "write_note": "catat sesuatu di catatan", "read_last_note": "bacakan catatan terakhir",
+    "delete_last_note": "hapus catatan terakhir atau yang sedang dibuka",
     "set_timer": "hitung mundur sekian menit / jam", "set_alarm": "alarm bangun pada jam tertentu",
     "set_reminder_at": "ingatkan sesuatu pada jam tertentu", "list_timers": "sisa waktu timer, alarm, pengingat",
     "cancel_timers": "batalkan timer / alarm / pengingat",
@@ -204,9 +205,10 @@ MUST_SAY = {
     "set_timer": r"timer|hitung mundur|countdown", "set_alarm": r"alarm|bangunkan|bangunin|weker",
     "set_reminder_at": r"ingatkan|ingetin|ingatin|pengingat|reminder", "cancel_timers": r"batal|hapus|matikan|hentikan|stop|cancel",
     "sleep_timer": r"menit|jam", "write_note": r"catat|catatan|tulis|note|editor|notepad", "read_last_note": r"catatan|note|notepad",
+    "delete_last_note": r"catatan|note|notepad",
     "lamp_power": r"lampu|nyala|mati|hidup|padam", "lamp_brightness": _LAMP_WORDS + r"|\d", "lamp_color": _LAMP_WORDS, "lamp_scene": _LAMP_WORDS + r"|suasana|nuansa|santai|tidur|film|baca|kerja|pesta",
     "volume_up": r"volume|suara|keras|kencang|besar|naik", "volume_down": r"volume|suara|kecil|pelan|turun", "volume_mute": r"volume|suara|bisu|mute|senyap",
-    "set_volume": r"volume|suara|\d", "set_brightness": r"kecerahan|brightness|terang|redup|layar|\d", "power_mode": r"power|daya|hemat|performa|seimbang|gaming|game|batre|baterai",
+    "set_volume": r"volume|suara", "set_brightness": r"kecerahan|brightness|terang|redup|layar|keterangan|peran|tron", "power_mode": r"power|daya|hemat|performa|seimbang|gaming|game|batre|baterai",
     "clean_temp_files": r"bersih|hapus|sampah|temp|cache|sementara", "system_cleanup": r"bersih|hapus|sampah|temp|cache|sementara",
     "empty_recycle_bin": r"sampah|recycle|trash|kosong", "delete_file": r"hapus|buang|delete", "delete_event": r"hapus|batal|buang|delete", "delete_protocol": r"hapus|buang|delete",
     "add_event": r"agenda|acara|jadwal|tanggal|tgl|besok|lusa|rapat|ujian|janji|kuliah|senin|selasa|rabu|kamis|jumat|sabtu|minggu",
@@ -253,7 +255,9 @@ MUST_NOT_SAY = {"media_control": r"\b(?:resolusi|kualitas|quality|\d{3,4} ?p)\b"
                 "open_last_screenshot": r"\b(?:tutup|close|hapus|buang|untuk|utuk|untung)\b",
                 "take_screenshot": r"rekam", "set_timer": r"\b(?:maju|mundur|lompat)\b", "lamp_brightness": r"\b(?:layar|monitor|rgb|keyboard|laptop|backlight)\b",
                 "lamp_power": r"\b(?:layar|monitor|rgb|keyboard|laptop|backlight)\b",
-                "lamp_color": r"\b(?:rgb|keyboard|laptop|backlight)\b", "lamp_scene": r"\b(?:rgb|keyboard|laptop|backlight)\b"}
+                "lamp_color": r"\b(?:rgb|keyboard|laptop|backlight)\b", "lamp_scene": r"\b(?:rgb|keyboard|laptop|backlight)\b",
+                "delete_event": r"\b(?:catatan|note|notepad)\b",
+                "list_events": r"\b(?:tanggal merah|libur(?:an)?(?: nasional)?|cuti bersama|hari besar|kalender nasional)\b"}
 # Everything else that changes something needs a word for it too (20 Nov: "wifi nyala gak" switched the Wi-Fi off and a bare "layarnya" the
 # screen; the same holds for a song started, an alarm rung, a click made or a file renamed on a sentence that never asked for it)
 MUST_SAY.update({
@@ -421,7 +425,8 @@ REPEAT_RE = re.compile(r"setiap|tiap|hari kerja|akhir pekan|senin|selasa|rabu|ka
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 FREE_TEXT_ARGS = {"query", "text", "content", "fact", "message", "target", "task", "title", "description", "new_name", "command"}
 GROUNDED_NAMES = {("wifi_connect", "name"), ("audio_output", "name"), ("run_script", "name"), ("power_mode", "mode"), ("side_by_side", "left"),
-                  ("side_by_side", "right"), ("close_others", "keep"), ("open_terminal_in", "folder"), ("open_on_workspace", "name")}      # a network or an output: never a guess
+                  ("side_by_side", "right"), ("close_others", "keep"), ("open_terminal_in", "folder"), ("open_on_workspace", "name"),
+                  ("world_time", "place")}      # a network, output, or city: never a guess
 NAME_ARGS = {"name", "site"}
 NOT_A_NAME = {"buka", "tutup", "pindah", "langsung", "aplikasi", "situs", "website", "jendela", "dikit", "dong", "di", "ke"}
 TIME_SAID_RE = re.compile(r"\b(?:jam|pukul|pagi|siang|sore|malam)\b|\d[:.]\d", re.IGNORECASE)

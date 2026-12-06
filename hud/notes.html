@@ -560,7 +560,9 @@
     let html = md
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
 
     html = html.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, lang, code) => {
       return `<pre style="background:rgba(0,0,0,0.45); border:1px solid var(--border-subtle); border-radius:6px; padding:12px; overflow-x:auto; font-family:var(--font-mono); font-size:12.5px; margin:10px 0;"><code style="color:#00f0ff;">${code.trim()}</code></pre>`;
@@ -569,7 +571,7 @@
     html = html.replace(/^### (.*$)/gim, '<h3 style="margin:16px 0 6px 0; font-size:1.15em; color:#fff; font-family:var(--font-display);">$1</h3>');
     html = html.replace(/^## (.*$)/gim, '<h2 style="margin:20px 0 8px 0; font-size:1.3em; color:#00f0ff; font-family:var(--font-display);">$1</h2>');
     html = html.replace(/^# (.*$)/gim, '<h1 style="margin:22px 0 10px 0; font-size:1.5em; border-bottom:1px solid var(--border-subtle); padding-bottom:6px; color:#fff; font-family:var(--font-display);">$1</h1>');
-    html = html.replace(/^\> (.*$)/gim, '<blockquote style="border-left:3px solid #00f0ff; margin:10px 0; padding-left:12px; color:var(--text-muted); font-style:italic;">$1</blockquote>');
+    html = html.replace(/^&gt; (.*$)/gim, '<blockquote style="border-left:3px solid #00f0ff; margin:10px 0; padding-left:12px; color:var(--text-muted); font-style:italic;">$1</blockquote>');
     html = html.replace(/^- \[x\] (.*$)/gim, '<div style="margin:3px 0;"><input type="checkbox" checked disabled> <span style="text-decoration:line-through; color:var(--text-muted);">$1</span></div>');
     html = html.replace(/^- \[ \] (.*$)/gim, '<div style="margin:3px 0;"><input type="checkbox" disabled> <span>$1</span></div>');
     html = html.replace(/^\- (.*$)/gim, '<li style="margin-left:20px; list-style-type:disc;">$1</li>');
@@ -577,7 +579,16 @@
     html = html.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#fff;">$1</strong>');
     html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
     html = html.replace(/~~([^~]+)~~/g, '<del style="color:var(--text-muted);">$1</del>');
-    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">$1</a>');
+    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, rawHref) => {
+      if (/&(?:quot|#39|lt|gt);/.test(rawHref)) return m;
+      try {
+        const parsed = new URL(rawHref.replace(/&amp;/g, "&"));
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return m;
+        return `<a href="${escapeHtml(parsed.href)}" target="_blank" rel="noopener noreferrer" style="color:#00f0ff; text-decoration:underline;">${label}</a>`;
+      } catch (err) {
+        return m;
+      }
+    });
     return html.replace(/\n\n+/g, '</p><p style="margin:10px 0;">').replace(/\n/g, '<br>');
   }
 
@@ -669,8 +680,8 @@
         <div class="note-card-title">${escapeHtml(note.title || "Tanpa Judul")}</div>
         <div class="note-card-snippet">${escapeHtml(note.snippet || "Catatan kosong")}</div>
         <div class="note-card-meta">
-          <span class="note-card-time">${note.date || ""}</span>
-          <span>${note.words || 0} kata</span>
+          <span class="note-card-time">${escapeHtml(note.date || "")}</span>
+          <span>${Number(note.words) || 0} kata</span>
         </div>
       `;
       card.addEventListener("click", () => selectNote(note.id));

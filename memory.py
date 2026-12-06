@@ -29,6 +29,9 @@ EMBED_DIMS = 768
 ALL_IN_PROMPT = 25                     # up to this many facts simply all go into the prompt (no lookup needed)
 SEMANTIC_FILE = config.STATE_DIR / "memory_semantic.json"
 _lock = threading.RLock()
+_backfill_running = False
+_query_emb_cache: collections.OrderedDict[tuple[int, str], list[float]] = collections.OrderedDict()
+_QUERY_CACHE_MAX = 64
 
 
 # ───────────────────────────── storage ─────────────────────────────
@@ -198,15 +201,57 @@ def _backfill(items: list[dict]):
             items[:] = latest
 
 
+def _cached_query_embedding(query: str) -> list[float]:
+    """Cache recent query embeddings (keyed by embed function identity so tests mocking _get_embedding bypass cache)."""
+    key = (id(_get_embedding), (query or "").strip().lower())
+    with _lock:
+        hit = _query_emb_cache.get(key)
+        if hit is not None:
+            _query_emb_cache.move_to_end(key)
+            return hit
+    vec = _get_embedding(query)
+    if vec:
+        with _lock:
+            _query_emb_cache[key] = vec
+            if len(_query_emb_cache) > _QUERY_CACHE_MAX:
+                _query_emb_cache.popitem(last=False)
+    return vec
+
+
+def _maybe_backfill_async(items: list[dict]):
+    """Schedule embedding backfill off the voice turn thread in live runs (sync under dummy test mode)."""
+    global _backfill_running
+    if not any(not item.get("embedding") or len(item["embedding"]) != EMBED_DIMS for item in items):
+        return
+    import os
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        _backfill(items)
+        return
+    with _lock:
+        if _backfill_running:
+            return
+        _backfill_running = True
+
+    def _run():
+        global _backfill_running
+        try:
+            _backfill(list(items))
+        finally:
+            with _lock:
+                _backfill_running = False
+
+    threading.Thread(target=_run, daemon=True, name="memory-backfill").start()
+
+
 def retrieve_relevant(query: str, top_k: int = 5, threshold: float = 0.45) -> str:
     """Find memories semantically relevant to the query. Used to enrich the AI's context."""
     with _lock:
         items = list(_load())
     if not items:
         return ""
-    _backfill(items)
+    _maybe_backfill_async(items)
 
-    query_emb = _get_embedding(query)
+    query_emb = _cached_query_embedding(query)
 
     # If embedding works, do semantic search
     if query_emb:

@@ -121,9 +121,28 @@ def _music_window() -> dict | None:
     try:
         import media
         title = (media._player_target() or {}).get("title", "")
+        media_alive = media._alive()
     except Exception:
-        title = ""
-    return next((w for w in windows if title and title in w["title"] and not _is_digidaw(w)), None)
+        title, media_alive = "", False
+    if title:
+        clean_title = re.sub(r"^\(\d+\+?\)\s*", "", title).strip()
+        hit = next((w for w in windows if (title in w["title"] or (clean_title and clean_title in w["title"])) and not _is_digidaw(w)), None)
+        if hit:
+            return hit
+    # Dedicated music/media players or browser windows playing YouTube / YouTube Music
+    yt_hit = next((w for w in windows if not _is_digidaw(w) and "youtube" in (w.get("title") or "").lower()), None)
+    if yt_hit:
+        return yt_hit
+    app_hit = next(
+        (w for w in windows if not _is_digidaw(w)
+         and any(p in f"{w.get('process', '')} {w.get('class', '')}".lower() for p in ("spotify", "mpv", "vlc", "rhythmbox", "amberol"))),
+        None,
+    )
+    if app_hit:
+        return app_hit
+    if media_alive:
+        return next((w for w in windows if not _is_digidaw(w) and "chrom" in f"{w.get('process', '')} {w.get('class', '')}".lower()), None)
+    return None
 
 
 def _force_foreground(hwnd):

@@ -85,7 +85,7 @@ except OSError:
 
 # ── Project Builder ("Digidaw, buat project ...") ────────────────────
 CODING_AGENT = "antigravity"   # antigravity (Antigravity CLI, agy) | claude (Claude Code)
-PROJECTS_ROOT = ""             # where new projects are created ("" = C:\Users\<you>\Projects)
+PROJECTS_ROOT = ""             # where new projects are created ("" = ~/Projects)
 AGENT_SKIP_PERMISSIONS = True  # let the agent install packages / run commands without asking
                                # (needed to build unattended; it works inside the new project folder)
 BUILD_TIMEOUT_MINUTES = 30
@@ -101,7 +101,7 @@ WEEKLY_REMIND_MINUTES = 30     # said this long before a class in that file star
 ALARM_SOUND = ""               # a file in alarm_sounds/ (Control Panel: Alarm); "" = the built-in sound
 ALARM_SOUND_FOR_ALL = True     # that sound for timers and reminders too
 ALARM_RISE_SECONDS = 20        # an alarm starts soft and reaches its full volume after this long (0 = at once)
-GENERATE_DIR = ""              # where generated images/files go ("" = Documents\\Digidaw Generated)
+GENERATE_DIR = ""              # where generated images/files go ("" = ~/Documents/Digidaw Generated)
 GENERATE_OPEN_RESULT = True    # open the image/file as soon as it's ready
 GENERATE_TIMEOUT_MINUTES = 10
 ESC_TO_TALK = "single"          # in the HUD window: Esc = talk now / Esc again = cancel. "double" = double-tap, "off"
@@ -120,7 +120,7 @@ MAX_PARALLEL_BUILDS = 2       # coding agents working at the same time; more req
 PROJECT_PREVIEW = True        # screenshot a running web project and show it on the HUD
 
 # ── Startup ─────────────────────────────────────────────────────────
-START_WITH_WINDOWS = False     # start quietly in the background when you sign in
+START_WITH_WINDOWS = False     # start quietly in the background at login (legacy key kept for settings.json compatibility)
 BOOT_STANDBY = True            # at laptop boot (--background), stay completely silent until "Digidaw aktif" is spoken
 
 # ── Proactive monitoring ────────────────────────────────────────────
@@ -161,9 +161,10 @@ if ENV_FILE.exists():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, val = line.split("=", 1)
-                if key.strip() not in os.environ:
-                    ENV_FILE_KEYS.append(key.strip())
-                os.environ[key.strip()] = val.strip().strip('"').strip("'")
+                key_s = key.strip()
+                if key_s and key_s not in os.environ:
+                    ENV_FILE_KEYS.append(key_s)
+                    os.environ[key_s] = val.strip().strip('"').strip("'")
 
 # Gemini AI Settings
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
@@ -227,6 +228,7 @@ DEFAULT_CITY = ""
 
 # Max tool calls Gemini may chain for a single request
 MAX_TOOL_CALLS = 12
+GEMINI_PRUNE_TOOLS = True      # send only core + domain-relevant tools to Gemini instead of all 285 declarations every turn
 
 SYSTEM_PROMPT = """You are DIGIDAW, a sophisticated personal AI assistant in the spirit of the butler AI from Iron Man.
 Your name is Digidaw (pronounced "di-gi-daw").

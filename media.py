@@ -349,7 +349,7 @@ def cached_sessions(max_age: float = 6.0) -> list[dict] | None:
 def start_monitor(interval: float = 2.0):
     """Keep the session snapshot fresh in the background."""
     import scheduler
-    scheduler.every("smtc-poller", interval, smtc_sessions, initial_delay=0.0, async_io=True)
+    scheduler.every("smtc-poller", interval, smtc_sessions, initial_delay=0.0, async_io=True, lane="fast")
 
 
 def _smtc(action: str, only_status: int | None = None, aumids: list[str] | None = None,

@@ -447,7 +447,7 @@ def words(greet: bool = True, with_news: bool | None = None, wait: float = NEWS_
 def _keep_sources(said: str, news: list[dict]):
     """So "buka berita kedua" and "buka sumbernya" work after the report."""
     import web_agent
-    web_agent._keep("laporan pagi", said, "", [{"title": n["title"], "url": n["link"]} for n in news if n.get("link")])
+    web_agent._keep("laporan pagi", said, "", [{"title": n["title"], "url": n["link"]} for n in news if n.get("link")], kind="news")
 
 
 def latest_news(topic: str = "") -> str:

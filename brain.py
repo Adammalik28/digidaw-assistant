@@ -74,6 +74,8 @@ from text_preprocessor import (
 console = Console()
 T = config.USER_TITLE
 
+_history_lock = threading.RLock()
+_state_lock = threading.RLock()
 _history: list = []            # the conversation, as google.genai Content objects
 _tool_results: list[str] = []
 _system_notes: list[str] = []  # things that happened outside Gemini (fast commands, confirmations)
@@ -94,6 +96,10 @@ NUMBER_WORDS = {"satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5, "enam": 6
 # ...unless the user also asked a question that needs explaining
 QUESTION_RE = re.compile(r"\?|\b(?:siapa|apakah|kenapa|mengapa|bagaimana|gimana|jelaskan|ceritakan|"
                          r"kapan|dimana|di mana|who|why|how|explain)\b", re.IGNORECASE)
+# Gemini also receives open-ended "apa / berapa / mana" questions ("tanggal merah apa saja", "berapa harga..."):
+# never short-circuit raw tool output when Gemini should synthesize an answer.
+GEMINI_QUESTION_RE = re.compile(r"\?|\b(?:siapa|apa|apakah|berapa|kenapa|mengapa|bagaimana|gimana|jelaskan|ceritakan|"
+                                r"kapan|dimana|di mana|mana|who|what|why|how|explain)\b", re.IGNORECASE)
 
 TAB_WORD = re.compile(r"\btab\b", re.IGNORECASE)
 _user_text = ""                # the command Gemini is working on (for guards on its tool calls)
@@ -143,17 +149,19 @@ def _logged(fn):
                       f"atau: {oscompat.venv_pip_hint(e.name)}")
         except Exception as e:
             result = f"Error saat menjalankan {fn.__name__}: {e}"
-        _tool_results.append(str(result))
-        _tools_used.append(fn.__name__)
-        _calls_this_turn.append((fn.__name__, dict(kwargs), str(result)))
-        try:
-            habits.record(fn.__name__, kwargs, str(result))
-            daily.note_tool(fn.__name__)
-            mind.record(fn.__name__, kwargs, str(result))
-            if way_back and not mind.FAILED.search(str(result)[:200]):
-                undo.did(fn.__name__, way_back)
-        except Exception:
-            pass
+        if not _is_cancelled():
+            with _state_lock:
+                _tool_results.append(str(result))
+                _tools_used.append(fn.__name__)
+                _calls_this_turn.append((fn.__name__, dict(kwargs), str(result)))
+            try:
+                habits.record(fn.__name__, kwargs, str(result))
+                daily.note_tool(fn.__name__)
+                mind.record(fn.__name__, kwargs, str(result))
+                if way_back and not mind.FAILED.search(str(result)[:200]):
+                    undo.did(fn.__name__, way_back)
+            except Exception:
+                pass
         return result
     return wrapper
 
@@ -414,17 +422,116 @@ def _enrich_with_memory(message: str, query: str | None = None) -> str:
     return message
 
 
-def _generation_config(model: str):
+_GEMINI_CORE_TOOLS = frozenset({
+    "web_search", "remember", "recall_memories", "open_application", "close_application", "open_website",
+    "focus_window", "window_action", "list_windows", "play_youtube", "media_control", "set_volume",
+    "set_brightness", "get_weather", "get_time", "get_date", "get_system_status", "write_note",
+    "google_search", "undo_last", "say", "ai_status",
+})
+_WEB_DETAILS_RE = re.compile(r"\b(?:rincian|detail|hasil riset|riset(?:nya)? tadi)\b", re.IGNORECASE)
+_GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
+    # (pattern, module_names, explicit_tool_names)
+    (re.compile(r"\b(?:berita|news|headline|briefing|laporan pagi|harga|kurs|emas|kripto|crypto|bitcoin|saham|ihsg|"
+                r"cari|riset|internet|google|web|browsing|situs|bandingkan|rekomendasi|tanggal merah|libur|cuti bersama|"
+                r"siapa|kapan|terbaru|terkini|trending|viral|skor|klasemen|jam di|waktu di|sumber)\b", re.I),
+     {"morning_report", "quick_facts"},
+     {"web_search", "get_news", "daily_briefing", "research_web", "browse_web", "open_web_source"}),
+    (re.compile(r"\b(?:layar|screen|lihat|baca ini|apa ini|klik|click|tab|halaman|artikel|ringkas|rangkum|terjemah|"
+                r"blok|pilih|sorot|screenshot|screenshoot|tangkap|rekam|ocr|salin teks|error|debug|gagal|ini)\b", re.I),
+     {"screen_context", "screen_agent"},
+     {"analyze_screen", "debug_screen", "capture_agenda_from_screen", "take_screenshot", "open_last_screenshot",
+      "close_last_screenshot", "copy_screen_text", "explain_last_error", "click_here", "screen_record"}),
+    (re.compile(r"\b(?:file|berkas|folder|direktori|dokumen|pdf|doc|docx|excel|xlsx|ppt|pptx|catatan|note|notepad|"
+                r"clipboard|salin|copy|kopi|tempel|paste|ketik|tulis|dikte|tekan|tombol|shortcut|hapus|buang|"
+                r"pindah|rename|ganti nama|sampah|trash|recycle|bersih|cache|temp)\b", re.I),
+     {"file_tools", "rag_skills"},
+     {"open_folder", "create_folder", "find_files", "open_file", "delete_file", "open_project", "project_location",
+      "empty_recycle_bin", "recycle_bin_status", "clean_temp_files", "system_cleanup", "list_notes",
+      "open_last_note", "delete_last_note", "append_to_last_note", "read_last_note", "get_clipboard",
+      "set_clipboard", "clipboard_history", "paste_previous", "type_text", "press_keys", "start_dictation"}),
+    (re.compile(r"\b(?:buka|tutup|close|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
+                r"aturan|otomasi|protokol|protocol|rutinitas|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
+                r"kipas|fan|daya|power|audio|speaker|mikrofon|mic|skrip|script|dnd|jangan ganggu|notif|"
+                r"terminal|perintah|command|bagi layar|berdampingan|rapikan|susun|gelap|terang|dark)\b", re.I),
+     {"window_manager_linux", "workspace_sessions", "pc_control", "hud_server", "protocols", "automations",
+      "setup_manager", "mobile_server"},
+     {"open_many", "close_many", "close_all_apps", "list_running_apps", "apps_open", "heavy_apps",
+      "close_heaviest", "dark_mode", "edit_action", "show_commands", "hide_commands", "run_command"}),
+    (re.compile(r"\b(?:musik|lagu|video|youtube|spotify|putar|setel|mainkan|play|pause|jeda|next|skip|ulang|"
+                r"playlist|favorit|kesukaan|suka lagu|volume|suara|keras|kecil|bisu|mute|alarm lagu|sleep timer)\b", re.I),
+     {"media", "alarm_sounds"},
+     {"search_youtube", "play_spotify", "volume_up", "volume_down", "volume_mute", "get_volume", "app_volume", "sleep_timer"}),
+    (re.compile(r"\b(?:alarm|timer|ingatkan|ingetin|pengingat|reminder|agenda|acara|jadwal|kuliah|kelas|matkul|"
+                r"kalender|calendar|gcal|tidur|bangun|pergi|pulang|berangkat|pamit|cuaca|hujan|prakiraan|matahari|"
+                r"pantau|awasi|kabari|rekap|rangkuman hari|screen time|deadline|tenggat|capek|sedih|stres|bosan|"
+                r"stopwatch|hitung mundur|berapa hari lagi)\b", re.I),
+     {"agenda", "alarms", "alarm_sounds", "gcal_sync", "jadwal_kuliah", "watchers", "daily", "assist", "weather", "home_auto"},
+     {"go_to_sleep", "wake_up", "sleep_summary", "handle_emotion", "check_deadlines", "days_until",
+      "stopwatch", "count_aloud", "how_long_away"}),
+    (re.compile(r"\b(?:lampu|lamp|warna|merah|biru|hijau|kuning|ungu|putih|hangat|suasana|redup|terang|rgb|keyboard|"
+                r"backlight|baterai|batre|ram|cpu|gpu|vga|rtx|vram|suhu|panas|disk|penyimpanan|uptime|kecepatan internet|"
+                r"speedtest|kecerahan|brightness|matikan|shutdown|restart|reboot|kunci|lock|sleep|log ?out|log ?off)\b", re.I),
+     {"smarthome", "home_auto", "keyboard_light"},
+     {"get_battery", "get_ram", "get_cpu", "get_gpu", "get_temperature", "get_network_info", "disk_space",
+      "uptime", "internet_speed", "brightness_step", "get_brightness", "power_mode", "fan_speed",
+      "lock_workstation", "unlock_screen", "shutdown_pc", "restart_pc", "sleep_pc", "log_off", "cancel_shutdown"}),
+    (re.compile(r"\b(?:project|proyek|buatkan|bikin|generate|gambar|logo|poster|wallpaper|presentasi|slide|excel|word|"
+                r"agen|agent|antigravity|agy|claude|codex|aider|git|diubah|sudo|root|update|perbarui|paket|pacman|aur|"
+                r"keamanan|security|scan|pindai|virus|malware|diagnos|analisis sistem|port|service|servis|systemctl|"
+                r"error|kode|coding|program|skrip|terminal)\b", re.I),
+     {"project_builder", "agent_monitor", "sysadmin", "security_scan", "antigravity_analysis", "diagnostics", "generator"},
+     {"run_command", "port_process", "open_ports", "service_control", "explain_last_error", "check_updates",
+      "system_update", "open_terminal_in", "open_project", "project_location"}),
+    (re.compile(r"\b(?:pesan|chat|notif|notifikasi|whatsapp|wa\b|telegram|email|surel|balas|bales|kirim|telepon|panggilan|"
+                r"ingat|lupa|memori|kebiasaan|rutinitas|kinerja|performa|mutu|latih|hitung|berapa|ulang|terakhir|bisa apa)\b", re.I),
+     {"notifications", "whatsapp", "mind", "metrics", "name_spotter", "brain", "undo"},
+     {"forget", "forget_latest", "what_i_can_do", "repeat_reply", "last_command", "small_talk", "how_long_away", "calculate"}),
+]
+
+
+def _gemini_tools(text: str = "") -> list:
+    """Return a deterministic subset of TOOLS relevant to `text` (cuts 285 schemas down to ~35-95 per turn),
+    while keeping core tools, recent-turn tools, and never exposing `web_details` unless explicitly requested."""
+    if not text or not getattr(config, "GEMINI_PRUNE_TOOLS", True):
+        return TOOLS
+    wanted_names: set[str] = set(_GEMINI_CORE_TOOLS)
+    wanted_mods: set[str] = set()
+    matched = 0
+    for pattern, mods, names in _GEMINI_DOMAIN_CLUSTERS:
+        if pattern.search(text):
+            matched += 1
+            wanted_mods |= mods
+            wanted_names |= names
+    if matched == 0:
+        # Unmatched general query: keep core + web/quick facts so Gemini can still search without 250 desktop schemas
+        wanted_mods |= {"morning_report", "quick_facts"}
+        wanted_names |= {"web_search", "get_news", "research_web", "calculate"}
+    if _WEB_DETAILS_RE.search(text):
+        wanted_names.add("web_details")
+    if _last_action and time.time() - _last_action.get("at", 0) < CORRECTION_WINDOW:
+        for name, _, _ in _last_action.get("calls", ()):
+            if name != "web_details" or _WEB_DETAILS_RE.search(text):
+                wanted_names.add(name)
+    picked = [
+        fn for fn in TOOLS
+        if (fn.__name__ in wanted_names or fn.__module__ in wanted_mods)
+        and (fn.__name__ != "web_details" or "web_details" in wanted_names)
+    ]
+    return picked or TOOLS
+
+
+def _generation_config(model: str, text: str = ""):
     from google.genai import types
+    only_words = getattr(_command_local, "only_words", _only_words)
     config_ = types.GenerateContentConfig(
         system_instruction=_system_prompt(),
-        tools=TOOLS,
+        tools=_gemini_tools(text),
         temperature=0.6,
         max_output_tokens=1024,
         thinking_config=llm.thinking_config(model),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
-    if _only_words:
+    if only_words:
         config_.tool_config = types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="NONE"))
     return config_
 
@@ -441,12 +548,14 @@ def _trimmed_history(history: list) -> list:
 
 def _commit(contents: list):
     global _history
-    _history = contents if len(contents) <= MAX_HISTORY_CONTENTS else _trimmed_history(contents)
+    with _history_lock:
+        _history = contents if len(contents) <= MAX_HISTORY_CONTENTS else _trimmed_history(contents)
 
 
 def reset_conversation():
     global _history
-    _history = []
+    with _history_lock:
+        _history = []
     _dialog.clear()
     _unsynced.clear()
 
@@ -481,17 +590,31 @@ class Cancelled(Exception):
 
 def cancel_current():
     """The command took too long and the user was told so: stop it before it does anything else."""
-    _cancelled.add(_current_command)
+    with _state_lock:
+        _cancelled.add(_current_command)
+        if len(_cancelled) > 200:
+            cutoff = _current_command - 100
+            _cancelled.difference_update({cid for cid in _cancelled if cid < cutoff})
+
+
+def _is_cancelled() -> bool:
+    cid = getattr(_command_local, "id", None)
+    if cid is None:
+        return False
+    with _state_lock:
+        return cid in _cancelled
 
 
 def _check_cancel():
-    if getattr(_command_local, "id", None) in _cancelled:
+    if _is_cancelled():
         raise Cancelled("perintah dibatalkan karena terlalu lama")
 
 
 def _turn_contents(message: str) -> list:
     from google.genai import types
-    return list(_history) + [types.Content(role="user", parts=[types.Part(text=message)])]
+    with _history_lock:
+        base = list(_history)
+    return base + [types.Content(role="user", parts=[types.Part(text=message)])]
 
 
 # ── speaking an answer while it is being written (config.STREAM_REPLIES) ──
@@ -580,7 +703,7 @@ def _stream_generate(model: str, contents: list, gen_config, claim: dict | None 
     return response
 
 
-def _first_response(models: list[str], contents: list, stream: bool = False):
+def _first_response(models: list[str], contents: list, stream: bool = False, text: str = ""):
     """The first model's answer; if Google is slow (nothing after HEDGE_AFTER s) the next model is asked as well and
     the first answer wins. A model that fails at once (quota) is replaced at once. Returns (model, response).
     stream: the answer is spoken while it is written (only the model that answers first speaks; its answer is then
@@ -607,10 +730,10 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
         attempt_at = time.time()
         llm.record_call(model)
         if stream:
-            pending[pool.submit(_stream_generate, model, contents, _generation_config(model), claim)] = model
+            pending[pool.submit(_stream_generate, model, contents, _generation_config(model, text), claim)] = model
         else:
             pending[pool.submit(client.models.generate_content, model=model, contents=contents,
-                                config=_generation_config(model))] = model
+                                config=_generation_config(model, text))] = model
         return True
 
     def budget() -> float:               # an answer already being spoken may take as long as it needs to finish
@@ -666,13 +789,13 @@ def _first_response(models: list[str], contents: list, stream: bool = False):
         pool.shutdown(wait=False, cancel_futures=True)   # a late answer from the slower model is simply ignored
 
 
-def _run_turn(model: str, message: str, direct_ok: bool, first=None, stream: bool = False) -> str:
+def _run_turn(model: str, message: str, direct_ok: bool, first=None, stream: bool = False, text: str = "") -> str:
     """One user turn with manual function calling. The history is only updated on success.
     first: the model's answer to the opening request when _first_response already got it.
     stream: the answer is spoken while it is written (tts.LiveSpeech)."""
     from google.genai import types
     client = llm.get_client()
-    gen_config = _generation_config(model)
+    gen_config = _generation_config(model, text)
     contents = _turn_contents(message)
     for step in range(config.MAX_TOOL_CALLS):
         _check_cancel()
@@ -699,7 +822,8 @@ def _run_turn(model: str, message: str, direct_ok: bool, first=None, stream: boo
         for call in calls:
             _check_cancel()                      # out of time: no action may happen after the user was told so
             fn = TOOL_MAP.get(call.name)
-            if call.name in ("close_application", "kill_process") and TAB_WORD.search(_user_text):
+            user_text = getattr(_command_local, "user_text", _user_text)
+            if call.name in ("close_application", "kill_process") and TAB_WORD.search(user_text):
                 results.append("DITOLAK: user meminta menutup sebuah TAB, bukan seluruh aplikasi/browser. "
                                "Pakai close_tab dengan nama tabnya (atau close_current_tab untuk tab yang aktif).")
                 continue
@@ -709,7 +833,8 @@ def _run_turn(model: str, message: str, direct_ok: bool, first=None, stream: boo
                                                                 response={"result": result}))
             for call, result in zip(calls, results)
         ]))
-        if direct_ok and not any(call.name in NEEDS_REPLY_TOOLS for call in calls):
+        if direct_ok and not any(call.name in NEEDS_REPLY_TOOLS for call in calls) \
+                and not any(name in NEEDS_REPLY_TOOLS for name, _, _ in _calls_this_turn):
             reply = _combine(results)
             contents.append(types.Content(role="model", parts=[types.Part(text=reply)]))
             _commit(contents)
@@ -751,13 +876,15 @@ def ask_agent(text: str) -> str | None:
 
     global _user_text
     _user_text = text
+    _command_local.user_text = text
     message = text
     if _system_notes:
         message = "[Catatan sistem: " + " | ".join(_system_notes[-6:]) + "]\n" + text
         _system_notes.clear()
     message = _enrich_with_memory(message, text)
     message = _dynamic_context(text) + "\n" + message
-    direct_ok = not QUESTION_RE.search(text) and not _only_words
+    only_words = getattr(_command_local, "only_words", _only_words)
+    direct_ok = not GEMINI_QUESTION_RE.search(text) and not only_words
     # a question's answer is spoken while it is written; an action's reply is the tool's own short result
     stream = _live is not None and not direct_ok and config.STREAM_REPLIES
 
@@ -767,7 +894,7 @@ def ask_agent(text: str) -> str | None:
     tried, slow_failures, first, first_model = bool(models), 0, None, None
     if models:
         try:
-            first_model, first = _first_response(models, _turn_contents(message), stream=stream)
+            first_model, first = _first_response(models, _turn_contents(message), stream=stream, text=text)
             models = [first_model] + [m for m in models if m != first_model]
         except Cancelled:
             return None
@@ -779,7 +906,7 @@ def ask_agent(text: str) -> str | None:
         _tool_results.clear()
         had_pending = safety.has_pending()
         try:
-            reply = _run_turn(model, message, direct_ok, first if model == first_model else None, stream=stream)
+            reply = _run_turn(model, message, direct_ok, first if model == first_model else None, stream=stream, text=text)
             first = None
         except Cancelled:
             return _combine(_tool_results[-1:]) if _tool_results else None
@@ -821,7 +948,7 @@ LOCAL_TOOL_NAMES = [
     "open_application", "open_many", "open_website", "close_application", "close_many", "close_all_apps", "focus_window",
     "window_action", "list_windows", "switch_workspace", "move_to_workspace", "close_tab", "switch_tab", "close_current_tab", "navigate",
     "play_youtube", "media_control", "now_playing", "play_spotify", "set_volume", "volume_up", "volume_down",
-    "volume_mute", "set_brightness", "take_screenshot", "open_last_screenshot", "close_last_screenshot", "type_text", "press_keys", "write_note", "read_last_note",
+    "volume_mute", "set_brightness", "take_screenshot", "open_last_screenshot", "close_last_screenshot", "type_text", "press_keys", "write_note", "read_last_note", "delete_last_note",
     "set_timer", "set_alarm", "set_reminder_at", "list_timers", "cancel_timers", "get_time", "get_date",
     "add_event", "list_events", "delete_event",
     "get_weather", "get_forecast", "get_system_status", "get_ram", "get_cpu", "get_gpu", "get_temperature", "open_folder",
@@ -836,6 +963,7 @@ LOCAL_TOOL_NAMES = [
 ONLINE_TOPIC_RE = re.compile(
     r"\b(?:berita|news|headline|harga|kurs|nilai tukar|saham|bitcoin|crypto|kripto|ihsg|skor|klasemen|"
     r"hasil (?:pertandingan|pemilu|liga)|jadwal (?:pertandingan|tayang|rilis|kereta|pesawat|sholat|shalat)|"
+    r"tanggal merah|hari libur|libur(?:an)? nasional|cuti bersama|"
     r"trending|viral|gempa|banjir|cari(?:kan)? (?:di |informasi |info )?(?:internet|google|web|online)|"
     r"juara|pemenang|siapa yang menang|musim (?:ini|lalu|kemarin)|tahun lalu|bulan lalu|minggu lalu|"
     r"googling|browsing|search|cek (?:di )?internet|link|website (?:resmi|untuk))\b")
@@ -1170,7 +1298,8 @@ def ask_local(text: str, offline: bool = False, tools_only: bool = False) -> str
             if safety.has_pending():
                 _brain_used = "local"
                 return safety.question()
-            if direct_ok and not any(c["function"]["name"] in NEEDS_REPLY_TOOLS for c in calls):
+            if direct_ok and not any(c["function"]["name"] in NEEDS_REPLY_TOOLS for c in calls) \
+                    and not any(name in NEEDS_REPLY_TOOLS for name, _, _ in _calls_this_turn):
                 _brain_used = "local"
                 return _combine(results)
         _brain_used = "local"
@@ -1694,12 +1823,14 @@ def _told_out_loud(text: str) -> str | None:
     """A story, a poem or a joke by the online AI, with its skills off (see knowledge.wants_it_told); the local model when it can't be reached."""
     global _only_words, _brain_used
     _only_words = True
+    _command_local.only_words = True
     _system_notes.append("Permintaan ini minta karya yang langsung diucapkan. Tulis langsung karyanya dalam jawaban, pendek: paling banyak 6 kalimat atau 1 bait, tanpa judul.")
     net_offline = not getattr(__import__("stt").stt_engine, "online", True)
     try:
         reply = None if net_offline else ask_agent(text)
     finally:
         _only_words = False
+        _command_local.only_words = False
     if reply:
         _brain_used = "gemini"
         return reply
@@ -2077,10 +2208,8 @@ def _answer_pick(cmd: str) -> str | None:
     return result
 
 
-# speech recognition often hears "workspace 4" as "word PS4" / "WordPress 4" / "works ps 2"
-WORKSPACE = r"(?:workspace|work space|workspes|wokspace|space|spes|ruang kerja|desktop|words? ?(?:ac|ace|pace|space|spes|spa)|words? ?ps|world ?ps|works? ?ps|quotes ?ps|for ps|wordpres+|word press|work|ws|sp|es pe|we es|(?:kurs|kursus|course|kers) ?ps)"
-WS_NUM = r"(?:ke-? ?|nomor |no )?(?:\d{1,2}|" + "|".join(NUMBER_WORDS) + ")"
-WS_GLUED = re.compile(r"\b(words?|world|works?|work|quotes|for|kurs|kursus|course|kers) ?ps(\d{1,2})\b")   # "word ps4" -> "word ps 4"
+# WORKSPACE & WS_NUM are imported from route_constants.py (single source of truth shared with routes.py)
+WS_GLUED = re.compile(r"\b(words?|world|works?|work|quotes|chords?|towers?|powers?|for|kurs|kursus|course|kers) ?ps(\d{1,2})\b")   # "word ps4" / "chord ps3" -> "word ps 4"
 
 
 def _ws(words: str) -> str:
@@ -2818,10 +2947,14 @@ def process_command(text: str) -> tuple[str, bool]:
     Returns: (response_text, should_exit)
     """
     global _brain_used, _current_command, _understood_as
-    _command_local.id = _current_command = next(_command_ids)
+    with _state_lock:
+        _current_command = next(_command_ids)
+        _command_local.id = _current_command
+        _command_local.user_text = text
+        _command_local.only_words = False
+        _tools_used.clear()
+        _calls_this_turn.clear()
     _understood_as = ""
-    _tools_used.clear()
-    _calls_this_turn.clear()
     mind.begin_turn()
     undo.begin_turn()
     _brain_used = ""
@@ -3017,7 +3150,7 @@ def _correction(text: str) -> str | None:
 
 FOLLOW_UP_RE = re.compile(r"^(?:kalau|kalo|klo|terus|trus|lalu|nah|sama|yang|bagaimana dengan|gimana dengan|gimana kalau|(?:buka|baca|hapus|tutup|putar) yang)\b|\b\w{3,}nya (?:apa|siapa|berapa|mana|dimana|kapan)$")
 NOT_FOLLOW_UP_RE = re.compile(r"^(?:yang (?:benar|bener|betul|mana|itu|ini|tadi)|(?:kalau|kalo|klo) (?:begitu|gitu|gitu aja)|(?:terus|trus|lalu) (?:kenapa|gimana|bagaimana|apa)|sama[- ]sama|sama (?:saja|aja)|nah (?:itu|kan|gitu))\b")
-ANOTHER_ONE_RE = re.compile(r"(?:yang|lagu|musik) (?:lain|lainnya)(?: lagi)?")
+ANOTHER_ONE_RE = re.compile(r"(?:yang|lagu|musik) (?:lain|lainnya)(?: lagi)?|(?:ganti|tukar|skip|next)(?: yang lain)? lagi|ganti (?:yang )?lain(?:nya)?")
 MUSIC_TOOLS = ("play_youtube", "play_spotify", "media_control", "now_playing")
 TOPIC_FOLLOW_UP_RE = re.compile(r"(?:kalau|kalo|klo|terus|trus|lalu|sama|bagaimana dengan|gimana dengan|gimana kalau) (\w+(?: \w+)?)")
 NUMBER_TOOLS = {"get_battery", "get_ram", "get_cpu", "get_gpu", "get_temperature", "get_system_status", "disk_space", "get_volume",
@@ -3033,6 +3166,13 @@ def _expand_follow_up(text: str) -> str:
     global _understood_as
     _understood_as = ""
     cmd = _normalize(text)
+    if (ANOTHER_ONE_RE.fullmatch(cmd)
+            and _last_fast.get("tool") in MUSIC_TOOLS
+            and time.time() - _last_fast.get("at", 0.0) <= FOLLOW_UP_SECONDS):
+        console.print("[dim]  ↪ maksudnya: lagu berikutnya[/dim]")
+        metrics.count("lanjutan_dilengkapi")
+        _understood_as = "lagu berikutnya"
+        return "lagu berikutnya"
     turn = _dialog[-1] if _dialog else None
     if (not turn or time.time() - turn.get("at", 0) > FOLLOW_UP_SECONDS or not 2 <= len(cmd.split()) <= FOLLOW_UP_WORDS or not FOLLOW_UP_RE.search(cmd) or NOT_FOLLOW_UP_RE.match(cmd)
             or config.BRAIN_MODE == "gemini" or _route(text) or not local_llm.available()

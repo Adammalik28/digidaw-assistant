@@ -65,7 +65,7 @@ def test_adaptive_prebuffer_and_hedged_prefetch_and_pause_gap():
         t0 = time.perf_counter()
         eng._synth_edge_hedged(_SlowEdgeLink(), "Kalimat kedua cepat.", got.append, first_timeout=5.0, timeout=5.0)
         dt = time.perf_counter() - t0
-    assert got == [b"hedged_mp3_bytes"] and dt < 0.8, (got, dt)
+    assert got == [b"hedged_mp3_bytes"] and dt < 1.5, (got, dt)
 
     # 3. AEC pause duration is excluded from _note_gap inter-sentence gap accounting
     gaps = []

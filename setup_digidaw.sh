@@ -118,6 +118,9 @@ if ! uv pip install --python "$VENV/bin/python" -r requirements.txt; then
     err "Sebagian modul gagal diinstall. Periksa koneksi internet lalu jalankan lagi."
     exit 1
 fi
+if ! uv pip install --python "$VENV/bin/python" --no-deps openwakeword==0.6.0; then
+    warn "openwakeword gagal dipasang (--no-deps); fitur deteksi nama panggilan kustom dilewati."
+fi
 PY="$VENV/bin/python"
 
 # ───────────────────────── 3. .env preparation ─────────────────────────

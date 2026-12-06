@@ -14,9 +14,12 @@ import linux_desktop as ld
 T = config.USER_TITLE
 MAX_LISTED = 25
 MAX_READ = 6000                    # characters of a file given back
-SECRET_RE = re.compile(r"(?:^|/)(?:\.env[^/]*|\.ssh|\.gnupg|\.password-store|\.mozilla|\.config/google-chrome|"
-                       r"[^/]*(?:secret|password|kata.?sandi|credential|private.?key|\.pem|\.key|id_rsa|id_ed25519)[^/]*)(?:/|$)",
-                       re.IGNORECASE)
+SECRET_RE = re.compile(
+    r"(?:^|/)(?:\.env[^/]*|\.ssh|\.gnupg|\.password-store|\.aws|\.kube|\.docker|\.netrc|\.git-credentials|"
+    r"\.npmrc|\.pypirc|\.mozilla|\.config/(?:google-chrome|chromium|BraveSoftware|mozilla|microsoft-edge|vivaldi|opera|gh|rclone)|"
+    r"[^/]*(?:secret|password|kata.?sandi|credential|private.?key|\.pem|\.key|id_rsa|id_ed25519)[^/]*)(?:/|$)",
+    re.IGNORECASE,
+)
 SYSTEM_DIRS = ("/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var", "/sys", "/proc", "/dev", "/opt", "/root")
 FOLDER_WORDS = {"unduhan": "downloads", "download": "downloads", "downloads": "downloads", "dokumen": "documents",
                 "documents": "documents", "gambar": "pictures", "foto": "pictures", "pictures": "pictures",

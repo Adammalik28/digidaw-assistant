@@ -1022,7 +1022,15 @@ def _announce_waiting():
         has_msgs = any(not is_call(i) for i in chosen)
 
         def words() -> str:
-            # worded when it is said, after the wait: a chat the welcome back just named isn't announced again
+            # worded when it is said, after the wait: a chat the welcome back just named (or is about to summarize) isn't announced again
+            try:
+                import core
+                active_core = core.get_active()
+                if active_core and getattr(active_core, "_welcome_pending", False):
+                    said["chosen"] = []
+                    return ""
+            except Exception:
+                pass
             cur = worth_telling(items, front)
             said["chosen"] = cur
             if not cur:

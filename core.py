@@ -1268,19 +1268,28 @@ class DigidawCore:
         before today's summary was given: the summary itself."""
         if getattr(self, "_boot_dormant", False) or self.is_paused() or _sleeping():
             return
+        try:
+            self._welcome_back_body(seconds, how, media_played, left_at)
+        finally:
+            self._welcome_pending = False
+
+    def _welcome_back_body(self, seconds: float, how: str, media_played: bool, left_at: float):
         returned = time.time()
         console.print(f"[dim]· kembali setelah {_span(seconds)} ({'keyboard/mouse' if how == 'input' else 'perintah'}"
                       f"{', ada media berputar' if media_played else ''})[/dim]")
         deadline, patience = time.time() + 60, time.time() + 15 * 60
         while True:
             quiet = self._quiet()
-            if quiet and not presence.busy_reason():
+            busy = bool(presence.busy_reason())
+            self._welcome_pending = not busy
+            if quiet and not busy:
                 break
             # someone talks with Digidaw: a minute at most; a film / call / Do Not Disturb right after coming back:
             # the news waits for it to end (a while)
             if time.time() > (patience if quiet else deadline) or self.shutdown.is_set():
                 return                       # (the news stays kept for the next time)
             time.sleep(5 if quiet else 0.5)
+        self._welcome_pending = True
         quiet = how == "input" and _quiet_hours()     # (02:45 and 05:42 on 6 Nov: a hand on the laptop in the dark, and a voice saying welcome)
         held = [] if quiet else [
             persona.strip_title(t).strip() for t in presence.take_held()

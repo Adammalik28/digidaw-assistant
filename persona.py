@@ -1415,8 +1415,9 @@ TOLD = [
                                                         "Pengisian daya dimulai.", "Charger sudah tersambung."])),
     (_told(r"Pengisi daya dicabut"), lambda m: _pick(["Charger dicabut.", "Chargernya lepas.", "Oke, charger dicabut.", "Sekarang pakai baterai lagi.",
                                                       "Sekarang berjalan dengan baterai."])),
-    (_told(r"Baterai (\d+) persen"), lambda m: _pick(["Baterainya {n} persen, {T}.", "{n} persen, {T}.", "Baterai {n} persen, {T}.", "Sekarang di {n} persen, {T}.",
-                                                      "{T}, baterai tinggal {n} persen."], n=m[1], T=T)),
+    (_told(r"Baterai (\d+) persen"), lambda m: _pick(
+        ["Baterainya {n} persen, {T}.", "{n} persen, {T}.", "Baterai {n} persen, {T}.", "Sekarang di {n} persen, {T}."]
+        + (["{T}, baterai tinggal {n} persen."] if int(m[1]) < 80 else []), n=m[1], T=T)),
     (_told(r"Baterai (\d+) persen, perkiraan sisa (.+?)"), lambda m: _pick(["Baterainya {n} persen, cukup sekitar {s}, {T}.", "Baterai {n} persen, kira-kira {s} lagi, {T}.", "Sekarang {n} persen, tahan sekitar {s}, {T}.",
                                                                             "{T}, baterai {n} persen, masih cukup kira-kira {s}."], n=m[1], s=m[2], T=T)),
     (_told(r"Baterai sudah terisi penuh"), lambda m: _pick(["Baterainya sudah penuh, {T}.", "Sudah penuh, {T}, chargernya boleh dicabut.", "Baterai penuh, {T}.", "Baterai penuh 100 persen, {T}.",

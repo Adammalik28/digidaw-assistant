@@ -34,7 +34,8 @@ class TimestampedLog:
         for private in (list(getattr(notes, "PRIVATE_TEXTS", ())) if notes else ()):
             words = private.split()
             if words and words[0] in text:   # (spaces may be line breaks: the console wraps long lines, and a wrapped message went into the log whole)
-                text = re.sub(r"\s+".join(map(re.escape, words)), "‹isi pesan›", text)
+                pat = r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)"
+                text = re.sub(pat, "‹isi pesan›", text)
         pieces = []
         for chunk in text.splitlines(keepends=True):
             if self._line_start and chunk.strip():

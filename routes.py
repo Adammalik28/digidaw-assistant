@@ -567,7 +567,9 @@ EVERYDAY = [
     (rf"(?:mundur|mundurkan|mundurin|balik)(?:kan)?(?: (?:musik|lagu|video)(?:nya)?)?(?: sebanyak| sejauh)? {_AMOUNT} (detik|menit)", lambda m: _seek("rewind", m[1], m[2])),
     (rf"(?:kurangi|kurangin|kurangkan|mundurkan|undur|undurkan) (?:pemutaran|putaran|waktu|durasi|posisi)(?:nya)?(?: (?:musik|lagu|video)(?:nya)?)?(?: sebanyak| sejauh)? "
      rf"{_AMOUNT} (detik|menit)", lambda m: _seek("rewind", m[1], m[2])),        # "kurangi pemutaran 1 menit": the local brain first chose a timer (18 Nov)
-    (rf"(?:maju|majukan|majuin|madu|laju|baju|padu|lompat|skip|keep|skep|chip|cip|skib|lewati|percepat)(?:kan|in)?(?: (?:musik|lagu|video)(?:nya)?)?(?: ke| sebanyak| sejauh)? {_AMOUNT} (detik|menit)", lambda m: _seek("forward", m[1], m[2])),
+    (rf"(?:(?:maju|majukan|majuin|madu|laju|baju|padu) {_AMOUNT} (?:detik|menit) )?"
+     rf"(?:maju|majukan|majuin|madu|laju|baju|padu|lompat|skip|keep|skep|chip|cip|skib|lewati|percepat)(?:kan|in)?(?: (?:musik|lagu|video)(?:nya)?)?(?: ke| sebanyak| sejauh)? {_AMOUNT} (detik|menit)",
+     lambda m: _seek("forward", m[2], m[3])),
     (rf"(?:lompat|pindah|geser)(?: ke)? (?:menit|detik) {_AMOUNT}(?: (?:musik|lagu|video)(?:nya)?)?|"
      rf"(?:lompat|pindah|geser|ke|menuju)(?: ke)? {_AMOUNT} (menit|detik)(?: (?:musik|lagu|video)(?:nya)?)?",
      lambda m: ("media_control", {"action": "seek", "seconds": _num(m[1] or m[2]) * (60 if (m[2] if len(m.groups()) > 1 and m[2] else "") == "menit" or "menit" in m[0] else 1)})),
@@ -576,7 +578,7 @@ EVERYDAY = [
      lambda m: ("now_playing", {})),
     (r"(?:simpan|tandai) (?:lagu|musik)(?: ini)?(?: (?:ke|sebagai|jadi) (?:favorit|kesukaan))?|favoritkan(?: lagu)?(?: ini)?|tambah(?:kan)?(?: lagu(?: ini)?)? ke favorit|"
      r"(?:aku|saya) suka lagu ini", lambda m: ("like_song", {})),
-    (r"(?:(?:youtube|video|videonya) )?(?:layar penuh|fullscreen|full screen)(?:kan)?(?: video(?:nya)?| lagu| youtube(?:nya)?)?|keluar(?: dari)? (?:layar penuh|fullscreen)|perbesar video", lambda m: _fullscreen()),
+    (r"(?:(?:youtube|video|videonya) )?(?:layar penuh|full ?screen)(?:kan)?(?: video(?:nya)?| lagu| youtube(?:nya)?)?|keluar(?: dari)? (?:layar penuh|full ?screen)|perbesar video", lambda m: _fullscreen()),
     (r"(?:putar|setel|mainkan|lanjutkan) (?:lagu|musik)(?: yang)? terakhir|lanjutkan (?:lagu|musik)(?: yang)? (?:tadi|sebelumnya)", lambda m: ("media_control", {"action": "play"})),
     (r"(?:matikan|hentikan|stop|pause) (?:musik|lagu)(?:nya)? (\d+) (menit|jam|detik) lagi",
      lambda m: ("sleep_timer", {"minutes": _in_minutes(m[1], m[2]), "target": "music"})),
@@ -963,8 +965,8 @@ SYSTEM = [
     # ── "katakan X" / "bilang X": just say it (never steal "bilang ke Rina..." or "bilang apa tadi") ──
     (r"(?:katakan|ucapkan|bilang|coba katakan|coba ucapkan|coba bilang) (?!apa\b|kenapa\b|ke\b|kepada\b|sama\b|pada\b|kalau\b|bahwa\b)(.{1,80})",
      lambda m: ("say", {"text": m[1]})),
-    (r"(?:atur |set |ubah |setel |turunkan |kecilkan |kurangi |naikkan |tingkatkan |tambah |besarkan |redupkan |terangkan )?"
-     r"(?:kecerahan|brightness)(?: layar)?(?:nya)? (?:ke |jadi |menjadi |di )?(\d{1,3})(?: ?(?:persen|%))?",
+    (r"(?:atur |set |ubah |setel |berikan |turunkan |kecilkan |kurangi |naikkan |tingkatkan |tambah |besarkan |redupkan |terangkan )?"
+     r"(?:(?:kecerahan|brightness)(?: layar)?|(?:keterangan|peran|terang|tron) layar)(?:nya)? (?:ke |jadi |menjadi |di )?(\d{1,3})(?: ?(?:persen|%))?",
      lambda m: ("set_brightness", {"level": int(m[1])})),
     # ── Antigravity system analysis ──
     (r"(?:lakukan |jalankan |tolong |minta |suruh )?(?:sambungkan ke )?(?:antigravity |antigrafity )?(?:untuk )?"
@@ -1129,7 +1131,8 @@ WINDOWS = [
     (r"(?:pindah|pindah dong|pindah lagi|geser)", lambda m: _ws_route("switch_workspace", {"workspace": "next"})),
     (r"(?:lagu|song) (?!apa\b|ini\b|itu\b|berikutnya\b|berikut nya\b|selanjutnya\b|selanjut nya\b|sebelumnya\b|sebelum nya\b|yang\b|lagi\b|tadi\b|favorit|lain\b)(.{2,60})",
      lambda m: _play(m[1])),
-    (r"(?!(?:pindah\w*|tutup|matikan|hentikan|stop|buka|ganti|kecilkan|besarkan|keraskan|pelankan)\b)([a-z][a-z ]{1,30}) music", lambda m: _play(m[0])),
+    (r"(?!(?:pindah\w*|tutup|matikan|hentikan|stop|buka|ganti|kecilkan|besarkan|keraskan|pelankan)\b)"
+     r"(?!.*\b(?:lanjut\w*|jeda|pause|resume|play|skip|next|stop|matikan|hentikan|tutup)\b)([a-z][a-z ]{1,30}) music", lambda m: _play(m[0])),
     (r"(?:buka|open) (.+?) (?:di|pakai|pake|lewat|dengan) (firefox|chrome|google chrome|brave|edge|chromium)",
      lambda m: _open_in_browser(m[1], m[2])),
     (r"(?:butuh|perlu|pengen buka|mau buka) (.{2,40})", lambda m: _open_known(m[1], single=True)),

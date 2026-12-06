@@ -606,7 +606,7 @@ def briefing_line() -> str:
 
 # ───────────────────────────── skills ─────────────────────────────
 
-def add_event(title: str, date: str, time: str = "", yearly: bool = False, remind_days_before: int = -1) -> str:
+def add_event(title: str = "", date: str = "", time: str = "", yearly: bool = False, remind_days_before: int = -1) -> str:
     """Save an event on a date and remind the user about it ('ingatkan saya ulang tahun ibu tanggal 20 Oktober',
     'rapat tanggal 15/11 jam 9'). date: 'YYYY-MM-DD' or Indonesian words ('20 oktober', 'besok', 'sabtu depan').
     time: 'HH:MM' (optional). yearly: repeats every year (birthdays are yearly automatically).
@@ -614,6 +614,8 @@ def add_event(title: str, date: str, time: str = "", yearly: bool = False, remin
     by default the reminder comes the evening before."""
     _ensure_loaded()
     title = re.sub(r"\s+", " ", (title or "").strip(" .,"))
+    if not (date or "").strip():
+        return add_from_sentence(title)
     try:
         day = datetime.date.fromisoformat(date.strip())
     except ValueError:
@@ -827,7 +829,7 @@ _TITLE_FILLER = re.compile(
     r"\b(?:tolong|coba|dong|ya|deh|saya|aku|gue|gua|nanti|ingatkan|ingetin|ingatin|catat|catatkan|simpan|tambahkan|"
     r"tambah|tambahkan|buatkan|bikin|bikinkan|jadwalku|jadwalnya|jadwal|agendaku|agendanya|agenda|acaraku|acaranya|acara|"
     r"kegiatanku|kegiatannya|kegiatan|rencanaku|rencananya|rencana|jadwalkan|masukkan|pasang|pengingat|reminder|di agenda|"
-    r"ke agenda|kalau|bahwa|ada|punya|namanya|judulnya|baru|"
+    r"ke agenda|kalau|bahwa|ada|punya|namanya|judulnya|baru|apakah|apa|kapan|berapa|"
     r"pada|di|ke|untuk|buat|tentang|setiap tahun|tiap tahun|tahunan|yang|nya|tolongin|nih|sebelumnya|sebelum)\b",
     re.IGNORECASE)
 
@@ -932,8 +934,8 @@ def _continue_delete_draft(t: str, low: str) -> str | None:
 
 
 _DAY_WORDS = r"hari ini|sekarang|besok|lusa|minggu ini|minggu depan|pekan ini|(?:hari )?(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu)|hari minggu"
-_DAY_ASKED = r"(?:apa )?ada apa(?: saja| aja)?|ngapain(?: saja| aja)?|ada (?:acara|kegiatan|agenda)(?: apa(?: saja| aja)?)?|jadwal(?:nya)?(?: saya|ku)?(?: apa(?: saja| aja)?)?"
-DAY_QUESTION = re.compile(rf"(?:{_DAY_ASKED}) (?P<day>{_DAY_WORDS})|(?P<day2>{_DAY_WORDS})(?: saya| aku)? (?:{_DAY_ASKED})")
+_DAY_ASKED = r"(?:apakah |apa )?ada apa(?: saja| aja)?|ngapain(?: saja| aja)?|ada (?:acara|kegiatan|agenda|jadwal)(?: apa(?: saja| aja)?)?|jadwal(?:nya)?(?: saya|ku)?(?: apa(?: saja| aja)?)?"
+DAY_QUESTION = re.compile(rf"(?:apakah |apa )?(?:(?:{_DAY_ASKED}) (?P<day>{_DAY_WORDS})|(?P<day2>{_DAY_WORDS})(?: saya| aku)? (?:{_DAY_ASKED}))")
 _WEEKDAYS = ["senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu"]
 
 
@@ -1030,8 +1032,10 @@ def handle(text: str) -> str | None:
         return None
     date, date_words = parse_date(low)
     if not date:
-        return None
+        return add_from_sentence(t) if START_DRAFT_PREFIX.search(low) else None
     asking = re.search(r"\b(?:apa|apakah|kapan|berapa|bagaimana|gimana|kenapa|siapa)\b|\?", low)
+    if asking and not ADD_TRIGGER_ONLY.search(low):
+        return None
     # "ingatkan / catat ..." or a statement about an event on a day ("besok saya ada meeting jam 2")
     if not ADD_TRIGGER.search(low) and not (EVENT_WORD.search(low) and not asking):
         return None

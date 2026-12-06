@@ -413,8 +413,8 @@ def _start(what: str, work, *args) -> str:
     return (f"Baik {T}, yang tadi saya hentikan dan " if replaced else f"Baik {T}, ") + f"{what}. Nanti saya kabari."
 
 
-def _keep(question: str, answer: str, details: str, sources: list[dict]):
-    entry = {"question": question, "answer": answer, "details": details, "at": time.time(),
+def _keep(question: str, answer: str, details: str, sources: list[dict], kind: str = "research"):
+    entry = {"question": question, "answer": answer, "details": details, "at": time.time(), "kind": kind,
              "sources": [{"title": s.get("title", ""), "url": s["url"]} for s in sources]}
     try:
         storage.save_json(LAST_FILE, entry, mode=storage.PRIVATE)
@@ -711,10 +711,13 @@ def _last() -> dict:
 
 
 def web_details() -> str:
-    """The details of the last internet research ("bacakan rinciannya", "apa hasil risetnya tadi")."""
+    """The details of the last deep internet research started by research_web or browse_web ("bacakan rinciannya",
+    "apa hasil risetnya tadi"). Never call this after web_search: web_search already returns its full results directly."""
     last = _last()
     if not last:
         return f"Belum ada hasil riset, {T}."
+    if last.get("kind") == "news" and not last.get("details"):
+        return f"Belum ada hasil riset internet, {T}. Untuk rincian berita pagi, sebut saja berita nomor berapa yang ingin dijelaskan."
     if not last.get("answer") and not last.get("details"):
         return f"Riset terakhir belum punya hasil, {T}."
     return last.get("details") or last["answer"]

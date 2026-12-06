@@ -28,6 +28,7 @@ class _Job:
     interval: float | None = field(compare=False)   # None = one-shot
     fn: Callable[[], Any] = field(compare=False)
     async_io: bool = field(compare=False, default=False)
+    lane: str = field(compare=False, default="io")
     cancelled: bool = field(compare=False, default=False)
     runs: int = field(compare=False, default=0)
     last_run: float = field(compare=False, default=0.0)
@@ -42,8 +43,11 @@ _heap: list[_Job] = []
 _by_name: dict[str, _Job] = {}
 _seq = 0
 _started = False
+_IO_WORKERS = 3
 _io_started = False
+_fast_started = False
 _io_queue: queue.SimpleQueue[_Job] = queue.SimpleQueue()
+_fast_queue: queue.SimpleQueue[_Job] = queue.SimpleQueue()
 _in_flight: set[str] = set()
 
 _cache_lock = threading.Lock()
@@ -67,8 +71,10 @@ def every(
     *,
     initial_delay: float | None = None,
     async_io: bool = False,
+    lane: str = "io",
 ) -> None:
-    """Register (or replace) a recurring job every ``interval`` seconds."""
+    """Register (or replace) a recurring job every ``interval`` seconds.
+    lane: 'fast' for latency-sensitive local system probes (thermal/fan, MPRIS); 'io' for network/heavy jobs."""
     interval = max(0.05, float(interval))
     delay = interval if initial_delay is None else max(0.0, float(initial_delay))
     now = time.monotonic()
@@ -83,6 +89,7 @@ def every(
             interval=interval,
             fn=fn,
             async_io=async_io,
+            lane="fast" if lane == "fast" else "io",
         )
         _by_name[name] = job
         heapq.heappush(_heap, job)
@@ -97,6 +104,7 @@ def once(
     fn: Callable[[], Any],
     *,
     async_io: bool = False,
+    lane: str = "io",
 ) -> None:
     """Register (or replace) a one-shot job firing after ``delay`` seconds."""
     delay = max(0.0, float(delay))
@@ -112,6 +120,7 @@ def once(
             interval=None,
             fn=fn,
             async_io=async_io,
+            lane="fast" if lane == "fast" else "io",
         )
         _by_name[name] = job
         heapq.heappush(_heap, job)
@@ -157,9 +166,9 @@ def _run_job(job: _Job) -> None:
         job.last_run = time.monotonic()
 
 
-def _io_worker() -> None:
+def _worker_loop(q: queue.SimpleQueue[_Job]) -> None:
     while True:
-        job = _io_queue.get()
+        job = q.get()
         try:
             if not job.cancelled:
                 _run_job(job)
@@ -168,13 +177,21 @@ def _io_worker() -> None:
                 _in_flight.discard(job.name)
 
 
-def _ensure_io_worker() -> None:
-    global _io_started
+def _ensure_io_worker(lane: str = "io") -> None:
+    global _io_started, _fast_started
+    if lane == "fast":
+        with _lock:
+            if _fast_started:
+                return
+            _fast_started = True
+        threading.Thread(target=_worker_loop, args=(_fast_queue,), daemon=True, name="digidaw-io-fast").start()
+        return
     with _lock:
         if _io_started:
             return
         _io_started = True
-    threading.Thread(target=_io_worker, daemon=True, name="digidaw-io").start()
+    for idx in range(1, _IO_WORKERS + 1):
+        threading.Thread(target=_worker_loop, args=(_io_queue,), daemon=True, name=f"digidaw-io-{idx}").start()
 
 
 def tick(now: float | None = None, *, sync: bool = False) -> int:
@@ -205,8 +222,8 @@ def tick(now: float | None = None, *, sync: bool = False) -> int:
                 if job.name in _in_flight:
                     continue
                 _in_flight.add(job.name)
-            _ensure_io_worker()
-            _io_queue.put(job)
+            _ensure_io_worker(job.lane)
+            (_fast_queue if job.lane == "fast" else _io_queue).put(job)
         else:
             _run_job(job)
         ran += 1

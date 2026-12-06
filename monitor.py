@@ -131,7 +131,7 @@ def start(announce):
         return
     import scheduler
     step = _make_step(announce)
-    scheduler.every("system-monitor", config.MONITOR_INTERVAL, step, async_io=True)
+    scheduler.every("system-monitor", config.MONITOR_INTERVAL, step, async_io=True, lane="fast")
 
 
 def _top_process(by: str) -> str:

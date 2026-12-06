@@ -39,7 +39,7 @@ FIELDS = [
     ("Umum", "MORNING_NEWS", "Laporan pagi disertai berita", "bool",
      {"help": "Berita umum dan topik pilihan Anda. Ubah topiknya lewat suara: \"tambah topik berita bola\"."}),
     ("Umum", "STARTUP_BRIEFING", "Ringkasan harian saat pertama memanggil \"Digidaw\"", "bool",
-     {"help": "Saat Digidaw pertama kali menyala hari itu (juga saat ikut menyala bersama Windows): tanggal, cuaca, "
+     {"help": "Saat Digidaw pertama kali aktif hari itu (termasuk saat mulai otomatis waktu login): tanggal, cuaca, "
               "pengingat, dan catatan keamanan."}),
     ("Alarm", "ALARM_SOUND", "Suara alarm", "alarm_sound",
      {"help": "Tambahkan audio Anda sendiri (lagu, nada dering, rekaman). Yang dipilih langsung dipakai."}),
@@ -59,12 +59,12 @@ FIELDS = [
     ("Folder & Project", "PROJECT_DIR", "Folder project fokus", "folder",
      {"help": "Folder yang dipakai saat Anda bilang \"buka project\", \"cari file …\", atau \"buat folder …\"."}),
     ("Folder & Project", "PROJECT_EDITOR", "Buka project dengan", "choice",
-     {"options": [("vscode", "Visual Studio Code"), ("explorer", "File Explorer"), ("terminal", "Terminal")]}),
+     {"options": [("vscode", "Visual Studio Code"), ("explorer", "File Manager"), ("terminal", "Terminal")]}),
     ("Folder & Project", "GENERATE_DIR", "Folder hasil generate (gambar & file)", "folder",
-     {"help": "Kosong = Documents\\Digidaw Generated. Gambar masuk subfolder Gambar, dokumen ke subfolder File."}),
+     {"help": "Kosong = ~/Documents/Digidaw Generated. Gambar masuk subfolder Gambar, dokumen ke subfolder File."}),
     ("Folder & Project", "GENERATE_OPEN_RESULT", "Buka hasil generate otomatis", "bool", {}),
-    ("Folder & Project", "NOTES_DIR", "Folder catatan", "folder", {"help": "Kosong = Documents\\Digidaw Notes."}),
-    ("Folder & Project", "SCREENSHOT_DIR", "Folder screenshot", "folder", {"help": "Kosong = Pictures\\Screenshots."}),
+    ("Folder & Project", "NOTES_DIR", "Folder catatan", "folder", {"help": "Kosong = ~/Documents/Digidaw Notes."}),
+    ("Folder & Project", "SCREENSHOT_DIR", "Folder screenshot", "folder", {"help": "Kosong = ~/Pictures/Screenshots."}),
 
     ("Project Builder", "CODING_AGENT", "Agen pembuat project", "choice",
      {"options": [("antigravity", "Antigravity CLI (default)"), ("claude", "Claude Code")],

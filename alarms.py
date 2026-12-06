@@ -552,7 +552,12 @@ def _label(text: str, *remove: str) -> str:
             t = t.replace(r, " ")
     m = re.search(r"\b(?:untuk|buat|agar|supaya|bahwa|kalau)\s+(.+)$", t, re.IGNORECASE)
     if m:
-        return m.group(1).strip(" .,")
+        body = m.group(1)
+        body = re.sub(rf"\s+(?:dalam\s+|selama\s+|setelah\s+|sesudah\s+)?(?:{_NUM}\s+setengah\s+jam|{_NUM}\s*(?:jam|menit|detik)|(?:setengah|seperempat)\s+jam)(?:\s+lagi)?\s*$", " ", body, flags=re.IGNORECASE)
+        body = re.sub(r"\s+(?:(?:besok|lusa|hari ini)\s+)?(?:jam|pukul)\s+(?:setengah\s+)?[\w.:]+(?:\s+(?:pagi|siang|sore|petang|malam|subuh))?\s*$", " ", body, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s+", " ", body).strip(" .,")
+        if cleaned:
+            return cleaned
     t = re.sub(rf"\b{_NUM}\s+setengah\s+jam\b", " ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:setiap|tiap)\s+(?:hari(?:\s+kerja)?|akhir pekan|pagi|malam)\b", " ", t, flags=re.IGNORECASE)
     t = re.sub(r"\bhari\s+(?=senin|selasa|rabu|kamis|jumat|sabtu|minggu)", " ", t, flags=re.IGNORECASE)

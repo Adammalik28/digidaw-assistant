@@ -115,9 +115,16 @@ def classify_answer(text: str) -> str:
         return "no"
 
     def only(answer_words: set) -> bool:
-        return words[0] in answer_words and all(
-            w in answer_words or w in FILLER_WORDS or w in title_words
-            or action_word(w) for w in words[1:])        # "ya, matikan komputer"
+        if words[0] not in answer_words:
+            return False
+        for i, w in enumerate(words[1:], 1):
+            if w in answer_words or w in FILLER_WORDS or w in title_words or action_word(w):
+                continue
+            # STT often splits "-kan" off an Indonesian action verb ("ya matikan" -> "ya mati kah" / "ya mati kan")
+            if w in ("kan", "kah") and action_word(words[i - 1]):
+                continue
+            return False
+        return True
     if joined in YES_WORDS or only(YES_WORDS):
         return "yes"
     return "other"

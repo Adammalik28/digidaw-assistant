@@ -380,6 +380,8 @@ class _Handler(BaseHTTPRequestHandler):
         if len(pieces) == 1 and engine._cache_path(clean, "edge").exists():
             return False                                   # one recording, already made: sent whole at once
         started = False
+        first_timeout = tts.PREFETCH_FIRST_TIMEOUT if engine.link.is_warm() else tts.EDGE_FIRST_AUDIO_DEADLINE
+        wait_first = first_timeout + 1.0
         for n, piece in enumerate(pieces):
             cache = engine._cache_path(piece, "edge")
             if cache.exists() and cache.stat().st_size > 0:
@@ -387,10 +389,10 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 incoming: queue.Queue = queue.Queue()
 
-                def run(piece=piece, incoming=incoming):
+                def run(piece=piece, incoming=incoming, ft=first_timeout):
                     try:
                         engine.link.stream(piece, engine._voice_for(piece), incoming.put,
-                                           first_timeout=2.5 if engine.link.is_warm() else 3.5)
+                                           first_timeout=ft, timeout=max(20.0, ft + 12.0))
                         incoming.put(None)
                     except Exception as e:
                         incoming.put(e)
@@ -398,7 +400,7 @@ class _Handler(BaseHTTPRequestHandler):
                 data = incoming
             try:
                 if not started:
-                    first = data[0] if isinstance(data, list) else data.get(timeout=4.5)
+                    first = data[0] if isinstance(data, list) else data.get(timeout=wait_first)
                     if not isinstance(first, bytes):
                         return False                       # Edge failed before any audio: the fallback voice
                     self.send_response(200)
@@ -1428,8 +1430,6 @@ def mobile_hud_info() -> str:
 
 def _open_qr_page(address: str):
     import segno
-    import tempfile
-    import webbrowser
     import report_theme as rt
     # dark on white: some phone cameras can't read an inverted (light-on-dark) code
     svg = segno.make(address, error="m").svg_inline(scale=8, dark="#030a12", light="#ffffff", border=3)
@@ -1441,8 +1441,8 @@ def _open_qr_page(address: str):
             f'dengan PIN dari Control Panel, dan izinkan mikrofon saat tombol mic pertama kali ditekan. Pilih '
             f'"Tambahkan ke layar utama" agar Digidaw jadi seperti aplikasi.</p></div></section>')
     page = rt.page("HUD Digidaw di HP", "Digidaw · Remote", "Kendalikan musik, agenda, dan perintah dari kasur", body)
-    path = Path(tempfile.gettempdir()) / "digidaw_hud_hp.html"
-    path.write_text(page, encoding="utf-8")
+    path = Path(config.LOG_DIR) / "hud_hp_qr.html"
+    storage.write_atomic(path, page, mode=storage.PRIVATE)
     import oscompat
     oscompat.open_url(path.as_uri())
 
