@@ -60,6 +60,8 @@ _state = {
     "step": "",
     "last": None
 }
+_state_lock = threading.Lock()
+AGENT_TIMEOUT_SEC = 180.0
 
 
 def agent_exe() -> str | None:
@@ -126,16 +128,18 @@ def _gather_baseline() -> dict:
     return data
 
 
-def _generate_html_report(full_md: str, spoken: str, baseline: dict, started: float) -> Path:
+def _generate_html_report(full_md: str, spoken: str, baseline: dict, started: float,
+                          *, filename_prefix: str = "Analisis_Sistem_Antigravity",
+                          page_title: str = "Analisis Kesehatan Sistem") -> Path:
     """The report page, in the same look as every Digidaw report (report_theme)."""
     import report_theme as rt
     folder = _reports_dir()
     now = datetime.datetime.now()
-    path = folder / f"Analisis_Sistem_Antigravity_{now:%Y-%m-%d_%H%M}.html"
+    path = folder / f"{filename_prefix}_{now:%Y-%m-%d_%H%M}.html"
     elapsed = max(1, int(time.time() - started))
     b = baseline.get
     # the agent's own heading duplicates the page title
-    md = re.sub(r"^#\s+LAPORAN ANALISIS SISTEM.*\n", "", full_md.strip(), count=1, flags=re.IGNORECASE)
+    md = re.sub(r"^#\s+LAPORAN (?:ANALISIS SISTEM|DIAGNOSTIK INTERNAL).*\n", "", full_md.strip(), count=1, flags=re.IGNORECASE)
     body_html = rt.add_anchors(rt.render_markdown(md))
     # the overall verdict is the first status mark (the agent starts with "Ringkasan Kondisi: 🟢 SEHAT"), not the
     # worst mark anywhere (one drive at 66% must not turn a healthy system yellow)
@@ -159,7 +163,7 @@ def _generate_html_report(full_md: str, spoken: str, baseline: dict, started: fl
     nav = rt.toc(body_html)
     content = f'<div class="layout">{nav}<article class="doc">{body_html}</article></div>' if nav else \
         f'<article class="doc">{body_html}</article>'
-    page = rt.page("Analisis Kesehatan Sistem", "Digidaw × Antigravity",
+    page = rt.page(page_title, "Digidaw × Antigravity",
                    f"{rt.tanggal(now)} · dianalisis dalam {elapsed} detik · menyala {b('uptime', '-')}",
                    hero + f'<div class="stats">{stats}</div>' + content
                    + '<footer>Dianalisis oleh agen Antigravity; Digidaw hanya membaca kondisi sistem, tidak ada yang '
@@ -375,20 +379,19 @@ def analisis_sistem() -> str:
     Gunakan untuk perintah: 'analisis sistem', 'cek seluruh sistem', 'analisis laptop',
     'analisis komputer', 'analisis sistem dengan antigravity', 'periksa kondisi sistem'.
     Pemeriksaan berjalan di latar belakang dan hasilnya langsung dilaporkan melalui suara dan laporan visual."""
-    if _state["running"]:
-        return f"Analisis sistem dengan Antigravity masih berjalan, {T}. Saya akan kabari begitu selesai."
-    out_of_quota = project_builder.quota_left()
-    if out_of_quota:
-        return f"{out_of_quota}, {T}, jadi analisis lengkapnya belum bisa. Yang bisa saya lihat sendiri: {_local_summary(_gather_baseline())}."
-        
-    exe = agent_exe()
-    if not exe:
-        return (f"Maaf {T}, Antigravity CLI (agy) tidak ditemukan di komputer ini. "
-                f"Pastikan agy terpasang di folder ~/.local/bin/agy.")
-                
-    _state["running"] = True
-    _state["step"] = "Menghubungkan ke Antigravity…"
-    
+    with _state_lock:
+        if _state["running"]:
+            return f"Analisis sistem dengan Antigravity masih berjalan, {T}. Saya akan kabari begitu selesai."
+        out_of_quota = project_builder.quota_left()
+        if out_of_quota:
+            return f"{out_of_quota}, {T}, jadi analisis lengkapnya belum bisa. Yang bisa saya lihat sendiri: {_local_summary(_gather_baseline())}."
+        exe = agent_exe()
+        if not exe:
+            return (f"Maaf {T}, Antigravity CLI (agy) tidak ditemukan di komputer ini. "
+                    f"Pastikan agy terpasang di folder ~/.local/bin/agy.")
+        _state["running"] = True
+        _state["step"] = "Menghubungkan ke Antigravity…"
+
     threading.Thread(target=_run_analysis, daemon=True, name="antigravity-system-analysis").start()
     
     return (f"Baik, {T}. Saya menghubungkan ke Antigravity untuk menganalisis seluruh sistem Anda. "
@@ -411,6 +414,201 @@ def last_system_analysis() -> str:
     if report_path.exists():
         oscompat.open_url(report_path.as_uri())
     return f"Membuka laporan analisis sistem terakhir, {T}. Ringkasannya: {last['summary']}"
+
+
+def _redact_secrets(text: str) -> str:
+    """Strip API keys, Bearer/JWT tokens, quoted secrets, or PIN-like values before sending snippets to Antigravity."""
+    out = re.sub(r"(AIza[0-9A-Za-z_\-]{20,}|sk-[0-9A-Za-z_\-]{16,}|ghp_[0-9A-Za-z]{20,}|Bearer\s+[A-Za-z0-9._\-+/=]+)", "[REDACTED_KEY]", text)
+    out = re.sub(r'(?i)(["\']?(?:[a-z0-9_]*?(?:token|api[_-]?key|password|passwd|secret|pin))["\']?\s*[:=]\s*["\']?)[^\s,;"\']+', r"\1[REDACTED]", out)
+    return out
+
+
+def _read_digidaw_log_tail(max_lines: int = 90) -> str:
+    log_path = Path(config.LOG_DIR) / "digidaw.log"
+    if not log_path.exists():
+        return "(digidaw.log tidak ditemukan)"
+    try:
+        with open(log_path, "rb") as f:
+            size = log_path.stat().st_size
+            f.seek(max(0, size - 24_000))
+            raw = f.read().decode("utf-8", errors="replace")
+        lines = raw.splitlines()[-max_lines:]
+        return _redact_secrets("\n".join(lines))
+    except OSError as e:
+        return f"(gagal membaca log: {e})"
+
+
+def _run_digidaw_diagnosis(health_snap: dict):
+    proc = None
+    watchdog = None
+    response_text = agent_error = ""
+    started = time.time()
+    try:
+        exe = agent_exe()
+        events.emit("analysis", status="running", step="Mengirim diagnostik internal Digidaw ke Antigravity…")
+
+        subs_text = _redact_secrets("\n".join(
+            f"- {s.get('name')}: [{s.get('state')}] {s.get('status')} — {s.get('detail', '')}"
+            for s in (health_snap.get("subsystems") or [])
+        ))
+        inc_text = _redact_secrets("\n".join(
+            f"- [{i.get('severity')}] {i.get('key')} (x{i.get('count', 1)}, resolved={i.get('resolved')}): {i.get('what')} | {i.get('error', '')} | {i.get('detail', '')}"
+            for i in (health_snap.get("incidents") or [])[:12]
+        )) or "(tidak ada insiden aktif)"
+        crash = health_snap.get("last_crash") or {}
+        crash_text = _redact_secrets(f"{crash.get('summary', '')}\n{crash.get('snippet', '')}") if crash else "(tidak ada crash terdeteksi)"
+        log_tail = _read_digidaw_log_tail(80)
+
+        prompt = f"""Anda adalah Antigravity AI Engineer yang diminta mendiagnosis kesehatan internal asisten suara DIGIDAW di Arch Linux (Hyprland).
+PENTING: Jangan membaca file .env atau settings.json. Analisis data diagnostik yang sudah disiapkan di bawah ini.
+
+Skor Kesehatan Digidaw: {health_snap.get('score')}/100 ({health_snap.get('overall')})
+Ringkasan: {_redact_secrets(str(health_snap.get('summary', '')))}
+
+Status Organ Internal:
+{subs_text}
+
+Insiden Terakhir (diag):
+{inc_text}
+
+Catatan Crash Sesi Sebelumnya:
+{crash_text}
+
+Potongan Log Terbaru (logs/digidaw.log):
+```
+{log_tail}
+```
+
+FORMAT OUTPUT WAJIB:
+===RINGKASAN_SUARA===
+(Tulis 2 sampai 4 kalimat singkat berbahasa Indonesia yang ramah untuk dibacakan Digidaw kepada {T}. Jelaskan akar masalah utama yang ditemukan dan langkah perbaikan paling disarankan. Tanpa markdown/bintang/bullet.)
+
+===LAPORAN_LENGKAP===
+# LAPORAN DIAGNOSTIK INTERNAL DIGIDAW — ANTIGRAVITY
+- **Ringkasan Kesehatan**: ...
+- **Akar Masalah Utama**: ...
+- **Rincian Insiden & Crash**: ...
+- **Rekomendasi Perbaikan Konkret**: ...
+"""
+        cmd = [exe, "-p", prompt, "--output-format", "stream-json"]
+        if config.AGENT_SKIP_PERMISSIONS:
+            cmd.append("--dangerously-skip-permissions")
+        work = Path(tempfile.gettempdir()) / "digidaw-diag"
+        work.mkdir(exist_ok=True)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(work),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        timed_out = {"yes": False}
+
+        def _kill_on_timeout():
+            if proc and proc.poll() is None:
+                timed_out["yes"] = True
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+
+        watchdog = threading.Timer(AGENT_TIMEOUT_SEC, _kill_on_timeout)
+        watchdog.daemon = True
+        watchdog.start()
+
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+                kind = data.get("event")
+                if kind == "result":
+                    res = data.get("result") or {}
+                    response_text = res.get("response") or ""
+                    if res.get("error"):
+                        agent_error = project_builder.agent_trouble(res["error"])
+            except ValueError:
+                pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+        if timed_out["yes"] and not response_text.strip():
+            agent_error = "batas waktu analisis Antigravity terlampaui"
+    except Exception as e:
+        msg = f"Maaf {T}, analisis masalah Digidaw oleh Antigravity terganggu: {e}"
+        if ANNOUNCE:
+            ANNOUNCE(msg, "warning")
+        return
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        with _state_lock:
+            _state["running"] = False
+
+    if not response_text.strip():
+        msg = f"Maaf {T}, Antigravity belum bisa membalas ({agent_error or 'tanpa hasil'}). Ringkasan lokal saya: {health_snap.get('summary', '')}"
+        events.emit("analysis", status="done", summary=msg)
+        if ANNOUNCE:
+            ANNOUNCE(msg, "warning")
+        return
+
+    spoken, full_md = _parse_agent_output(response_text)
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
+    md_path = _reports_dir() / f"Diagnostik_Digidaw_{stamp}.md"
+    try:
+        md_path.write_text(full_md, encoding="utf-8")
+    except OSError:
+        pass
+    html_path = _generate_html_report(
+        full_md, spoken, _gather_baseline(), started,
+        filename_prefix="Diagnostik_Digidaw",
+        page_title="Diagnostik Internal Digidaw",
+    )
+    _state["last_diag"] = {"summary": spoken, "report": str(html_path), "report_md": str(md_path), "time": time.time()}
+    events.emit("analysis", status="done", report=str(html_path), summary=spoken)
+    events.emit("toast", text="Diagnostik internal Digidaw oleh Antigravity selesai!", level="info")
+    try:
+        oscompat.open_url(html_path.as_uri())
+    except Exception:
+        pass
+    final_msg = f"Diagnostik Digidaw dari Antigravity selesai, {T}. {spoken}"
+    if ANNOUNCE:
+        ANNOUNCE(final_msg, "info")
+
+
+def analisis_digidaw(health_snap: dict | None = None) -> str:
+    """Kirim catatan kesehatan internal, insiden diag, crash trace, dan potongan log Digidaw ke Antigravity CLI."""
+    with _state_lock:
+        if _state["running"]:
+            return f"Analisis Antigravity masih berjalan, {T}. Saya kabari begitu selesai."
+        out_of_quota = project_builder.quota_left()
+        if out_of_quota:
+            snap_q = health_snap or __import__("self_health").snapshot(force=False)
+            return f"{out_of_quota}, {T}. Ringkasan lokal saya: {snap_q.get('summary', 'tidak ada masalah')}."
+        exe = agent_exe()
+        if not exe:
+            snap_e = health_snap or __import__("self_health").snapshot(force=False)
+            return f"Antigravity CLI (agy) belum terpasang, {T}. Ringkasan lokal saya: {snap_e.get('summary', '')}"
+        _state["running"] = True
+        _state["step"] = "Menghubungkan ke Antigravity untuk diagnostik Digidaw…"
+    snap = health_snap if health_snap is not None else __import__("self_health").snapshot(force=True)
+    threading.Thread(target=_run_digidaw_diagnosis, args=(snap,), daemon=True, name="antigravity-digidaw-diag").start()
+    return f"Baik, {T}. Saya kirim catatan kesehatan dan error Digidaw ke Antigravity untuk dianalisis. Saya kabari begitu selesai."
 
 
 AI_TOOLS = [analisis_sistem, last_system_analysis]

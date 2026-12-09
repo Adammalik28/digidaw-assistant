@@ -10,9 +10,9 @@ NUMBER_WORDS = {
 
 # speech recognition often hears "workspace 4" as "word PS4" / "WordPress 4" / "works ps 2"
 WORKSPACE = (
-    r"(?:workspace|work space|workspes|wokspace|space|spes|ruang kerja|desktop|"
-    r"words? ?(?:ac|ace|pace|space|spes|spa|facebook|sp)|words? ?ps|world ?ps|works? ?(?:ps|facebook)|"
-    r"quotes ?ps|chords? ?ps|towers? ?ps|powers? ?(?:ps|sp)|for ps|"
+    r"(?:workspace|work space|workspes|wokspace|your ?space|space|spes|ruang kerja|desktop|"
+    r"words? ?(?:ac|ace|pace|space|spes|spa|facebook|sp)|word'?s? ?ps|world ?ps|works? ?(?:ps|facebook)|"
+    r"keywords? ?ps|quotes ?ps|chords? ?ps|towers? ?ps|powers? ?(?:ps|sp)|for ps|"
     r"wordpres+|word press|work|ws|sp|es pe|we es|(?:kurs|kursus|course|kers) ?ps)"
 )
 

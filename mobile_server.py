@@ -1249,7 +1249,7 @@ def _key(data: dict) -> str:
     """Typed text (pasted into the focused window) or one named key / shortcut."""
     import system_control
     if data.get("text"):
-        return system_control.type_text(str(data["text"])[:2000], bool(data.get("enter")))
+        return system_control._paste_text(str(data["text"])[:2000], bool(data.get("enter")))
     combo = KEYS.get(str(data.get("key", "")))
     return system_control.press_keys(combo) if combo else "tombol tidak dikenal"
 

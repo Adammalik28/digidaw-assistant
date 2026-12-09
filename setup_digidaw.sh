@@ -121,6 +121,9 @@ fi
 if ! uv pip install --python "$VENV/bin/python" --no-deps openwakeword==0.6.0; then
     warn "openwakeword gagal dipasang (--no-deps); fitur deteksi nama panggilan kustom dilewati."
 fi
+if ! uv pip install --python "$VENV/bin/python" --no-deps rapidocr-onnxruntime==1.4.4; then
+    warn "rapidocr-onnxruntime gagal dipasang (--no-deps); klik tombol cepat akan memakai fallback Tesseract/Vision."
+fi
 PY="$VENV/bin/python"
 
 # ───────────────────────── 3. .env preparation ─────────────────────────

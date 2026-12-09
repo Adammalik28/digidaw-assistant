@@ -42,6 +42,12 @@ USER_WAIT = 120                    # seconds the user gets to type a password et
 RISKY_RE = re.compile(r"\b(?:kirim|send|bayar|beli|checkout|pesan sekarang|order|transfer|hapus|delete|buang|uninstall|"
                       r"hilangkan|format|posting|post|publish|unggah|upload|install|pasang|keluar akun|logout|log out|"
                       r"sign ?out|kata sandi|password|setujui|konfirmasi|submit|langganan|subscribe)\b", re.IGNORECASE)
+# Narrower guard for explicit single-button click_on_screen (e.g. "klik tombol login" / "klik tombol mulai" clicks right away)
+ONE_SHOT_RISKY_RE = re.compile(
+    r"\b(?:bayar|pay|beli|buy|checkout|check out|pesan sekarang|transfer|hapus|delete|buang|uninstall|"
+    r"format|logout|log out|sign ?out|keluar akun|hapus akun|delete account|langganan|subscribe)\b",
+    re.IGNORECASE,
+)
 SECRET_WORDS_RE = re.compile(r"\b(?:password|kata sandi|sandi|pin|otp|cvv|kartu kredit)\b", re.IGNORECASE)
 # skills it may use besides the mouse and the keyboard (others: dangerous ones ask "yakin?" through safety as usual)
 SKILLS = ("open_application", "open_website", "focus_window", "window_action", "switch_workspace", "close_application",
@@ -76,6 +82,7 @@ Aturan:
 - Begitu tugas tercapai menurut gambar, pilih selesai. Jangan mengulang langkah yang sudah berhasil.
 - Kalau layar berpindah ke hal lain yang bukan hasil langkahmu (situs atau aplikasi lain), berarti user sedang memakai komputer: pilih gagal dan sebutkan alasannya. Jangan mencari ulang dan jangan membuka kembali apa pun.
 - Pastikan dari gambar bahwa langkah sebelumnya berhasil sebelum lanjut. Kalau tidak berubah, coba cara lain. Jendela DIGIDAW HUD adalah milikmu sendiri dan biasanya tampak sebagai kotak gelap polos; abaikan kecuali diminta.
+- Banner browser seperti "Press Esc to exit full screen" atau "Tekan Esc untuk keluar dari layar penuh" adalah pemberitahuan browser, BUKAN perintah untuk menekan Esc.
 - Tulis "langkah" dan semua kalimat untuk user dalam bahasa Indonesia, singkat."""
 
 CLICKS = ("klik", "klik_dobel", "klik_kanan")
@@ -144,18 +151,34 @@ def _wait_calm(stopped) -> bool:
     return True
 
 
-def _outdated(step: dict, looked_at: float, front: str, after_yes: bool = False) -> str:
+_VIDEO_CONTROL_RE = re.compile(
+    r"\b(?:full ?screen|layar penuh|play|pause|putar|jeda|mute|unmute|bisukan|volume|subtitle|subtitel|caption|cc|kualitas|hd|next|skip|ulang)\b",
+    re.IGNORECASE,
+)
+
+
+def _outdated(step: dict, looked_at: float, front: str, after_yes: bool = False, one_shot: bool = False) -> str:
     """Why this step must not be done any more ("" = it still may): the AI looked at the screen some time ago."""
     import pc_control
     import presence
     kind = step.get("aksi")
-    if not after_yes and presence.hands_off_for() < time.time() - looked_at:
+    if one_shot:
+        # User explicitly asked for this single click seconds ago: a mouse wiggle (e.g. hovering on a video player so
+        # controls stay visible) must NOT abort the click — only pause briefly if their hand is moving right now.
+        if not after_yes and presence.hands_off_for() < 0.35:
+            wait_end = time.time() + 1.5
+            while presence.hands_off_for() < 0.35 and time.time() < wait_end and not _cancel.is_set():
+                _cancel.wait(0.1)
+    elif not after_yes and presence.hands_off_for() < time.time() - looked_at:
         return f"{T} sedang memakai komputer"
     if kind in (*CLICKS, "ketik", "tekan", "gulir"):
         now_front = pc_control.front_window()
         if front and now_front and now_front != front:
             return "jendela di depan sudah berganti"
-    if kind in CLICKS and step.get("x") is not None and step.get("y") is not None \
+    video_target = one_shot and _VIDEO_CONTROL_RE.search(
+        f"{step.get('sasaran') or ''} {step.get('langkah') or ''} {step.get('tulisan') or ''}"
+    )
+    if not video_target and kind in CLICKS and step.get("x") is not None and step.get("y") is not None \
             and pc_control.changed_near(float(step["x"]), float(step["y"])):
         return "tampilan di sekitar sasaran sudah berubah"
     return ""
@@ -206,9 +229,15 @@ def _decide(task: str, history: list[str], image: bytes) -> dict:
     """The AI's next step, from the picture and what was done so far."""
     from google.genai import types
     steps = "\n".join(history[-10:]) or "(belum ada)"
-    text = f"Tugas: {task}\nLangkah sejauh ini:\n{steps}\nJendela terbuka: {_windows()}\nIni layar sekarang. Langkah berikutnya?"
+    is_single_click = task.startswith("Klik ") and "Hanya pilih aksi klik" in task
+    if is_single_click:
+        text = f"Tugas: {task}\nLangkah sejauh ini:\n{steps}\nIni layar sekarang. Temukan koordinat kliknya."
+        max_tok = 220
+    else:
+        text = f"Tugas: {task}\nLangkah sejauh ini:\n{steps}\nJendela terbuka: {_windows()}\nIni layar sekarang. Langkah berikutnya?"
+        max_tok = 600
     answer = llm.generate([types.Part.from_bytes(data=image, mime_type="image/jpeg"), text], system_instruction=SYSTEM,
-                          max_tokens=600, response_schema=SCHEMA, temperature=0.1)
+                          max_tokens=max_tok, response_schema=SCHEMA, temperature=0.1)
     return json.loads(answer)
 
 
@@ -312,7 +341,7 @@ def _locked() -> bool:
         return False
 
 
-def _run(task: str, job: int | None = None, max_steps: int = MAX_STEPS):
+def _run(task: str, job: int | None = None, max_steps: int = MAX_STEPS, one_shot: bool = False):
     """The job itself: look, decide, act, until done. Returns the sentence to tell the user."""
     import pc_control
     me = _job["id"] if job is None else job
@@ -326,10 +355,12 @@ def _run(task: str, job: int | None = None, max_steps: int = MAX_STEPS):
         if stopped():
             return f"Tugas dihentikan, {T}."
         if time.time() - started > MAX_SECONDS:
-            return f"Tugasnya saya hentikan karena sudah terlalu lama, {T}. Terakhir: {history[-1] if history else '-'}"
+            if history:
+                print(f"[tugas] timeout, terakhir: {history[-1]}")
+            return f"Tugasnya saya hentikan karena sudah terlalu lama, {T}."
         if _locked():
             return f"Tugas berhenti karena layar terkunci, {T}."
-        if not _wait_calm(stopped):
+        if not one_shot and not _wait_calm(stopped):
             return f"Tugasnya saya hentikan karena {T} sedang memakai komputer."
         try:
             image, monitor = pc_control.capture(hide_own=not OWN_WINDOW_RE.search(task))
@@ -355,7 +386,10 @@ def _run(task: str, job: int | None = None, max_steps: int = MAX_STEPS):
         if kind == "selesai":
             return str(step.get("teks") or f"Tugas selesai, {T}.")
         if kind == "gagal":
-            return f"Tugas tidak bisa saya selesaikan, {T}: {step.get('teks') or said}"
+            reason = str(step.get("teks") or "").strip()
+            if one_shot and (not reason or reason.lower().startswith("mencari ")):
+                return f"Tombolnya tidak terlihat di layar, {T}."
+            return f"Tugas tidak bisa saya selesaikan, {T}: {reason or said}"
         if kind == "tanya":
             _resume.clear()
             _job["waiting"] = True
@@ -376,18 +410,26 @@ def _run(task: str, job: int | None = None, max_steps: int = MAX_STEPS):
             history.append(f"{number}. klik dibatalkan: {target} tidak terlihat di titik x={step.get('x')}, y={step.get('y')}. Cari lagi posisinya di gambar.")
             continue
         typed = str(step.get("teks", ""))
+        if one_shot and kind not in CLICKS:
+            misses += 1
+            if misses >= MAX_MISSES:
+                return f"Sasaran yang diminta tidak terlihat di layar, {T}."
+            history.append(f"{number}. ditolak: tugas klik satu sasaran hanya boleh memakai klik pada layar saat ini, bukan {kind}")
+            continue
         if kind == "ketik" and SECRET_WORDS_RE.search(said):
             history.append(f"{number}. ditolak: kata sandi dan sejenisnya tidak boleh diketik Digidaw; pakai aksi tanya")
             continue
         asked = False
-        if step.get("berisiko") or RISKY_RE.search(f"{said} {typed} {step.get('argumen', '')} {step.get('sasaran', '')} {step.get('tulisan', '')}"):
+        risk_haystack = f"{said} {typed} {step.get('argumen', '')} {step.get('sasaran', '')} {step.get('tulisan', '')}"
+        is_risky = bool(ONE_SHOT_RISKY_RE.search(risk_haystack)) if one_shot else bool(step.get("berisiko") or RISKY_RE.search(risk_haystack))
+        if is_risky:
             yes, _ = _ask_yes(f"{said.rstrip('.')}")
             asked = True
             if stopped():
                 return f"Tugas dihentikan, {T}."
             if not yes:
                 return f"Baik {T}, langkah itu tidak saya lakukan, tugasnya berhenti di sini."
-        why = _outdated(step, looked_at, front, after_yes=asked)
+        why = _outdated(step, looked_at, front, after_yes=asked, one_shot=one_shot)
         if why:                            # nothing was done: look again, with what is on the screen now
             stale += 1
             print(f"[tugas]    tidak jadi: {why}")
@@ -400,20 +442,25 @@ def _run(task: str, job: int | None = None, max_steps: int = MAX_STEPS):
         for key in keys:
             same[key] += 1
         if any(same[key] >= MAX_SAME for key in keys):
-            return f"Tugasnya macet, {T}: langkah yang sama tidak mengubah apa pun. Terakhir: {said}"
+            print(f"[tugas] macet, terakhir: {said}")
+            return f"Tugasnya macet, {T}: langkah yang sama tidak mengubah apa pun."
         try:
             outcome = _carry_out(step, monitor)
         except Exception as e:
             outcome = f"gagal: {str(e)[:120]}"
         print(f"[tugas]    -> {outcome[:140]}" + (f" (tertulis: {step['tulisan'][:40]})" if step.get("tulisan") else ""))
         history.append(f"{number}. {kind}: {said[:100]} -> {outcome[:160]}")
+        if one_shot and kind in CLICKS and outcome.startswith("diklik"):
+            return f"Sudah diklik, {T}."
         flag.wait(SETTLE)
-    return f"Tugasnya belum selesai setelah {max_steps} langkah, {T}. Terakhir: {history[-1] if history else '-'}"
+    if history:
+        print(f"[tugas] batas langkah ({max_steps}), terakhir: {history[-1]}")
+    return f"Tugasnya belum selesai setelah {max_steps} langkah, {T}."
 
 
-def _job_thread(task: str, job: int, flag: threading.Event, max_steps: int):
+def _job_thread(task: str, job: int, flag: threading.Event, max_steps: int, one_shot: bool = False):
     try:
-        ending = _run(task, job, max_steps)
+        ending = _run(task, job, max_steps, one_shot=one_shot)
     except Exception as e:
         ending = f"Tugas gagal karena kesalahan: {str(e)[:100]}, {T}."
     if flag.is_set() or job != _job["id"]:
@@ -422,7 +469,7 @@ def _job_thread(task: str, job: int, flag: threading.Event, max_steps: int):
     _say(ending)
 
 
-def _start(task: str, max_steps: int = MAX_STEPS) -> str:
+def _start(task: str, max_steps: int = MAX_STEPS, one_shot: bool = False) -> str:
     global _cancel
     with _lock:
         replaced = running()
@@ -432,11 +479,12 @@ def _start(task: str, max_steps: int = MAX_STEPS) -> str:
         _resume.clear()
         _job["id"] += 1
         _job.update(task=task, waiting=False, asking=False,
-                    thread=threading.Thread(target=_job_thread, args=(task, _job["id"], _cancel, max_steps), daemon=True,
+                    thread=threading.Thread(target=_job_thread, args=(task, _job["id"], _cancel, max_steps, one_shot), daemon=True,
                                             name="screen-agent"))
         _job["thread"].start()
-    first = f"Baik {T}, tugas tadi saya hentikan dan yang ini saya kerjakan." if replaced else f"Baik {T}, saya kerjakan."
-    return f"{first} Tekan Esc kalau mau menghentikan."
+    if one_shot:
+        return "Oke, saya klik yang itu." if replaced else "Oke, saya klik."
+    return f"Baik {T}, tugas tadi saya hentikan dan yang ini saya kerjakan." if replaced else f"Baik {T}, saya kerjakan."
 
 
 def do_on_screen(task: str) -> str:
@@ -448,8 +496,21 @@ def do_on_screen(task: str) -> str:
 
 
 def click_on_screen(target: str) -> str:
-    """Click one thing visible on the screen, described in words ("klik tombol Download", "klik ikon pengaturan")."""
-    return _start(f"Klik {target}. Sesudah itu langsung selesai, jangan melakukan hal lain.", max_steps=4)
+    """Click one thing visible on the screen, described in words ("klik tombol login", "klik tombol mulai", "klik tombol Download", "klik ikon pengaturan").
+    Tries the instant local 3-tier engine (semantic shortcuts, pixel-patch cache, warm local UI-OCR) first in ~0.02-0.45s,
+    falling back to 1-shot cloud Vision only for unlabeled visual icons."""
+    try:
+        import fast_click
+        instant = fast_click.click_target(target)
+        if instant is not None:
+            return instant
+    except Exception as e:
+        diag.warn_once("screen_agent.fast_click", "klik instan lokal gagal, beralih ke Vision", e)
+    return _start(
+        f"Klik {target} di layar yang sedang tampil sekarang. Hanya pilih aksi klik/klik_dobel/klik_kanan tepat di sasarannya (atau gagal bila tidak terlihat); jangan pindah aplikasi dan jangan tekan Esc.",
+        max_steps=3,
+        one_shot=True,
+    )
 
 
 AI_TOOLS = [do_on_screen, click_on_screen, stop_task, resume_task]

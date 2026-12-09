@@ -218,10 +218,10 @@ def leaving(where: str = "") -> str:
     _left.update(at=time.time(), paused=paused, lamp=lamp_off, screen=screen, kbd=kbd)
     if screen:
         threading.Thread(target=_darken, args=(_left["at"],), daemon=True, name="leave-screen").start()
-    if lamp_off or screen:
+    if lamp_off or screen or kbd:
         try:
             import undo
-            undo.did("leaving", (_stay, _undo_label(lamp_off, screen, paused)))    # "tidak jadi" right after: all of it back
+            undo.did("leaving", (_stay, _undo_label(lamp_off, screen, paused, kbd)))    # "tidak jadi" right after: all of it back
         except Exception as e:
             diag.warn_once("assist.leave.undo", "kepergian tidak bisa dibatalkan", e)
     return _said(_goodbye(paused, lamp_off, screen, where, kbd))
@@ -290,10 +290,14 @@ def _rain_note() -> str:
     return ""
 
 
-def _undo_label(lamp: bool, screen: bool, paused: bool) -> str:
+def _undo_label(lamp: bool, screen: bool, paused: bool, kbd: bool = False) -> str:
     """What "tidak jadi" says it put back. The music is undone on its own, and its "musiknya" comes last: "lampu, layar dan musiknya"."""
-    parts = [part for part, done in (("lampu", lamp), ("layar", screen)) if done]
-    return ", ".join(parts) if paused else " dan ".join(parts) + "nya"
+    parts = [part for part, done in (("lampu", lamp), ("layar", screen), ("lampu keyboard", kbd)) if done]
+    if not parts:
+        return ""
+    if paused:
+        return ", ".join(parts)
+    return (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " dan " + parts[-1]) + "nya"
 
 
 def gone_out() -> bool:

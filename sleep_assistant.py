@@ -111,7 +111,8 @@ def sounds_like_woke(said: str) -> bool:
     )
 # What can be asked from bed while Digidaw rests for the night, without waking it up: the music, the volume, the lamp, the time, an alarm
 BEDSIDE_TOOLS = frozenset({"media_control", "play_youtube", "volume_down", "volume_up", "set_volume", "volume_mute", "sleep_timer",
-                           "lamp_power", "lamp_color", "lamp_brightness", "get_time", "list_timers", "cancel_timers", "extend_timer"})
+                           "lamp_power", "lamp_color", "lamp_brightness", "keyboard_backlight", "keyboard_color",
+                           "keyboard_brightness", "keyboard_effect", "get_time", "list_timers", "cancel_timers", "extend_timer"})
 
 _asleep: dict = {}              # while the user sleeps: {"at", "lamp" (it was on, and switched off), "screen", "music_until" (the music
                                 # plays till then), "own_timer" (the id of the timer Digidaw set for it), "commanded"}
@@ -671,7 +672,7 @@ def wake_up() -> str:
         import psutil
         bat = psutil.sensors_battery()
         if bat and not bat.power_plugged and bat.percent < 50:
-            lines.append(f"Catatan: Baterai laptop tersisa {bat.percent:.0f} persen dan belum tersambung charger.")
+            lines.append(f"Catatan, baterai laptop tersisa {bat.percent:.0f} persen dan belum tersambung charger.")
     except Exception:
         pass
 

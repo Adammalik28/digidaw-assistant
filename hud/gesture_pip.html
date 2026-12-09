@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DIGIDAW Gestur</title>
+<style>
+  :root {
+    --bg: #050d17;
+    --panel: rgba(9, 20, 34, 0.96);
+    --line: rgba(74, 212, 255, 0.28);
+    --cyan: #4ad4ff;
+    --green: #46f08c;
+    --text: #eaf6ff;
+    --muted: #8fb2cc;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 9px;
+    background: var(--panel);
+    border-bottom: 1px solid rgba(74, 212, 255, 0.16);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--cyan);
+  }
+  .meta { font-weight: 500; color: var(--muted); font-size: 11px; }
+  .stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: #02070d;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stage img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+    padding: 16px;
+  }
+  .bar {
+    display: flex;
+    gap: 5px;
+    padding: 6px 7px;
+    background: var(--panel);
+    border-top: 1px solid rgba(74, 212, 255, 0.16);
+  }
+  button {
+    flex: 1;
+    padding: 5px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(74, 212, 255, 0.24);
+    background: rgba(18, 38, 60, 0.85);
+    color: var(--text);
+    font: 600 11px inherit;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  button.danger:hover { border-color: #ff6b7a; color: #ff8592; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <span id="poseText">DIGIDAW GESTUR</span>
+    <span class="meta" id="metaText">Memuat…</span>
+  </div>
+  <div class="stage">
+    <img id="camImg" alt="">
+    <div class="empty" id="emptyMsg" hidden>Mode gestur nonaktif</div>
+  </div>
+  <div class="bar">
+    <button type="button" id="modeBtn" title="Ubah Absolut / Trackpad">Mode</button>
+    <button type="button" id="calBtn" title="Pusatkan kotak ke posisi tangan sekarang">Kalibrasi</button>
+    <button type="button" class="danger" id="offBtn" title="Matikan mode gestur">Matikan</button>
+  </div>
+<script>
+(() => {
+  const TOKEN = "__DIGIDAW_TOKEN__";
+  const img = document.getElementById("camImg");
+  const poseText = document.getElementById("poseText");
+  const metaText = document.getElementById("metaText");
+  const emptyMsg = document.getElementById("emptyMsg");
+  const modeBtn = document.getElementById("modeBtn");
+
+  const POSE_ID = {
+    point: "MENUNJUK",
+    aim_lock: "KUNCI BIDIK",
+    pinch: "CUBIT",
+    click: "KLIK KIRI",
+    double_click: "KLIK 2X",
+    right_click: "KLIK KANAN",
+    drag: "SERET (DRAG)",
+    scroll: "GULIR (SCROLL)",
+    peace: "PLAY / PAUSE",
+    swipe: "GESER WORKSPACE",
+    volume: "VOLUME",
+    pause: "JEDA (ISTIRAHAT)",
+    idle: "CARI TANGAN…",
+    ready: "SIAGA",
+  };
+
+  async function act(action) {
+    try {
+      await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+        body: JSON.stringify({ action }),
+      });
+    } catch (_) {}
+  }
+
+  document.getElementById("modeBtn").addEventListener("click", () => act("gesture:mode"));
+  document.getElementById("calBtn").addEventListener("click", () => act("gesture:calibrate"));
+  document.getElementById("offBtn").addEventListener("click", async () => {
+    await act("gesture:stop");
+    window.close();
+  });
+
+  function updateUi(g) {
+    if (!g || !g.active) {
+      emptyMsg.hidden = false;
+      poseText.textContent = "GESTUR MATI";
+      return;
+    }
+    emptyMsg.hidden = true;
+    const p = POSE_ID[g.pose] || (g.pose || "SIAGA").toUpperCase();
+    poseText.textContent = g.last_action ? `${p} · ${g.last_action}` : p;
+    const light = g.low_light ? " · Auto-Cahaya" : "";
+    metaText.textContent = `${g.mode === "relative" ? "Trackpad" : "Absolut"} · ${g.fps || 0} fps${light}`;
+    modeBtn.textContent = g.mode === "relative" ? "Trackpad" : "Absolut";
+  }
+
+  const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+  es.onmessage = (e) => {
+    try {
+      const ev = JSON.parse(e.data);
+      if (ev.type === "hello") updateUi(ev.gesture);
+      else if (ev.type === "gesture") {
+        updateUi(ev);
+        if (!ev.active) setTimeout(() => window.close(), 350);
+      }
+    } catch (_) {}
+  };
+
+  setInterval(() => {
+    if (!emptyMsg.hidden) return;
+    img.src = `/api/gesture/preview?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`;
+  }, 110);
+})();
+</script>
+</body>
+</html>

@@ -64,12 +64,14 @@ _PATTERNS = [
      lambda m: ("pesan", m[1], "")),
     (r"hujan(?:nya)? (?:sudah |udah )?(?:berhenti|reda|selesai|stop|tidak turun lagi)", lambda m: ("hujan_reda", "", "")),
     (r"(?:(?:mau|akan|sudah|udah|mulai) )?(?:turun )?hujan|hujan (?:turun|mulai|datang)", lambda m: ("hujan", "", "")),
-    (r"(?:baterai|batre|batere|batrai|daya)(?: laptop| (?:saya|ku|aku))? (?:sudah |udah )?(?:penuh|full|terisi penuh)",
+    (r"(?:baterai|batre|batere|batrai|daya)(?:nya| laptop| (?:saya|ku|aku))? (?:sudah |udah )?(?:penuh|full|terisi penuh)",
      lambda m: ("baterai", "", "penuh")),
-    (r"(?:baterai|batre|batere|batrai|daya)(?: laptop| (?:saya|ku|aku))? (?:sudah |udah )?(?:di ?bawah|kurang dari|tinggal|"
+    (r"(?:baterai|batre|batere|batrai|daya)(?:nya| laptop| (?:saya|ku|aku))? (?:sudah |udah )?(?:di ?bawah|kurang dari|tinggal|"
      r"turun ke|sisa) (\d{1,3})(?: ?(?:persen|%))?", lambda m: ("baterai", "", f"<{m[1]}")),
-    (r"(?:baterai|batre|batere|batrai|daya)(?: laptop| (?:saya|ku|aku))? (?:sudah |udah )?(?:di ?atas|lebih dari|sampai|"
+    (r"(?:baterai|batre|batere|batrai|daya)(?:nya| laptop| (?:saya|ku|aku))? (?:sudah |udah )?(?:di ?atas|lebih dari|sampai|"
      r"sudah|udah|mencapai|terisi) (\d{1,3})(?: ?(?:persen|%))?", lambda m: ("baterai", "", f">{m[1]}")),
+    (r"(?:baterai|batre|batere|batrai|daya)(?:nya| laptop| (?:saya|ku|aku))? (\d{1,3})(?: ?(?:persen|%))?",
+     lambda m: ("baterai", "", f"<{m[1]}" if int(m[1]) <= 50 else f">{m[1]}")),
     (r"(?:internet|wifi|wi-fi|koneksi|jaringan)(?:nya)? (?:sudah |udah )?(?:nyala|menyala|tersambung|terhubung|kembali|"
      r"normal|on|hidup|pulih|lancar)(?: lagi| kembali)?", lambda m: ("internet", "", "")),
     (r"(?:situs|website|web|laman) ([\w.-]+(?:\.[a-z]{2,})?)(?: sudah| udah)? (?:bisa (?:dibuka|diakses)|"
@@ -81,15 +83,19 @@ _PATTERNS = [
      lambda m: ("update", "", "")),
     (r"(?:(?:tugas|project|proyek|pekerjaan) (?:di |pada )?)?(?:agen |agent )?"
      r"(antigravity|anti gravity|antifravity|agy|claude(?: code)?|cloud code|gemini(?: cli)?|codex|aider|open ?code|agen(?: koding)?)(?:nya)? "
-     r"(?:sudah |udah )?(?:selesai|beres|kelar|rampung)(?: (?:bekerja|mengerjakan(?: tugas(?:nya)?)?|jalan))?",
+     r"(?:sudah |udah )?(?:selesai|beres|kelar|rampung|sulsel)(?: (?:bekerja|mengerjakan(?: tugas(?:nya)?)?|jalan))?",
      lambda m: ("agen", "" if "agen" in m[1] else m[1], "")),
     (r"(?:program |aplikasi |proses )?([\w.-]{2,30}) (?:sudah |udah )?(?:selesai|ditutup|berhenti|tertutup|beres|kelar)"
      r"(?: (?:jalan|berjalan|bekerja|diproses|memproses))?", lambda m: ("program", m[1], "")),
 ]
 _PATTERNS = [(re.compile(p), f) for p, f in _PATTERNS]
-ASK_RE = re.compile(r"^(?:tolong |coba |bisa |bisakah |mohon )?(?:kabari|kabarin|kabarkan|beri ?tahu|beritahu|kasih ?tahu|"
+ASK_RE = re.compile(r"^(?:tolong |coba |bisa |bisakah |mohon )?(?:kabari|kabarin|kabarkan|kabar|"
+                    r"gambar(?=\s+(?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika)\b)|"
+                    r"beri ?tahu|beritahu|kasih ?tahu|"
                     r"kasih ?tau|bilang(?:in)?|ingatkan|ingetin|panggil|info(?:kan|in)?)(?: (?:saya|aku|ku|gue|gw|tuan))?"
-                    r"(?: ya)? (?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika|pas|waktu|kapan|setelah|sesudah|"
+                    r"(?: ya)?(?: (?:untuk )?(?:mengecas|ngecas|cas|charge|charging|colok|nyolok|cabut|lepas|istirahat|berhenti)"
+                    r"(?: (?:laptop|hp|charger|casan|daya|baterai|batre|sebentar|dulu))?)?"
+                    r" (?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika|pas|waktu|kapan|setelah|sesudah|"
                     r"di(?=\s+(?:antigravity|anti gravity|antifravity|agy|claude|gemini|codex|aider|agen)\b)) (.+)$")
 STOP_WORDS = {"saya", "aku", "dia", "ada", "yang", "itu", "ini", "sudah", "udah", "lagi", "semua", "nya"}
 
@@ -120,6 +126,8 @@ def parse(text: str) -> tuple[str, str, str] | None:
     if not m:
         return None
     condition = re.sub(r"\s+(?:ya|dong|deh|nanti)$", "", m[1]).strip()
+    charge_hint = bool(re.search(r"\b(?:mengecas|ngecas|cas|charge|charging|colok|nyolok)\b", t[:m.start(1)]))
+    unplug_hint = bool(re.search(r"\b(?:cabut|lepas)\b", t[:m.start(1)]))
     if re.fullmatch(r"(?:itu |tugasnya |pekerjaannya |proyeknya |projectnya )?(?:sudah |udah )?(?:selesai|beres|kelar|rampung)", condition):
         ctx = _contextual_done_watch()
         if ctx:
@@ -128,6 +136,11 @@ def parse(text: str) -> tuple[str, str, str] | None:
         hit = pattern.fullmatch(condition)
         if hit:
             kind, target, value = make(hit)
+            if kind == "baterai" and value and value[0] in ("<", ">") and not re.search(r"di ?bawah|kurang|tinggal|turun|sisa|di ?atas|lebih|sampai|mencapai|terisi", condition):
+                if charge_hint:
+                    value = f"<{value[1:]}"
+                elif unplug_hint:
+                    value = f">{value[1:]}"
             target = target.strip()
             if kind in ("pesan", "program") and target in STOP_WORDS:
                 continue

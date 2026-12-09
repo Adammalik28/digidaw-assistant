@@ -41,7 +41,7 @@ def _find(name: str) -> dict | None:
     for w in wins:
         if target in _names(w):
             return w
-    window = find_app(name)              # the program before any title: a browser tab called "Discord" isn't Discord
+    window = find_app(name) or find_minimized_app(name)   # the program before any title: a browser tab called "Discord" isn't Discord
     if window:
         return window
     # by its title: a word in it that starts with what was said, three letters or more. ("tutup Ti", a name cut off, closed whichever
@@ -80,6 +80,16 @@ def find_app(name: str) -> dict | None:
                  and is_app_window(w, name)), None)
 
 
+def _is_minimized_ws(ws: str) -> bool:
+    min_ws = getattr(ld, "MINIMIZED_WS", "special:digidaw-minimized")
+    return ws in (min_ws, f"special:{min_ws}", "special:minimized")
+
+
+def find_minimized_app(name: str) -> dict | None:
+    return next((w for w in _windows() if not _is_digidaw(w) and w.get("class") != "DigidawPlayer"
+                 and _is_minimized_ws(str(w.get("workspace", ""))) and is_app_window(w, name)), None)
+
+
 def _target(name: str) -> dict | None:
     if name and name.strip():
         return _window_by_word(name) or _find(name)
@@ -98,7 +108,7 @@ def _target_by_sound(name: str) -> dict | None:
         return None
 
 
-HUD_WORDS = re.compile(r"(?:jendela |tampilan |layar )?(?:sistem(?:nya)?|hud(?:nya)?|h u d|uud(?:nya)?|u u d|hut|had|hood|panel digidaw|sistem digidaw|jendela digidaw)")
+HUD_WORDS = re.compile(r"(?:jendela |tampilan |layar )?(?:sistem(?:nya)?|system(?:nya)?|sistim(?:nya)?|dashboard(?:nya)?|hud(?:nya)?|h u d|ud|u d|uud(?:nya)?|u u d|hut|had|hood|panel digidaw|sistem digidaw|jendela digidaw|tampilan digidaw)")
 MUSIC_WORDS = re.compile(r"(?:jendela |pemutar )?(?:musik(?:nya)?|musick(?:nya)?|music(?:nya)?|lagu(?:nya)?|pemutar(?: musik| lagu)?|player|youtube musik|youtube music)")
 
 
@@ -443,6 +453,10 @@ def focus_window(name: str = "") -> str:
     if not (name or "").strip():         # (the screen agent called it with nothing, 8 Nov: "missing 1 required positional argument")
         return f"Jendela yang mana, {T}?"
     clean_name, qual = parse_window_qualifier(name)
+    special = _window_by_word(clean_name or name)
+    if special:
+        _force_foreground(special["hwnd"])
+        return f"Beralih ke {_spoken_name(special, clean_name or name)}, {T}."
     wins = app_windows(clean_name or name)
     if len(wins) > 1:
         label = SPOKEN_APP.get(_app_label(wins[0]).lower(), _app_label(wins[0]))
@@ -492,6 +506,9 @@ def _spoken_name(w: dict, asked: str) -> str:
     return label
 
 
+_last_minimized: dict = {"hwnd": "", "title": "", "at": 0.0}
+
+
 def window_action(action: str, name: str = "") -> str:
     """Manage a window. action: 'minimize', 'maximize', 'restore', 'close', 'snap_left',
     'snap_right', 'minimize_all' (show desktop). name: app or window title; empty = active window."""
@@ -500,12 +517,22 @@ def window_action(action: str, name: str = "") -> str:
         ld.show_desktop()
         return f"Pindah ke workspace kosong, {T}."
 
+    if action == "restore" and not (name or "").strip():
+        cand = ld.window_exists(_last_minimized["hwnd"]) if _last_minimized.get("hwnd") else None
+        if not cand or not str(cand.get("workspace", "")).startswith("special:"):
+            cand = next((x for x in _windows() if not _is_digidaw(x) and _is_minimized_ws(str(x.get("workspace", "")))), None)
+        if cand:
+            ld.focus(cand["hwnd"])
+            _last_minimized.update(hwnd="", title="", at=0.0)
+            return f"{cand['title'][:60]} dimunculkan kembali, {T}."
+
     w = _target(name)
     if not w:
         return f"Jendela '{name or 'aktif'}' tidak ditemukan, {T}."
     hwnd, title = w["hwnd"], w["title"][:60]
     if action == "minimize":
         ld.minimize(hwnd)
+        _last_minimized.update(hwnd=hwnd, title=title, at=time.time())
         return f"{title} disembunyikan, {T}. Panggil namanya untuk memunculkannya lagi."
     if action == "maximize":
         ld.maximize(hwnd)
@@ -517,6 +544,9 @@ def window_action(action: str, name: str = "") -> str:
             ld.maximize(hwnd)
         return f"{title} ditampilkan layar penuh, {T}."
     if action == "restore":
+        if str(w.get("workspace", "")).startswith("special:"):
+            ld.focus(hwnd)
+            return f"{title} dimunculkan kembali, {T}."
         ld.restore(hwnd)
         return f"{title} dikembalikan, {T}."
     if action == "close":

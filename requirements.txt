@@ -88,3 +88,7 @@ tinytuya==1.20.0
 kaldi-native-fbank==1.23.1     # the sound features of the speaker network (voiceprint.py); the network itself is one file, see README
 scipy>=1.11
 scikit-learn>=1.5   # only to learn the user's own voice (scripts/train_wake.py)
+mediapipe>=0.10.21  # optional: camera hand-gesture mouse (gesture_mouse.py; includes opencv-contrib-python)
+shapely>=2.0        # geometry deps for rapidocr-onnxruntime (installed separately in setup_digidaw.sh to share opencv-contrib-python)
+pyclipper>=1.3
+six>=1.16

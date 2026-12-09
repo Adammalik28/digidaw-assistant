@@ -190,6 +190,15 @@ GAMBLING_RE = re.compile(r"mahjong (?:ways|wins)|gates of (?:olympus|gatot ?kaca
                          r"judi (?:online|slot)|\bjudol\b|\bkasino\b|\bcasino\b", re.IGNORECASE)
 
 
+_TECH_TOPIC_RE = re.compile(
+    r"\b(?:ai|kecerdasan buatan|google|apple|iphone|ipad|macbook|android|samsung|xiaomi|huawei|oppo|vivo|"
+    r"nvidia|amd|intel|qualcomm|snapdragon|microsoft|openai|anthropic|gemini|claude|chatgpt|meta|tesla|spacex|"
+    r"chip|chipset|prosesor|smartphone|ponsel|laptop|gpu|cpu|linux|windows|macos|ios|software|perangkat lunak|"
+    r"aplikasi|gadget|robot|satelit|5g|6g|siber|cyber|komputasi|kuantum|quantum|semikonduktor|cloud|server|fitur)\b",
+    re.IGNORECASE,
+)
+
+
 def _choose(general: list[dict], by_topic: dict[str, list[dict]], total: int = NEWS_TOTAL) -> list[dict]:
     """A few of the day's, then one for each topic and more if there's room; never the same story twice."""
     chosen: list[dict] = []
@@ -207,6 +216,8 @@ def _choose(general: list[dict], by_topic: dict[str, list[dict]], total: int = N
             title_low = title.lower()
             topic_words = [w for w in re.findall(r"\w+", topic.lower()) if len(w) >= 3 and w not in ("tentang", "soal", "berita", "kabar", "hari", "ini", "terbaru")]
             direct_match = any(w in title_low for w in topic_words) if topic_words else False
+            if not direct_match and topic.lower().strip() in ("teknologi", "tech", "ai", "sains dan teknologi"):
+                direct_match = bool(_TECH_TOPIC_RE.search(title))
             if not direct_match and not _on_topic(title, topic):
                 print(f"[laporan] bukan {topic}: {title[:70]}")
                 return False

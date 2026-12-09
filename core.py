@@ -81,6 +81,7 @@ BRIEF_CANCEL_RE = re.compile(r"(?:batal|batalkan|tidak jadi|gak jadi|nggak jadi|
 _WS_WORD = r"(?:workspace|work space|workspes|wordpress|word press|words? ?ps|works? ?ps|world ?ps|ruang kerja|space|spes)"
 BARE_VERB_RE = re.compile(rf"(lebih|agak|buka|bukain|bukakan|buka aplikasi|tutup aplikasi|tutup|tutupin|pindah ke|beralih ke|fokus ke|putar|putarkan|setel|mainkan|"
                           rf"pindah ke {_WS_WORD}|(?:pindahkan|pindahin|tindakan|tindakkan|indahkan|bindahkan|pindakan|pendakan|mindahkan) .{{2,30}}? ke {_WS_WORD}|"
+                          r"klik tombol|klik ikon|klik menu|klik link|"
                           r"cari|carikan|telusuri|cari di (?:kolom )?pencarian(?: youtube| google)?|matikan|nyalakan|hidupkan|kecilkan|besarkan|hapus|ketik|tulis|catat)", re.IGNORECASE)
 BARE_QUESTIONS = {
     "buka": ["Buka apa", "Mau buka apa", "Aplikasi atau situs apa yang dibuka"],
@@ -101,6 +102,10 @@ BARE_QUESTIONS = {
     "ketik": ["Ketik apa", "Teks apa yang mau diketik"],
     "tulis": ["Tulis apa", "Mau tulis apa"],
     "catat": ["Catat apa", "Mau dicatat apa"],
+    "klik tombol": ["Klik tombol apa", "Tombol mana yang mau diklik"],
+    "klik ikon": ["Klik ikon apa", "Ikon mana yang mau diklik"],
+    "klik menu": ["Klik menu apa", "Menu mana yang mau diklik"],
+    "klik link": ["Klik link apa", "Link mana yang mau diklik"],
 }
 # pausing Digidaw itself ("stop listening") vs. waking it up again
 _DURATION = r"(?: (?:selama |untuk )?(\d+|satu|dua|tiga|lima|sepuluh|lima belas|tiga puluh|setengah) (menit|jam))?"
@@ -108,7 +113,7 @@ MESSAGES_SUMMARY_RE = re.compile(r"\b\d+ pesan baru\b|\bada pesan \w+ dari\b|\bp
 ROUTINE_TIMEOUT_SECONDS = 180        # a routine's whole run (apps of several workspaces waited for) before it is called stuck
 SILENT_MODE_HEAD_RE = re.compile(r"mode (?:senyap|privasi|diam|jeda|sinyal|senja)\b", re.IGNORECASE)     # ("mode sinyal": heard for "mode senyap", 18 Nov; "mode senja", 19 Nov)
 PAUSE_RE = re.compile(r"(?:tolong )?(?:(?:berhenti|stop|jangan) (?:mendengar(?:kan)?|dengar(?:kan)?|nguping|dengerin)"
-                      r"(?: dulu| sebentar| saya| kami)?|istirahat(?: dulu)?|mode (?:senyap|privasi|diam|jeda|se|se[- ]?nya|senya|dia|sinyal|senyam|senyab|seniap|senja)|diam dulu|"
+                      r"(?: dulu| sebentar| saya| kami)?|istirahat(?: dulu)?|(?:(?:aktifkan|nyalakan|masuk(?: ke)?) )?mode (?:senyap|privasi|diam|jeda|hening|se|se[- ]?nya|senya|dia|sinyal|senyam|senyab|seniap|senja)|diam dulu|"
                       r"(?:matikan|nonaktifkan) (?:mic|mik|mikrofon|pendengaran(?:nya)?)|(?:pause|jeda) (?:digidaw|pendengaran|mic|mikrofon)|"
                       r"tidur(?: dulu)?)" + _DURATION, re.IGNORECASE)
 RESUME_RE = re.compile(r"(?:tolong )?(?:mode (?:on|aktif)|(?:di ?|jadi |mulai )?aktif(?:kan)?|bangun|dengar(?:kan)? lagi|dengerin lagi|mulai dengar(?:kan)?(?: lagi)?|"
@@ -2141,7 +2146,7 @@ class DigidawCore:
         # let the user reply naturally ("ya", "yang kedua", ...) without saying "Digidaw" again
         if safety.has_pending():
             self.open_conversation(config.FOLLOWUP_SECONDS + 15)
-        elif source == "voice" and config.CONVERSATION_MODE and not brain.started_background_job():
+        elif source == "voice" and config.CONVERSATION_MODE and not brain.started_background_job() and not self.paused_until:
             self.open_conversation(config.FOLLOWUP_SECONDS)
         if self._pending_verb and source == "voice" and not safety.has_pending():
             self.open_conversation(config.FOLLOWUP_SECONDS + 5)

@@ -39,6 +39,10 @@ NOTES_FILE = HUD_FILE.parent / "notes.html"
 NOTES_TITLE = "Catatan Digidaw"
 COMMANDS_FILE = HUD_FILE.parent / "commands.html"
 COMMANDS_TITLE = "Daftar Perintah Digidaw"
+KEYBOARD_FILE = HUD_FILE.parent / "keyboard.html"
+KEYBOARD_TITLE = "Pengaturan Keyboard Digidaw"
+GESTURE_PIP_FILE = HUD_FILE.parent / "gesture_pip.html"
+GESTURE_PIP_TITLE = "DIGIDAW Gestur"
 HUD_PROFILE_DIR = Path(config.STATE_DIR) / "data" / "hud_browser"
 HUD_PROFILE_NAME = "Digidaw"
 ALLOWED_HOSTS = {f"127.0.0.1:{config.HUD_PORT}", f"localhost:{config.HUD_PORT}"}
@@ -123,6 +127,7 @@ def _broadcast_loop():
                         events.emit("media", **snap)
                 if tick % AI_STATUS_TICKS == 0:
                     _emit_ai_status()
+                    _emit_self_health()
             if now - last_weather > 1800 or (not _latest["weather"] and now - last_weather > 120):
                 last_weather = now
                 data = ai_skills.weather_data()
@@ -144,6 +149,14 @@ def _emit_ai_status():
     except Exception as e:
         import diag
         diag.warn_once("hud.ai_status", "status AI untuk HUD tidak terbaca", e)
+
+
+def _emit_self_health():
+    try:
+        import self_health
+        events.emit("self_health", **self_health.snapshot(force=False))
+    except Exception:
+        pass
 
 
 LOCATIONS = ("projects", "generate", "images", "files", "notes", "screenshots", "focus")
@@ -233,13 +246,22 @@ def snapshot() -> dict:
         "shortcuts": __import__("habits").shortcuts(),
         "routines": __import__("protocols").for_hud(),
         "ai_status": _ai_status(),
+        "self_health": _self_health(),
         "setup_needed": __import__("setup_manager").is_setup_needed(),
+        "gesture": __import__("gesture_mouse").status(),
     }
 
 
 def _ai_status() -> dict:
     try:
         return __import__("ai_status").snapshot()
+    except Exception:
+        return {}
+
+
+def _self_health(force: bool = False) -> dict:
+    try:
+        return __import__("self_health").snapshot(force=force)
     except Exception:
         return {}
 
@@ -344,9 +366,9 @@ class _Handler(BaseHTTPRequestHandler):
         return (self.headers.get("Host") or "").lower() in ALLOWED_HOSTS
 
     def _origin_ok(self) -> bool:
-        """Reject cross-site requests originating from external websites or cross-site fetch contexts."""
+        """Reject cross-site requests originating from external websites, cross-port local apps, or null/file origins."""
         fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if fetch_site and fetch_site not in ("same-origin", "same-site", "none"):
+        if fetch_site and fetch_site not in ("same-origin", "none"):
             return False
         origin = self.headers.get("Origin") or ""
         if origin:
@@ -354,7 +376,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return False
             try:
                 host = urlparse(origin).netloc.lower()
-                if host and host not in ALLOWED_HOSTS:
+                if not host or host not in ALLOWED_HOSTS:
                     return False
             except Exception:
                 return False
@@ -362,7 +384,7 @@ class _Handler(BaseHTTPRequestHandler):
         if referer:
             try:
                 host = urlparse(referer).netloc.lower()
-                if host and host not in ALLOWED_HOSTS:
+                if not host or host not in ALLOWED_HOSTS:
                     return False
             except Exception:
                 return False
@@ -375,9 +397,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return value
         return ""
 
-    def _token_ok(self, query: dict | None = None) -> bool:
-        token = self.headers.get("X-Digidaw-Token") or (query or {}).get("token", [""])[0] or self._cookie_token()
-        return secrets.compare_digest(token, TOKEN)
+    def _token_ok(self, query: dict | None = None, *, allow_cookie: bool = False) -> bool:
+        token = self.headers.get("X-Digidaw-Token") or (query or {}).get("token", [""])[0]
+        if not token and allow_cookie:
+            token = self._cookie_token()
+        return bool(token) and secrets.compare_digest(token, TOKEN)
 
     def _send(self, code: int, body: bytes, content_type: str, extra: dict | None = None):
         self.send_response(code)
@@ -404,19 +428,25 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "forbidden"})
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
-        cookie_header = {"Set-Cookie": f"digidaw_hud_token={TOKEN}; Path=/; SameSite=Strict; HttpOnly"}
+        # Never set a host-scoped cookie on 127.0.0.1 (RFC 6265 shares cookies across ports!); pages embed TOKEN directly
         if parsed.path in ("/", "/index.html"):
             page = HUD_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if parsed.path == "/agenda":
             page = AGENDA_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if parsed.path == "/notes":
             page = NOTES_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if parsed.path == "/commands":
             page = COMMANDS_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8", extra=cookie_header)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if parsed.path == "/keyboard":
+            page = KEYBOARD_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if parsed.path == "/gesture-pip":
+            page = GESTURE_PIP_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if not self._token_ok(query):
             return self._json(401, {"error": "unauthorized"})
         if parsed.path == "/api/events":
@@ -429,6 +459,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(200, _notes_data())
         if parsed.path == "/api/ai":
             return self._json(200, _ai_status())
+        if parsed.path == "/api/self-health":
+            return self._json(200, _self_health(force=True))
+        if parsed.path == "/api/keyboard-light":
+            import keyboard_light
+            return self._json(200, keyboard_light.status())
         if parsed.path == "/api/settings":
             import settings
             return self._json(200, {"fields": settings.schema(), "base_dir": str(config.BASE_DIR)})
@@ -468,20 +503,29 @@ class _Handler(BaseHTTPRequestHandler):
             if not image or not image.is_file():
                 return self._json(404, {"error": "no preview"})
             return self._send(200, image.read_bytes(), "image/png")
+        if parsed.path == "/api/gesture/preview":
+            import gesture_mouse
+            if not gesture_mouse.is_active():
+                return self._json(404, {"error": "inactive"})
+            jpg = gesture_mouse.get_preview_jpeg()
+            if not jpg:
+                return self._send(204, b"", "image/jpeg")
+            return self._send(200, jpg, "image/jpeg")
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
         if not self._host_ok() or not self._origin_ok() or not self._token_ok():
             return self._json(403, {"error": "forbidden"})
+        path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._json(400, {"error": "bad content-length"})
         if length < 0:
             return self._json(400, {"error": "bad content-length"})
-        if self.path == "/api/alarm-sounds/upload":
+        if path == "/api/alarm-sounds/upload":
             return self._upload_alarm_sound(length)
-        if self.path == "/api/setup/gcal-upload":
+        if path == "/api/setup/gcal-upload":
             return self._upload_gcal_client(length)
         if length > 20_000:
             return self._json(413, {"error": "too large"})
@@ -489,20 +533,22 @@ class _Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             return self._json(400, {"error": "bad json"})
-        if self.path == "/api/notes/create":
+        if not isinstance(data, dict):
+            return self._json(400, {"error": "bad json"})
+        if path == "/api/notes/create":
             return self._json(200, _create_note(data))
-        if self.path == "/api/notes/save":
+        if path == "/api/notes/save":
             return self._json(200, _save_note(data))
-        if self.path == "/api/notes/delete":
+        if path == "/api/notes/delete":
             return self._json(200, _delete_note(data))
-        if self.path == "/api/notes/open_external":
+        if path == "/api/notes/open_external":
             return self._json(200, _open_note_external(data))
-        if self.path == "/api/command":
+        if path == "/api/command":
             text = str(data.get("text", "")).strip()[:2000]
             if text and _handlers["command"]:
                 _handlers["command"](text, "hud")
             return self._json(200, {"ok": True})
-        if self.path == "/api/action":
+        if path == "/api/action":
             action = str(data.get("action", ""))[:80]
             if action.startswith("open_location:"):
                 path = _location(action.split(":", 1)[1]) if action.split(":", 1)[1] in LOCATIONS else None
@@ -525,6 +571,8 @@ class _Handler(BaseHTTPRequestHandler):
                 oscompat.open_folder(folder)
             elif action == "open_hud":
                 open_window()
+            elif action == "open_keyboard":
+                return self._json(200, {"ok": open_keyboard_menu()})
             elif action.startswith("open_setup_link:"):
                 import setup_manager
                 url_target = setup_manager.SETUP_LINKS.get(action.split(":", 1)[1])
@@ -534,10 +582,55 @@ class _Handler(BaseHTTPRequestHandler):
             elif action.startswith("focus_agent:"):
                 import agent_monitor
                 return self._json(200, {"ok": True, "message": agent_monitor.focus_agent(action.split(":", 1)[1])})
+            elif action == "toggle_gesture":
+                import gesture_mouse
+                msg = gesture_mouse.toggle()
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:stop":
+                import gesture_mouse
+                msg = gesture_mouse.stop()
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:calibrate":
+                import gesture_mouse
+                msg = gesture_mouse.calibrate(reset=False)
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:reset_cal":
+                import gesture_mouse
+                msg = gesture_mouse.calibrate(reset=True)
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:mode":
+                import gesture_mouse
+                msg = gesture_mouse.switch_cursor_mode()
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:pip":
+                import gesture_mouse
+                ok = open_gesture_pip()
+                return self._json(200, {"ok": ok, "gesture": gesture_mouse.status()})
+            elif action == "self_health:refresh":
+                import self_health
+                snap = self_health.snapshot(force=True)
+                self_health.emit_hud(force=False)
+                return self._json(200, {"ok": True, "self_health": snap})
+            elif action == "self_health:heal" or action.startswith("self_health:heal:"):
+                import self_health
+                target = action.split(":", 2)[2] if action.count(":") >= 2 and action.split(":", 2)[2] else "all"
+                res = self_health.attempt_heal(target)
+                return self._json(200, {"ok": res["ok"], "message": res["message"], "self_health": res.get("health")})
+            elif action == "self_health:clear":
+                import diag
+                import self_health
+                removed = diag.clear_resolved()
+                snap = self_health.snapshot(force=True)
+                self_health.emit_hud(force=False)
+                return self._json(200, {"ok": True, "removed": removed, "self_health": snap})
+            elif action == "self_health:antigravity":
+                import self_health
+                msg = self_health.diagnose_digidaw_with_antigravity()
+                return self._json(200, {"ok": True, "message": msg})
             elif _handlers["action"]:
                 threading.Thread(target=_handlers["action"], args=(action,), daemon=True).start()
             return self._json(200, {"ok": True})
-        if self.path == "/api/settings":
+        if path == "/api/settings":
             import settings
             try:
                 result = settings.save(data.get("values") or {})
@@ -545,12 +638,15 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
             events.emit("settings", changed=result["changed"])
             return self._json(200, {"ok": True, **result, "fields": settings.schema()})
-        if self.path == "/api/agenda":
+        if path == "/api/agenda":
             return self._json(200, self._agenda_change(data))
-        if self.path == "/api/agent-event":
+        if path == "/api/keyboard-light":
+            import keyboard_light
+            return self._json(200, keyboard_light.apply_config(data))
+        if path == "/api/agent-event":
             import agent_monitor
             return self._json(200, agent_monitor.on_external_event(data))
-        if self.path == "/api/automations":
+        if path == "/api/automations":
             import automations
             act = str(data.get("action") or "")
             if act == "toggle":
@@ -563,7 +659,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"result": automations.add_automation(str(data.get("text", ""))),
                                         "items": automations.snapshot()})
             return self._json(200, {"items": automations.snapshot()})
-        if self.path == "/api/workspace-sessions":
+        if path == "/api/workspace-sessions":
             import workspace_sessions
             act = str(data.get("action") or "")
             if act == "save":
@@ -576,7 +672,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 res = ""
             return self._json(200, {"result": res, "items": workspace_sessions.snapshot()})
-        if self.path == "/api/alarms":
+        if path == "/api/alarms":
             import alarms
             if data.get("cancel"):
                 alarms.cancel_id(str(data["cancel"]))
@@ -584,11 +680,11 @@ class _Handler(BaseHTTPRequestHandler):
             days = [int(d) for d in data.get("days") or [] if str(d).isdigit() and 0 <= int(d) <= 6]
             message = alarms._set_alarm(str(data.get("time", "")), str(data.get("label", ""))[:80], repeat_days=days or None)
             return self._json(200, {"ok": "diset" in message, "message": message})
-        if self.path == "/api/alarm-sounds":
+        if path == "/api/alarm-sounds":
             return self._json(200, self._alarm_sound_change(data))
-        if self.path == "/api/routines":
+        if path == "/api/routines":
             return self._json(200, self._routine_change(data))
-        if self.path == "/api/wake-alias":
+        if path == "/api/wake-alias":
             import settings
             alias = str(data.get("alias", "")).strip()[:30]
             if not alias:
@@ -599,10 +695,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
             events.emit("settings", changed=["WAKE_ALIASES"])
             return self._json(200, {"ok": True, "aliases": aliases})
-        if self.path == "/api/pick-folder":
+        if path == "/api/pick-folder":
             import settings
             return self._json(200, {"path": settings.pick_folder(str(data.get("initial") or ""))})
-        if self.path == "/api/setup/apply":
+        if path == "/api/setup/apply":
             import setup_manager
             try:
                 result = setup_manager.apply_quick_setup(data)
@@ -915,10 +1011,10 @@ def _hud_window():
     )
 
 
-def open_window():
-    """Show the HUD on the active workspace: move & focus if already open, or launch in its own app window."""
+def open_window(workspace: str = ""):
+    """Show the HUD on `workspace` (or the active workspace): move & focus if already open, or launch in its own app window."""
     import media
-    target_ws = _current_workspace()
+    target_ws = str(workspace).strip() or _current_workspace()
     existing = _hud_window()
     if existing:
         _bring_existing_panel(existing, target_ws, _hud_window, floating=False, thread_name="hud-window")
@@ -1230,6 +1326,156 @@ def close_commands() -> bool:
     return bool(window)
 
 
+def _keyboard_window():
+    import window_manager
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith(KEYBOARD_TITLE)
+         or "pengaturan keyboard" in w["title"].lower()
+         or _has_app_class(w, "keyboard")),
+        None,
+    )
+
+
+def _float_keyboard(target_ws: str = ""):
+    _float_panel(_keyboard_window, max_w=1080, max_h=780, ratio=0.88, target_ws=target_ws)
+
+
+def open_keyboard_menu() -> bool:
+    """Open the floating 4-zone Keyboard RGB settings menu on the current workspace (or bring it forward)."""
+    import linux_desktop as ld
+    import media
+    target_ws = _current_workspace()
+    existing = _keyboard_window()
+    if existing:
+        _bring_existing_panel(existing, target_ws, _keyboard_window, max_w=1080, max_h=780, ratio=0.88,
+                              floating=True, thread_name="keyboard-window")
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = f"{url()}keyboard"
+    exe = media.browser_exe()
+    if exe:
+        w, h = ld.floating_size(1080, 780, 0.88)
+        _launch_panel(exe, page, w, h, target_ws=target_ws, floating=True)
+        threading.Thread(target=_float_keyboard, args=(target_ws,), daemon=True, name="keyboard-window").start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def close_keyboard_menu() -> bool:
+    import linux_desktop as ld
+    window = _keyboard_window()
+    if window:
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+    return bool(window)
+
+
+def open_keyboard_settings() -> str:
+    """Open the full floating 4-zone RGB keyboard settings menu ('buka menu keyboard', 'pengaturan lampu keyboard')."""
+    import persona
+    T = config.USER_TITLE
+    if not _server and not running_elsewhere():
+        return persona._pronouns(f"HUD sedang nonaktif, {T}, jadi menu keyboard belum bisa dibuka.")
+    existed = _keyboard_window() is not None
+    open_keyboard_menu()
+    return persona._pronouns(f"{'Menampilkan' if existed else 'Membuka'} pengaturan lampu keyboard, {T}.")
+
+
+def close_keyboard_settings() -> str:
+    """Close the floating keyboard RGB settings window ('tutup menu keyboard', 'tutup pengaturan keyboard')."""
+    import persona
+    T = config.USER_TITLE
+    closed = close_keyboard_menu()
+    if closed:
+        return persona._pronouns(f"Menu pengaturan keyboard saya tutup, {T}.")
+    return persona._pronouns(f"Menu pengaturan keyboard sedang tidak terbuka, {T}.")
+
+
+def _gesture_pip_window():
+    import window_manager
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith(GESTURE_PIP_TITLE)
+         or _has_app_class(w, "gesture-pip")),
+        None,
+    )
+
+
+def _pin_gesture_pip(prev_active: str = ""):
+    """Pin the compact 368x268 gesture PiP window to bottom-right across all workspaces without stealing focus."""
+    import linux_desktop as ld
+    for _ in range(40):
+        window = _gesture_pip_window()
+        if window:
+            break
+        time.sleep(0.12)
+    else:
+        return
+    addr = f"address:{window['hwnd']}"
+    clients = ld._hypr_json("clients") or []
+    client = next((c for c in clients if isinstance(c, dict) and c.get("address") == window["hwnd"]), {})
+    if not client.get("floating"):
+        ld.dispatch("togglefloating", addr)
+    ld.dispatch("resizewindowpixel", f"exact 368 268,{addr}")
+    mon = next((m for m in (ld._hypr_json("monitors") or []) if isinstance(m, dict) and m.get("focused")), None)
+    if mon:
+        scale = float(mon.get("scale") or 1.0) or 1.0
+        mx = int(mon.get("x", 0))
+        my = int(mon.get("y", 0))
+        mw = int(round(float(mon.get("width", 1920)) / scale))
+        mh = int(round(float(mon.get("height", 1080)) / scale))
+        ld.dispatch("movewindowpixel", f"exact {mx + max(0, mw - 384)} {my + max(0, mh - 284)},{addr}")
+    else:
+        ld.dispatch("movewindowpixel", f"exact 100%-384 100%-284,{addr}")
+    if not client.get("pinned"):
+        ld.dispatch("pin", addr)
+    if prev_active and prev_active != window["hwnd"]:
+        ld.dispatch("focuswindow", f"address:{prev_active}")
+
+
+def open_gesture_pip() -> bool:
+    """Open the compact floating Always-On-Top Picture-in-Picture gesture camera preview in the screen corner."""
+    import linux_desktop as ld
+    import media
+    existing = _gesture_pip_window()
+    if existing:
+        threading.Thread(target=_pin_gesture_pip, daemon=True, name="gesture-pip").start()
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = f"{url()}gesture-pip"
+    exe = media.browser_exe()
+    if exe:
+        prev_active = ""
+        try:
+            aw = ld._hypr_json("activewindow")
+            if isinstance(aw, dict):
+                prev_active = str(aw.get("address") or "")
+        except Exception:
+            prev_active = ""
+        cmd = _panel_cmd(exe, page, 368, 268)
+        if ld.hyprland():
+            rules = "float;pin;noinitialfocus;size 368 268;move 100%-384 100%-284"
+            if ld.dispatch("exec", f"[{rules}] {' '.join(shlex.quote(a) for a in cmd)}"):
+                threading.Thread(target=_pin_gesture_pip, args=(prev_active,), daemon=True, name="gesture-pip").start()
+                return True
+        subprocess.Popen(oscompat.scope_cmd(cmd), **oscompat.detached())
+        threading.Thread(target=_pin_gesture_pip, args=(prev_active,), daemon=True, name="gesture-pip").start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def close_gesture_pip() -> bool:
+    import linux_desktop as ld
+    window = _gesture_pip_window()
+    if window:
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+    return bool(window)
+
+
 def show_hud() -> str:
     """Open / show the DIGIDAW holographic HUD dashboard window ('buka HUD', 'tampilkan Digidaw')."""
     if not _server:
@@ -1272,7 +1518,7 @@ def open_window_blocking(wait_server: float = 15.0) -> bool:
     return True
 
 
-AI_TOOLS = [show_hud, hide_hud, open_notes, open_commands]
+AI_TOOLS = [show_hud, hide_hud, open_notes, open_commands, open_keyboard_settings, close_keyboard_settings]
 
 
 if __name__ == "__main__":

@@ -23,7 +23,9 @@ MIN_SEEN = 2                      # the same sentence, the same skill, this many
 SAID_ARGS = {"mode", "level", "percent", "color", "scene", "time_hhmm", "date", "time", "minutes", "action"}   # never a guess
 MIN_SIMILARITY = 0.32             # (character trigrams) below this a sentence isn't really like the new one
 NEVER = {"reply_message", "type_text", "set_clipboard", "write_note", "append_to_last_note", "remember", "run_command", "run_as_root",
-         "web_search", "google_search", "say", "ai_status"}   # private content, or a choice that teaches nothing
+         "web_search", "google_search", "say", "ai_status",
+         "summarize_current_page", "analyze_screen", "debug_screen", "explain_last_error",
+         "analisis_dokumen", "do_on_screen", "research_web"}   # private or screen/page-specific content that must never be replayed stale
 
 _lock = threading.Lock()
 _items: list[dict] | None = None
@@ -76,7 +78,7 @@ def _load() -> list[dict]:
     global _items
     if _items is None:
         data = storage.load_json(FILE, [])
-        _items = data if isinstance(data, list) else []
+        _items = [x for x in data if isinstance(x, dict) and x.get("tool") not in NEVER] if isinstance(data, list) else []
     return _items
 
 
@@ -124,16 +126,30 @@ def _similarity(a: str, b: str) -> float:
     return len(one & two) / max(1, len(one | two))
 
 
+_SELF_CORRECTION_PREFIX_RE = re.compile(r"^(?:(?:eh|oh)\s+)?(?:maksud(?:nya| saya| aku|ku)?)\s+(?=\S)", re.IGNORECASE)
+_TARGET_ARGS = ("name", "app", "site", "query", "target", "device", "folder", "path", "project")
+_DESTRUCTIVE_VERBLESS_TOOLS = {"close_all_apps", "shutdown_pc", "restart_pc", "delete_file", "empty_recycle_bin", "delete_last_note"}
+_DESTRUCTIVE_VERBS_RE = re.compile(r"\b(?:tutup|close|matikan|shutdown|restart|reboot|hapus|buang|delete|kosongkan|bersihkan)\b")
+
+
 def note_correction(text: str, means: str, tool: str, args: dict | None = None) -> bool:
     """Digidaw didn't understand `text`, the user said it again as `means`, and that worked with this one skill ("putuskan blue" …
     "putuskan bluetooth", 11 Nov). The user themselves showed what the first sentence meant: it counts at once, no second time needed.
-    A number only the second sentence has ("atur volume" … "atur volume 50") is not what the first one meant."""
-    key, meant_key = _norm(text), _norm(means)
+    A number or specific target only the second sentence has ("atur volume" … "atur volume 50", "munculkan lagi" … "munculkan lagi firefox")
+    is not what the first one meant."""
+    means_clean = _SELF_CORRECTION_PREFIX_RE.sub("", (means or "").strip())
+    key, meant_key = _norm(text), _norm(means_clean)
     similarity = _similarity(key, meant_key)
     if tool in NEVER or len(key.split()) < 2 or len(key) > 120 or key == meant_key or similarity < CORRECTION_SIMILARITY or SAYS_NOTHING_RE.fullmatch(key):
         return False
     if set(_NUMBER_RE.findall(meant_key)) - set(_NUMBER_RE.findall(key)):
         return False
+    for arg_name in _TARGET_ARGS:
+        val = _norm(str((args or {}).get(arg_name, "")))
+        if len(val) >= 2 and val in meant_key and val not in key and _similarity(key, meant_key.replace(val, "").strip()) >= 0.65:
+            return False                  # "munculkan lagi" -> "munculkan lagi firefox": added an app name, not a phonetic fix
+    if tool in _DESTRUCTIVE_VERBLESS_TOOLS and not _DESTRUCTIVE_VERBS_RE.search(key):
+        return False                      # bare "semua aplikasi" must never permanently mean "tutup semua aplikasi"
     pick_only = any(name in SAID_ARGS and str(value).lower() not in key for name, value in (args or {}).items())
     with _lock:
         items = _load()

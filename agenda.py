@@ -776,10 +776,27 @@ def delete_event(keyword: str) -> str:
     hits: list[dict] = []
     for one in several or [key]:
         day = parse_date(one)[0]
+        if not day and one in ("kemarin", "kemaren"):
+            day = datetime.date.today() - datetime.timedelta(days=1)
         with _lock:
             found = [e for e in _events if one and (one in e["title"].lower() or e["id"] == one)]
             if not found and day:        # by its day ("hapus agenda tanggal 6" found nothing while the event was there)
                 found = [e for e in _events if e["date"] == day.isoformat()]
+            if not found:
+                # Bare "tanggal 7" on Dec 8 rolled forward to Jan 7 in parse_date (for adding), missing an existing Dec 7 event.
+                m_day = re.fullmatch(r"(?:tanggal|tgl)\s+(\d{1,2})", one)
+                if m_day:
+                    d_num = int(m_day.group(1))
+                    today = datetime.date.today()
+                    prev_y, prev_m = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
+                    for yr, mo in ((today.year, today.month), (prev_y, prev_m)):
+                        try:
+                            cand = datetime.date(yr, mo, d_num).isoformat()
+                        except ValueError:
+                            continue
+                        found = [e for e in _events if e["date"] == cand]
+                        if found:
+                            break
         if not several and not has_all and len(found) > 1:
             _delete_draft.clear()
             _delete_draft.update(at=time_module.time(), candidates=list(found))

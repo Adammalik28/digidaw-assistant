@@ -164,10 +164,10 @@ EDGE_MAX_ATTEMPTS = 2       # avoid burst reconnect storms that trigger Edge's 5
 # own voice (from the cache) when nothing is heard yet, and the local voice only when Edge gives no sound at all (no internet).
 EDGE_FIRST_AUDIO_DEADLINE = 9.5   # ArdiNeural currently needs 4.6-6.5 s uncached; "Sebentar." covers wait at 2.0 s, offline fails in <0.5 s
 # nothing from the primary connection after this long: ask over one fresh connection (must stay < EDGE_FIRST_AUDIO_DEADLINE / 2)
-EDGE_HEDGE_AFTER = 4.5
+EDGE_HEDGE_AFTER = 3.2
 STREAM_IDLE_GIVE_UP = 4.5         # only give up on a missing turn.end after 4.5 s of total silence (0.6 s cut off mid-sentence pauses!)
 STREAM_GROUP_CHARS = 280          # coalesce adjacent uncached sentences in speak()/speak_live() so multi-sentence replies stream in one breath
-IPV6_DEAD_COOLDOWN = 1800         # seconds to skip broken IPv6 globally across EdgeLink and _race_stream once detected
+IPV6_DEAD_COOLDOWN = 21600        # 6 hours: skip broken IPv6 globally across EdgeLink and _race_stream (survives idle & sleep)
 _ipv6_dead_until = {"at": 0.0}
 WAIT_WORD_AFTER = 2.0             # nothing heard of an answer after this long: a short "Sebentar." in the same voice
 WAIT_WORD_GAP = 45                # ...at most once in this many seconds (core's own "Sebentar." counts): 4 in 10 sentences was too many
@@ -374,7 +374,7 @@ class EdgeLink:
     IPv6 route blackholes audio) delivers first audio in ~0.4-0.6 s reliably."""
 
     IDLE_CLOSE = 300         # keep DNS/TLS connector warm for 5 min across normal conversation pauses
-    IPV4_FALLBACK_SECONDS = 600
+    IPV4_FALLBACK_SECONDS = 21600
 
     def __init__(self):
         self.loop = asyncio.new_event_loop()
@@ -459,7 +459,7 @@ class EdgeLink:
                                                        C.mkssml(tc, C.escape(C.remove_incompatible_characters(text)))))
             got_audio = False
             while True:
-                msg = await asyncio.wait_for(ws.receive(), first_timeout if not got_audio else 8)
+                msg = await asyncio.wait_for(ws.receive(), first_timeout if not got_audio else 5.5)
                 if msg.type == aiohttp.WSMsgType.BINARY:
                     header_length = int.from_bytes(msg.data[:2], "big")
                     _, data = C.get_headers_and_data(msg.data, header_length)
@@ -841,6 +841,10 @@ class NeuralVoice:
                     if err is not None and not isinstance(err, InterruptedError):
                         raise err
                     if which == "fresh" and not ended["link"].is_set() and getattr(link, "loop", None):
+                        if time.time() >= max(getattr(link, "_ipv4_until", 0.0), _ipv6_dead_until["at"]):
+                            until = time.time() + IPV6_DEAD_COOLDOWN
+                            link._ipv4_until = until
+                            _ipv6_dead_until["at"] = until
                         with contextlib.suppress(Exception):
                             asyncio.run_coroutine_threadsafe(link._close(), link.loop)
                     return

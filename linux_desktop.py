@@ -200,6 +200,14 @@ def _as_lua(name: str, args: tuple[str, ...]) -> str | None:
         size, _, window = first.partition(",")
         width, height = size.replace("exact", "").split()
         return f"hl.dsp.window.resize({_with_window(f'x={int(width)}, y={int(height)}', window)})"
+    if name == "movewindowpixel":
+        pos, _, window = first.partition(",")
+        parts = pos.replace("exact", "").split()
+        if len(parts) == 2 and all(p.lstrip("-").isdigit() for p in parts):
+            return f"hl.dsp.window.move({_with_window(f'x={int(parts[0])}, y={int(parts[1])}', window)})"
+        return None
+    if name == "pin":
+        return f"hl.dsp.window.pin({_with_window('', first)})"
     if name == "centerwindow":
         return "hl.dsp.window.center()"
     if name == "movecursor":

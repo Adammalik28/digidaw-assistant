@@ -381,13 +381,50 @@ def _mpris(action: str, only_status: int | None, aumids: list[str] | None, curre
 # same 6 s later, with the button there and enabled). Then the button's link, then the first related video.
 _NEXT_JS = """(() => {
   const p = document.getElementById('movie_player');
-  if (p && typeof p.nextVideo === 'function') { p.nextVideo(); return 'api'; }
+  const pl = p && typeof p.getPlaylist === 'function' ? p.getPlaylist() : null;
+  const idx = p && typeof p.getPlaylistIndex === 'function' ? p.getPlaylistIndex() : -1;
+  if (p && typeof p.nextVideo === 'function' && pl && pl.length > 0 && idx + 1 < pl.length) { p.nextVideo(); return 'api'; }
   const b = document.querySelector('.ytp-next-button');
   if (b && b.getAttribute('aria-disabled') !== 'true') { if (b.href) { location.href = b.href; return 'link'; } b.click(); return 'button'; }
   const r = document.querySelector('ytd-playlist-panel-video-renderer[selected] + ytd-playlist-panel-video-renderer a[href*="/watch?v="], yt-lockup-view-model a[href*="/watch?v="], ytd-compact-video-renderer a#thumbnail, #related a[href*="/watch?v="], a.ytp-endscreen-next');
-  if (r) { r.click(); return 'related'; }
+  if (r) { if (r.href) { location.href = r.href; return 'related-link'; } r.click(); return 'related'; }
   return '';
 })()"""
+
+_NEXT_URL_JS = """(() => {
+  const b = document.querySelector('.ytp-next-button');
+  if (b && b.getAttribute('aria-disabled') !== 'true' && b.href && b.href !== location.href) return b.href;
+  const r = document.querySelector('ytd-playlist-panel-video-renderer[selected] + ytd-playlist-panel-video-renderer a[href*="/watch?v="], yt-lockup-view-model a[href*="/watch?v="], ytd-compact-video-renderer a#thumbnail, #related a[href*="/watch?v="], a.ytp-endscreen-next');
+  return (r && r.href && r.href !== location.href) ? r.href : '';
+})()"""
+
+
+def _ensure_yt_advanced(old_url: str):
+    """Wayland freezes requestAnimationFrame on occluded/unfocused Chrome workspaces, so p.nextVideo() can stall
+    until focused. Verify after 1.1s that the URL actually changed; if not, navigate directly via CDP Page.navigate."""
+    time.sleep(1.1)
+    try:
+        cur = _yt_status()
+        if not cur or cur.get("url") != old_url:
+            return
+        next_url = _yt_js(_NEXT_URL_JS) or ""
+        if not next_url:
+            vid = youtube_id(old_url)
+            nxt = _mix_after(vid) if vid else None
+            if nxt:
+                next_url = f"https://www.youtube.com/watch?v={nxt['id']}&list=RD{vid}"
+        if not next_url:
+            return
+        target = _player_target()
+        if not target:
+            return
+        next_vid = youtube_id(next_url)
+        with _tab(target) as tab:
+            tab.call("Page.navigate", {"url": next_url})
+            if next_vid:
+                _ensure_playing(tab, next_vid, timeout=8)
+    except Exception:
+        pass
 
 
 def _player_without_next(action: str) -> dict | None:
@@ -479,6 +516,56 @@ def _key_in_browser_tab(session: dict, action: str) -> bool:
     return False
 
 
+def _mpris_track_changed(aumid: str, old_title: str, wait_sec: float) -> bool:
+    deadline = time.time() + wait_sec
+    while time.time() < deadline:
+        time.sleep(0.35)
+        now = next((s for s in (ld.media_sessions() or []) if s["aumid"] == aumid), None)
+        if now and now.get("title") and now["title"] != old_title:
+            return True
+    return False
+
+
+def _advance_unfocused_browser(session: dict, action: str) -> bool:
+    """When an unfocused browser (Firefox/Chrome on Wayland) accepts MPRIS `next` with exit code 0 but keeps playing
+    the exact same song until focused: briefly lend focus to the music window, re-trigger MPRIS + YouTube key if shown,
+    and restore the user's original workspace & window."""
+    if not session.get("title") or not _keys_allowed():
+        return False
+    aumid = session["aumid"]
+    old_title = session["title"]
+    family = aumid.split(".")[0].lower()
+    shown = [w for w in ld.windows() if family in (w.get("class") or "").lower()]
+    if not shown:
+        return False
+    tab_visible = next(
+        (w for w in shown if old_title.lower() in (w.get("title") or "").lower()
+         or re.search(r"youtube|spotify|soundcloud|music", w.get("title") or "", re.IGNORECASE)),
+        None,
+    )
+    window = tab_visible or (shown[0] if len(shown) == 1 else None)
+    if not window:
+        return False
+    prev_ws = ld.active_workspace()
+    back = ld.active_address()
+    try:
+        if back != window["hwnd"]:
+            ld.focus(window["hwnd"])
+            time.sleep(0.32)
+        ld.media_action(aumid, action)
+        if _mpris_track_changed(aumid, old_title, 0.9):
+            return True
+        if tab_visible is not None:
+            ld.send_keys(["shift", "n"] if action == "next" else ["alt", "left"], window["hwnd"])
+            time.sleep(0.30)
+    finally:
+        if prev_ws and ld.active_workspace() != prev_ws:
+            ld.switch_workspace(prev_ws)
+        if back and back != window["hwnd"]:
+            ld.focus(back)
+    return _mpris_track_changed(aumid, old_title, TAB_CHANGES_WITHIN)
+
+
 BROWSER_CLASS_RE = re.compile(r"firefox|chrom|brave|vivaldi|librewolf|zen", re.IGNORECASE)
 
 
@@ -488,18 +575,57 @@ def youtube_window() -> dict | None:
                  and re.search(r"youtube", w.get("title") or "", re.IGNORECASE)), None)
 
 
+_NATIVE_F_STREAM_RE = re.compile(r"\b(?:netflix|twitch|bilibili|vimeo|disney\+?|hotstar)\b", re.IGNORECASE)
+_WEB_VIDEO_STREAM_RE = re.compile(
+    r"\b(?:lk21|layarkaca|nonton|sub\s+indo|vidio|viu|iqiyi|wetv|prime\s+video|anime|movie|film|episode|streaming)\b",
+    re.IGNORECASE,
+)
+
+
+def web_video_window() -> tuple[dict, str] | None:
+    """Front browser window showing a non-YouTube video/streaming page: returns (window, 'key'|'click') or None."""
+    if not _keys_allowed():
+        return None
+    active = ld.active_address()
+    if not active:
+        return None
+    win = next((w for w in ld.windows() if w.get("hwnd") == active and BROWSER_CLASS_RE.search(w.get("class") or "")), None)
+    if not win:
+        return None
+    title = win.get("title") or ""
+    if _NATIVE_F_STREAM_RE.search(title):
+        return win, "key"
+    if _WEB_VIDEO_STREAM_RE.search(title):
+        return win, "click"
+    return None
+
+
 def _fullscreen_elsewhere() -> str:
-    """"full screen" without Digidaw's player: the video of the user's own YouTube tab gets YouTube's own key F (23.30 on 18 Nov the Firefox
-    window was only maximized, twice: "(26) GTA VI ... Mozilla Firefox dimaksimalkan"). No YouTube in front: the window in front, maximized."""
+    """"full screen" without Digidaw's player: an already-fullscreen non-browser app (e.g. Kitty terminal) exits fullscreen first;
+    YouTube / native-F players get key F; embedded web players (e.g. LK21) click the on-screen fullscreen button in one shot;
+    non-video windows fall back to maximize."""
+    active_win = ld.active_window() if hasattr(ld, "active_window") else None
+    if active_win and active_win.get("fullscreen", 0) and not BROWSER_CLASS_RE.search(active_win.get("class") or ""):
+        if hasattr(ld, "dispatch") and ld.dispatch("fullscreenstate", "0 0"):
+            return f"Keluar dari layar penuh, {T}."
     window = youtube_window()
     if window and _keys_allowed():
         if ld.active_address() != window["hwnd"]:
             ld.focus(window["hwnd"])
             time.sleep(0.3)
         if ld.send_keys(["f"], window["hwnd"]):
-            return f"Layar penuh YouTube diubah, {T}. Bilang 'full screen' lagi untuk kembali."
+            return f"Layar penuh YouTube diubah, {T}."
     if window:
         return f"Layar penuh YouTube diubah, {T}."      # (the tests: no key reaches the user's browser)
+    web_video = web_video_window()
+    if web_video:
+        vwin, mode = web_video
+        if mode == "key" and _keys_allowed():
+            if ld.send_keys(["f"], vwin["hwnd"]):
+                return f"Layar penuh diubah, {T}."
+        if mode == "click":
+            import screen_agent
+            return screen_agent.click_on_screen("tombol full screen")
     import brain
     return str(brain.TOOL_MAP["window_action"](action="maximize"))
 
@@ -966,6 +1092,8 @@ def media_control(action: str, seconds: int = 10) -> str:
                 _yt_js(_NEXT_JS)
                 if yt.get("paused"):
                     _yt_js(_PLAY_JS, await_promise=True)
+                if yt.get("url") and _keys_allowed():
+                    threading.Thread(target=_ensure_yt_advanced, args=(yt["url"],), daemon=True, name="yt-next-verify").start()
             else:
                 _yt_js("history.back()")
         else:
@@ -978,7 +1106,15 @@ def media_control(action: str, seconds: int = 10) -> str:
                 return f"{stuck['app']} tidak punya lagu sebelumnya untuk diputar, {T}."
             if stuck:
                 return play_youtube(_played[-1])          # what Digidaw played before that
+            cur_sessions = smtc_sessions() or []
+            cur = cur_sessions[0] if cur_sessions else None
             affected = _smtc(action, current_only=True)
+            if affected and cur and BROWSER_CLASS_RE.search(cur.get("aumid", "")) and cur.get("title") and _keys_allowed():
+                if not _mpris_track_changed(cur["aumid"], cur["title"], 1.0):
+                    if not _advance_unfocused_browser(cur, action):
+                        if action == "next":
+                            return _next_from_browser_tab(cur)
+                        return f"Lagu di {cur.get('app') or 'browser'} belum berganti, {T}: tampilkan tab musiknya dulu."
             if not affected and action == "previous" and _played:
                 return play_youtube(_played[-1])          # the player was closed: what it was playing
             if not affected:

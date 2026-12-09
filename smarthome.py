@@ -460,7 +460,8 @@ def lamp_brightness(percent: int, name: str = "", relative: bool = False) -> str
     """Set a smart lamp's brightness in percent (1-100): "redupkan lampu 30 persen", "terangkan lampu".
     relative=True: percent is a change ("lebih terang" = +30, "lebih redup" = -30)."""
     if _keyboard_meant(name):
-        return _keyboard_only_switches()
+        import keyboard_light
+        return keyboard_light.keyboard_brightness(percent, relative=relative)
     d = _pick(name)
     if not d:
         return f"Belum ada lampu yang disambungkan ke Digidaw, {T}."
@@ -477,7 +478,8 @@ def lamp_color(color: str, name: str = "") -> str:
     """Change a smart lamp's colour: "lampu warna merah", "lampu putih hangat", "lampu biru".
     color: merah, hijau, biru, kuning, oranye, ungu, pink, toska, putih, putih hangat, putih dingin."""
     if _keyboard_meant(name):
-        return _keyboard_only_switches()
+        import keyboard_light
+        return keyboard_light.keyboard_color(color)
     color = re.sub(r"\s+", " ", (color or "").lower()).strip()
     d = _pick(name)
     if not d:
@@ -507,7 +509,8 @@ def lamp_scene(scene: str, name: str = "") -> str:
     """Set a lighting mood on the smart lamp: "lampu mode santai", "suasana film", "lampu untuk membaca".
     scene: baca, kerja, fokus, santai, malam, tidur (very dim night light), film, romantis, pesta (colour show)."""
     if _keyboard_meant(name):
-        return _keyboard_only_switches()
+        import keyboard_light
+        return keyboard_light.keyboard_effect(scene)
     key = scene_key(scene)
     d = _pick(name)
     if not d:

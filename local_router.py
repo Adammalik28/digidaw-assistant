@@ -40,13 +40,25 @@ CATALOG = {
     "volume_mute": "bisukan suara", "set_brightness": "kecerahan LAYAR laptop",
     "lamp_power": "nyalakan / matikan LAMPU", "lamp_brightness": "terang atau redup LAMPU",
     "lamp_color": "warna LAMPU", "lamp_scene": "suasana lampu: baca, kerja, santai, film, tidur, pesta",
+    "keyboard_backlight": "nyalakan / matikan lampu RGB keyboard laptop",
+    "keyboard_color": "ubah warna lampu RGB keyboard laptop",
+    "keyboard_brightness": "atur kecerahan lampu RGB keyboard laptop",
+    "keyboard_effect": "ubah mode atau efek lampu RGB keyboard laptop (pelangi, neon, bernapas, statis)",
+    "open_keyboard_settings": "buka jendela menu pengaturan RGB 4-zona & efek lampu keyboard lengkap",
+    "close_keyboard_settings": "tutup jendela menu pengaturan lampu keyboard",
+    "check_digidaw_health": "cek kesehatan internal Digidaw, error terakhir, dan kondisi organ Digidaw",
+    "heal_digidaw": "pulihkan otomatis gangguan internal Digidaw (notifikasi, TTS, Ollama, lampu keyboard)",
+    "diagnose_digidaw_with_antigravity": "kirim log error atau crash Digidaw ke Antigravity untuk dianalisis",
     "lamp_status": "keadaan lampu sekarang", "take_screenshot": "ambil tangkapan layar",
     "open_last_screenshot": "buka gambar hasil screenshot terakhir (bukan clipboard)",
     "close_last_screenshot": "tutup gambar screenshot yang sedang dibuka",
     "type_text": "ketik teks ke jendela yang aktif", "press_keys": "tekan tombol / shortcut keyboard",
     "get_clipboard": "baca isi clipboard", "set_clipboard": "salin teks ke clipboard",
     "write_note": "catat sesuatu di catatan", "read_last_note": "bacakan catatan terakhir",
+    "close_notes_window": "tutup atau keluar dari jendela pengelola catatan",
     "delete_last_note": "hapus catatan terakhir atau yang sedang dibuka",
+    "pause_listening": "aktifkan mode senyap / jeda pendengaran Digidaw sampai dipanggil lagi",
+    "search_site": "cari sesuatu di dalam situs tertentu seperti TikTok, Shopee, Tokopedia, GitHub",
     "set_timer": "hitung mundur sekian menit / jam", "set_alarm": "alarm bangun pada jam tertentu",
     "set_reminder_at": "ingatkan sesuatu pada jam tertentu", "list_timers": "sisa waktu timer, alarm, pengingat",
     "cancel_timers": "batalkan timer / alarm / pengingat",
@@ -97,6 +109,9 @@ CATALOG = {
     "clipboard_history": "lihat riwayat teks yang disalin ke clipboard",
     "paste_previous": "tempel salinan sebelumnya dari riwayat clipboard",
     "copy_screen_text": "salin teks yang terlihat di layar ke clipboard (OCR)",
+    "gesture_mode": "nyalakan atau matikan kontrol mouse dengan gestur tangan lewat kamera (mode gestur / mouse tangan)",
+    "gesture_calibrate": "kalibrasi atau pusatkan kotak kamera mode gestur ke posisi tangan sekarang",
+    "gesture_status": "cek apakah mode gestur tangan kamera sedang aktif",
     "port_process": "cek proses yang memakai SATU nomor port jaringan tertentu atau hentikan",
     "open_ports": "daftar semua port jaringan yang sedang terbuka di komputer ini",
     "service_control": "cek status, jalankan, hentikan, atau restart service systemd",
@@ -205,7 +220,10 @@ MUST_SAY = {
     "set_timer": r"timer|hitung mundur|countdown", "set_alarm": r"alarm|bangunkan|bangunin|weker",
     "set_reminder_at": r"ingatkan|ingetin|ingatin|pengingat|reminder", "cancel_timers": r"batal|hapus|matikan|hentikan|stop|cancel",
     "sleep_timer": r"menit|jam", "write_note": r"catat|catatan|tulis|note|editor|notepad", "read_last_note": r"catatan|note|notepad",
-    "delete_last_note": r"catatan|note|notepad",
+    "close_notes_window": r"(?:tutup|keluar|sembunyikan).*(?:catatan|note|notepad)",
+    "delete_last_note": r"(?:hapus|buang|delete|hilangkan).*(?:catatan|note|notepad)|(?:catatan|note|notepad).*(?:hapus|buang|delete|hilangkan)",
+    "pause_listening": r"mode (?:senyap|privasi|diam|jeda|hening)|(?:berhenti|stop|jangan) (?:mendengar|dengar)",
+    "search_site": r"cari|carikan|search",
     "lamp_power": r"lampu|nyala|mati|hidup|padam", "lamp_brightness": _LAMP_WORDS + r"|\d", "lamp_color": _LAMP_WORDS, "lamp_scene": _LAMP_WORDS + r"|suasana|nuansa|santai|tidur|film|baca|kerja|pesta",
     "volume_up": r"volume|suara|keras|kencang|besar|naik", "volume_down": r"volume|suara|kecil|pelan|turun", "volume_mute": r"volume|suara|bisu|mute|senyap",
     "set_volume": r"volume|suara", "set_brightness": r"kecerahan|brightness|terang|redup|layar|keterangan|peran|tron", "power_mode": r"power|daya|hemat|performa|seimbang|gaming|game|batre|baterai",
@@ -214,7 +232,7 @@ MUST_SAY = {
     "add_event": r"agenda|acara|jadwal|tanggal|tgl|besok|lusa|rapat|ujian|janji|kuliah|senin|selasa|rabu|kamis|jumat|sabtu|minggu",
     "shutdown_pc": r"matikan|shutdown|shut|daya", "restart_pc": r"restart|reboot|mulai ulang|nyalakan ulang|hidupkan ulang", "sleep_pc": r"tidur|sleep", "log_off": r"keluar|log ?out|log ?off",
     "lock_workstation": r"kunci|lock", "play_favourite": r"kesukaan|favorit|biasa", "navigate": r"scroll|gulir|geser|kembali|balik|back|maju|forward|refresh|reload|muat|tab|halaman|atas|bawah|turun|naik",
-    "window_action": r"jendela|window|perbesar|perkecil|kecilkan|besarkan|layar penuh|full ?screen|minimize|maximize|pulihkan|kiri|kanan|snap|desktop", "focus_window": r"pindah|beralih|fokus|ke\b|balik|kembali|tampilkan|menuju|lihat|buka",
+    "window_action": r"jendela|window|perbesar|perkecil|kecilkan|besarkan|layar penuh|full ?screen|minimize|minimalkan|minimalis|maximize|maksimalkan|pulihkan|munculkan|tampilkan|kiri|kanan|snap|desktop", "focus_window": r"pindah|beralih|fokus|ke\b|balik|kembali|tampilkan|munculkan|menuju|lihat|buka",
     "switch_workspace": r"workspace|work|word|space|ws\b|sp\b|pindah|ke\b|geser|desktop", "move_to_workspace": r"workspace|work|word|space|ws\b|sp\b|pindah|kirim|lempar|geser|taruh|tindakan",
     "press_keys": r"tekan|klik|pencet|press|enter|ctrl|shift|alt|tombol|tab\b|escape|esc|spasi", "type_text": r"ketik|tulis|type|masukkan", "set_clipboard": r"salin|copy|kopi|clipboard",
     "fan_speed": r"kipas|fan|van|pan\b|friend", "bluetooth": r"bluetooth|headset|earphone|earbuds|tws|speaker|keyboard|mouse|sambung", "wifi_power": r"(?:matikan|nyalakan|nyolakan|naikkan|hidupkan|aktifkan|nonaktifkan|putuskan|matiin|nyalain|idupin|hidupin|buka|tutup|sambung|on\b|off\b).*wi ?fi|wi ?fi.*\b(?:(?:di)?matikan|(?:di)?nyalakan|(?:di)?hidupkan|aktifkan|nonaktifkan|(?:di)?matiin|(?:di)?nyalain|(?:di)?idupin|on|off)\b", "wifi_connect": r"wi ?fi|sambung", "screen_power": r"(?:matikan|nyalakan|hidupkan|padamkan|gelapkan|matiin|nyalain|on\b|off\b).*(?:layar|monitor)|(?:layar|monitor).*\b(?:matikan|nyalakan|hidupkan|padamkan|matiin|nyalain|mati|nyala|on|off|dimatikan|dinyalakan|dihidupkan|dipadamkan)\b",
@@ -257,6 +275,7 @@ MUST_NOT_SAY = {"media_control": r"\b(?:resolusi|kualitas|quality|\d{3,4} ?p)\b"
                 "lamp_power": r"\b(?:layar|monitor|rgb|keyboard|laptop|backlight)\b",
                 "lamp_color": r"\b(?:rgb|keyboard|laptop|backlight)\b", "lamp_scene": r"\b(?:rgb|keyboard|laptop|backlight)\b",
                 "delete_event": r"\b(?:catatan|note|notepad)\b",
+                "delete_last_note": r"\b(?:keluar|tutup|buka|lihat|baca|tampilkan)\b",
                 "list_events": r"\b(?:tanggal merah|libur(?:an)?(?: nasional)?|cuti bersama|hari besar|kalender nasional)\b"}
 # Everything else that changes something needs a word for it too (20 Nov: "wifi nyala gak" switched the Wi-Fi off and a bare "layarnya" the
 # screen; the same holds for a song started, an alarm rung, a click made or a file renamed on a sentence that never asked for it)
@@ -290,6 +309,18 @@ MUST_SAY.update({
     "compose": r"tulis|buat|bikin|kirim|pesan|email|surel|surat|chat|balas",
     "watch_for": r"kabari|kabarin|beritahu|beri tahu|kasih tahu|pantau|awasi|ingatkan|kalau|jika|bilang",
     "keyboard_backlight": r"keyboard|rgb|papan ketik|backlight|lampu laptop",
+    "keyboard_color": r"keyboard|rgb|papan ketik|backlight|lampu laptop",
+    "keyboard_brightness": r"keyboard|rgb|papan ketik|backlight|lampu laptop",
+    "keyboard_effect": r"keyboard|rgb|papan ketik|backlight|lampu laptop",
+    "open_keyboard_settings": r"keyboard|rgb|papan ketik|backlight",
+    "close_keyboard_settings": r"keyboard|rgb|papan ketik|backlight",
+    "check_digidaw_health": r"kesehatan|sehat|baik baik|masalah|error|galat|crash|gangguan|digidaw",
+    "heal_digidaw": r"pulihkan|sembuhkan|perbaiki|reset|digidaw",
+    "diagnose_digidaw_with_antigravity": r"antigravity|antigrafity|analisis|error|crash|masalah|digidaw",
+    "gesture_mode": r"gestur|gesture|mouse tangan|mouse kamera|kursor tangan|kamera",
+    "gesture_calibrate": r"kalibrasi|pusatkan|tengah|gestur|gesture",
+    "gesture_status": r"gestur|gesture|mouse tangan|mouse kamera",
+    "gesture_preview": r"pratinjau|preview|kamera|tampilan|jendela|gestur|gesture",
     "stop_task": r"stop|setop|berhenti|hentikan|hentiin|udahan|batal|cukup|sudah|udah|jangan",
     "resume_task": r"lanjut|terus|sudah|selesai|isi|kuisi|beres",
     "cancel_shutdown": r"batal|jangan|cancel|tidak jadi|nggak jadi|gak jadi",
@@ -328,6 +359,8 @@ def settle(choice: str, text: str, recent: str = "", online: bool = True, asked:
     if not believable(choice, text, recent):
         return AI if online and len(text.split()) >= 3 else ASK
     if choice == CHAT and len(text.split()) <= 2 and not asked and not TALK_WORDS.search(text):
+        return ASK
+    if choice == KNOW and len(text.split()) == 1 and not asked and "?" not in text:
         return ASK
     return choice
 

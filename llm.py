@@ -534,35 +534,91 @@ def status() -> dict:
                     "retired": m in _retired} for m in config.FALLBACK_MODELS}
 
 
+GENERATE_HEDGE_AFTER = 4.5
+
+
 def generate(contents, system_instruction: str | None = None, max_tokens: int = 600, response_schema: dict | None = None,
-             temperature: float = 0.4) -> str:
-    """One-shot generation without tools, using the router. response_schema: the answer is JSON following it."""
+             temperature: float = 0.4, hedge_after: float | None = None) -> str:
+    """One-shot generation without tools, using the router. response_schema: the answer is JSON following it.
+    hedge_after > 0: if the primary model hasn't replied within this many seconds, race the next candidate model."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
     from google.genai import types
+    hedge_after = GENERATE_HEDGE_AFTER if hedge_after is None else hedge_after
     client = get_client()
     if not client:
         mark_failed(tried=False)
         raise RuntimeError(short_reason())
+
+    def _call(model: str) -> str:
+        record_call(model)
+        response = client.models.generate_content(
+            model=model,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                max_output_tokens=max_tokens,
+                temperature=temperature,
+                thinking_config=thinking_config(model),
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                **({"response_mime_type": "application/json", "response_schema": response_schema}
+                   if response_schema else {}),
+            ),
+        )
+        if not response.text:
+            raise RuntimeError("respons kosong dari Gemini")
+        mark_ok(model)
+        return response.text if response_schema else clean(response.text)
+
+    models = candidates()
     tried, slow_failures = False, 0
-    for model in candidates():
+    if hedge_after > 0 and len(models) >= 2:
+        queue = list(models)
+        pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-gen")
+        pending: dict = {}
+        try:
+            m0 = queue.pop(0)
+            tried = True
+            pending[pool.submit(_call, m0)] = m0
+            started = time.time()
+            hedged = False
+            while pending:
+                done, _ = wait(list(pending), timeout=0.25, return_when=FIRST_COMPLETED)
+                if not done:
+                    if not hedged and queue and time.time() - started >= hedge_after and can_hedge(queue[0]):
+                        hedged = True
+                        m1 = queue.pop(0)
+                        print(f"[AI] {', '.join(pending.values())} lambat, {m1} ikut ditanya")
+                        pending[pool.submit(_call, m1)] = m1
+                    continue
+                for fut in done:
+                    model = pending.pop(fut)
+                    try:
+                        return fut.result()
+                    except Exception as e:
+                        print(f"[AI] {model}: {report_error(model, e)}")
+                        kind = classify(e)
+                        if kind in GLOBAL_FAILURES:
+                            pending.clear()
+                            queue.clear()
+                            break
+                        if kind == "busy":
+                            slow_failures += 1
+                            if slow_failures >= 3:
+                                queue.clear()
+                        if not pending and queue:
+                            nxt = queue.pop(0)
+                            pending[pool.submit(_call, nxt)] = nxt
+                            started = time.time()
+                            hedged = False
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        mark_failed(tried)
+        raise RuntimeError(short_reason())
+
+    for model in models:
         tried = True
         try:
-            record_call(model)
-            response = client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    max_output_tokens=max_tokens,
-                    temperature=temperature,
-                    thinking_config=thinking_config(model),
-                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                    **({"response_mime_type": "application/json", "response_schema": response_schema}
-                       if response_schema else {}),
-                ),
-            )
-            if response.text:
-                mark_ok(model)
-                return response.text if response_schema else clean(response.text)
+            return _call(model)
         except Exception as e:
             print(f"[AI] {model}: {report_error(model, e)}")
             kind = classify(e)

@@ -213,6 +213,27 @@ FIELDS = [
      {"min": 0, "max": 480, "help": "Bila laptop tidak disentuh selama waktu ini (default 120 menit / 2 jam), lampu otomatis dimatikan. Saat Anda kembali, lampu otomatis dinyalakan lagi."}),
     ("Rumah (Lampu)", "LAMP_ALARM_LIGHT", "Lampu ikut alarm & pengingat", "bool",
      {"help": "Alarm: lampu menyala perlahan seperti matahari terbit. Timer/pengingat: lampu berkedip (kalau menyala)."}),
+
+    ("Gestur Kamera", "GESTURE_HOTKEY", "Hotkey aktifkan / matikan mode gestur", "text",
+     {"restart": True, "help": "Tekan kapan saja dari aplikasi mana pun (default: ctrl+alt+g). Kamera selalu mati saat awal mulai."}),
+    ("Gestur Kamera", "GESTURE_CURSOR_MODE", "Gaya gerak kursor", "choice",
+     {"options": [("absolute", "Absolut (kotak aktif kamera → seluruh layar)"),
+                  ("relative", "Relatif (seperti trackpad / air mouse)")],
+      "help": "Absolut cocok untuk menunjuk langsung dari agak jauh; Relatif cocok untuk presisi di depan meja."}),
+    ("Gestur Kamera", "GESTURE_SMOOTHING", "Kehalusan kursor (1 = responsif, 10 = sangat halus)", "int",
+     {"min": 1, "max": 10, "help": "Mengatur One-Euro Filter untuk meredam getaran tangan."}),
+    ("Gestur Kamera", "GESTURE_SENSITIVITY", "Sensitivitas gerak & scroll (5–25)", "int",
+     {"min": 5, "max": 25, "help": "Mengatur kecepatan scroll 2 jari dan kecepatan kursor mode relatif."}),
+    ("Gestur Kamera", "GESTURE_ACTIVE_MARGIN", "Margin kotak aktif kamera (%)", "int",
+     {"min": 6, "max": 32, "help": "Semakin besar angkanya, semakin kecil gerakan tangan yang dibutuhkan untuk menjangkau sudut layar."}),
+    ("Gestur Kamera", "GESTURE_IDLE_OFF_MINUTES", "Matikan kamera otomatis bila tidak ada tangan (menit, 0 = tidak)", "int",
+     {"min": 0, "max": 60, "help": "Menjaga privasi & hemat daya: LED kamera otomatis mati jika tidak dipakai."}),
+    ("Gestur Kamera", "GESTURE_MEDIA_SHORTCUTS", "Pintasan gestur media, volume & workspace", "bool",
+     {"help": "Peace/V tahan 0,6 dtk = Play/Pause · geser 3 jari kiri/kanan = pindah workspace · Shaka (jempol + kelingking) naik/turun = atur volume."}),
+    ("Gestur Kamera", "GESTURE_FEEDBACK_SOUND", "Bunyi klik halus saat gestur terpicu", "bool",
+     {"help": "Memberi bunyi tik pelan saat cubit klik kiri, klik kanan, atau pintasan media berhasil terbaca."}),
+    ("Gestur Kamera", "GESTURE_CAMERA_INDEX", "Indeks kamera (/dev/videoN)", "int",
+     {"min": 0, "max": 8, "help": "Default 0 untuk webcam bawaan laptop."}),
 ]
 FIELD_MAP = {f[1]: f for f in FIELDS}
 
@@ -325,6 +346,12 @@ def save(values: dict) -> dict:
         config.apply_model_preference()
     if "START_WITH_WINDOWS" in changed:
         set_autostart(config.START_WITH_WINDOWS)
+    if any(k.startswith("GESTURE_") for k in changed):
+        try:
+            import gesture_mouse
+            gesture_mouse.apply_live_settings()
+        except Exception:
+            pass
     storage.save_json(config.SETTINGS_FILE, stored, backup=True, mode=storage.PRIVATE, indent=2)
     return {"changed": changed, "restart": restart}
 

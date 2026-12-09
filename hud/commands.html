@@ -786,13 +786,13 @@
       </div>
       <div class="brand-text">
         <h1>Daftar Perintah Digidaw</h1>
-        <div class="brand-sub"><span class="dot-live"></span> 283 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
+        <div class="brand-sub"><span class="dot-live"></span> 301 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
       </div>
     </div>
 
     <div class="search-wrap">
       <span class="search-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="M20 20l-3.8-3.8"/></svg></span>
-      <input type="text" id="searchInput" class="search-input" placeholder="Cari perintah: ruang kerja, antigravity, kipas, lampu, pdf…" autocomplete="off" aria-label="Cari perintah">
+      <input type="text" id="searchInput" class="search-input" placeholder="Cari perintah: ruang kerja, keyboard, gestur, kesehatan, antigravity, lampu…" autocomplete="off" aria-label="Cari perintah">
       <div class="search-right">
         <button type="button" class="clear-btn" id="clearSearch" hidden aria-label="Hapus pencarian">✕</button>
         <span class="kbd" id="slashHint">/</span>
@@ -1083,15 +1083,15 @@ const DATABASE = [
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "bagi layar Firefox dan Terminal",
-    desc: "Menyusun dua jendela berdampingan 50/50, menggeser posisi kiri/kanan, menukar letak jendela, atau merapikan tata letak Hyprland.",
-    variations: ["geser ke kanan", "tukar posisi jendela", "rapikan jendela", "kembali ke jendela tadi"],
+    desc: "Menyusun dua jendela berdampingan 50/50, menggeser posisi kiri/kanan, menukar letak jendela, menyembunyikan/menampilkan aplikasi tertentu, atau merapikan tata letak Hyprland.",
+    variations: ["geser ke kanan", "tukar posisi jendela", "rapikan jendela", "sembunyikan Firefox", "tampilkan Firefox", "maksimalkan jendela", "kembali ke jendela tadi"],
     badge: "fast", badgeLabel: "Hyprland"
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "pindah ke workspace 2 / pindahkan ke workspace 3", run: "pindah ke workspace 2",
-    desc: "Berpindah antar workspace Hyprland, memindahkan jendela tertentu (termasuk pemutar musik), atau membuka aplikasi langsung di workspace tujuan.",
-    variations: ["buka Firefox di workspace 2", "pindahkan semua ke workspace 3", "workspace berikutnya"],
+    desc: "Berpindah antar workspace Hyprland, memindahkan jendela tertentu (termasuk pemutar musik & HUD), atau membuka aplikasi maupun file manager langsung di workspace tujuan.",
+    variations: ["buka Firefox di workspace 2", "buka folder di workspace 4", "pindahkan semua ke workspace 3", "workspace berikutnya"],
     badge: "fast", badgeLabel: "Workspace"
   },
   {
@@ -1110,10 +1110,17 @@ const DATABASE = [
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
-    voice: "klik [nama tombol] di layar",
-    desc: "Agen Visual Layar: mencari tombol/menu di layar menggunakan penglihatan AI lalu mengekliknya, atau mengeklik tepat di posisi kursor ('klik di sini').",
-    variations: ["klik tombol kirim di layar", "klik di sini", "klik kanan di sini"],
-    badge: "ai", badgeLabel: "Vision Klik"
+    voice: "klik tombol [login / mulai / fullscreen]",
+    desc: "Klik Tombol Instan (~0,02–0,4 dtk lokal via pintasan semantik + cache piksel + RapidOCR dwibahasa ID/EN), klik di posisi kursor, dan otomatis fallback ke AI Vision untuk ikon tanpa teks.",
+    variations: ["klik tombol login", "klik tombol mulai", "klik kanan tombol mulai", "klik dua kali tombol skip iklan", "klik di sini", "klik kanan di sini"],
+    badge: "fast", badgeLabel: "Klik Instan"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "mode gesture / matikan gesture", run: "mode gesture",
+    desc: "Kendalikan kursor mouse lewat kamera (otomatis jeda jika aplikasi kamera dibuka): Tangan rileks/telunjuk = gerak stabil (knuckle-anchor) · Cubit telunjuk+jempol = klik kiri · Cubit 2x = klik dua kali · Tahan cubit = drag · Tengah+jempol = klik kanan · 2 jari = scroll · Peace tahan = play/pause · 3 jari = pindah workspace · Shaka = volume · Kepal/5 jari = istirahat.",
+    variations: ["mode gestur trackpad", "mode gestur absolut", "kalibrasi gestur", "reset kalibrasi gestur", "status gestur", "buka pratinjau gestur", "tutup pratinjau gestur", "matikan mode gestur"],
+    badge: "fast", badgeLabel: "Gestur Kamera"
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
@@ -1265,9 +1272,9 @@ const DATABASE = [
   },
   {
     cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
-    voice: "kabari saya kalau baterai 80 persen",
-    desc: "Memasang penjaga satu kali: baterai mencapai angka tertentu, unduhan selesai, koneksi internet pulih, situs kembali online, atau pesan dari seseorang masuk.",
-    variations: ["kabari kalau download selesai", "kabari kalau pesan dari Budi masuk", "kabari kalau internet nyambung lagi"],
+    voice: "kabari saya kalau baterai 80 persen / ingatkan cas saat baterai 30 persen",
+    desc: "Memasang penjaga satu kali: pengingat mengecas/cabut charger saat baterai mencapai persentase tertentu atau penuh, unduhan selesai, koneksi internet pulih, situs kembali online, atau pesan dari seseorang masuk.",
+    variations: ["ingatkan saya mengecas laptop saat baterai 30 persen", "ingatkan cabut charger kalau baterai penuh", "kabari kalau download selesai", "kabari kalau pesan dari Budi masuk", "kabari kalau internet nyambung lagi"],
     badge: "smart", badgeLabel: "Pantau"
   },
   {
@@ -1309,9 +1316,9 @@ const DATABASE = [
   },
   {
     cat: "media", catName: "Musik, Media & Audio",
-    voice: "ini lagu siapa / simpan lagu ini ke favorit", run: "ini lagu siapa",
-    desc: "Menanyakan judul & penyanyi lagu yang sedang berputar, atau menyimpannya ke koleksi lagu kesukaan Anda.",
-    variations: ["lagu apa ini", "aku suka lagu ini", "favoritkan lagu ini"],
+    voice: "ini lagu siapa / makna lagu ini / simpan lagu ini ke favorit", run: "ini lagu siapa",
+    desc: "Menanyakan judul & penyanyi lagu yang sedang berputar, menjelaskan makna lirik lagu yang diputar, atau menyimpannya ke koleksi lagu kesukaan Anda.",
+    variations: ["lagu apa ini", "apa makna lagu ini", "lagu ini tentang apa", "aku suka lagu ini", "favoritkan lagu ini"],
     badge: "fast", badgeLabel: "Info"
   },
   {
@@ -1323,9 +1330,9 @@ const DATABASE = [
   },
   {
     cat: "media", catName: "Musik, Media & Audio",
-    voice: "pindahkan musik ke workspace 3 / tutup musik", run: "pindahkan musik ke workspace 3",
-    desc: "Memindahkan jendela pemutar musik YouTube/Spotify ke workspace tertentu tanpa mengganggu jendela lain, atau menutup pemutar musik.",
-    variations: ["taruh musik di workspace 4", "tutup pemutar musik"],
+    voice: "pindahkan musik ke workspace 3 / sembunyikan musik", run: "pindahkan musik ke workspace 3",
+    desc: "Memutar musik langsung di workspace tujuan, memindahkan jendela pemutar YouTube/Spotify, menyembunyikan atau menampilkannya kembali, maupun menutup pemutar musik.",
+    variations: ["putar musik santai di workspace 3", "taruh musik di workspace 4", "sembunyikan musik", "tampilkan musik", "tutup pemutar musik"],
     badge: "fast", badgeLabel: "Jendela"
   },
   {
@@ -1418,9 +1425,9 @@ const DATABASE = [
   // ─────────────────────── 7. CATATAN, MEMORI & BERKAS ───────────────────────
   {
     cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
-    voice: "buka catatan",
-    desc: "Membuka jendela floating aplikasi Catatan Digidaw untuk menulis, mencari, mengedit, dan menyimpan catatan secara live.",
-    variations: ["kelola catatan", "buka jendela catatan", "daftar catatan saya"],
+    voice: "buka catatan / tutup catatan", run: "buka catatan",
+    desc: "Membuka atau menutup jendela floating aplikasi Catatan Digidaw untuk menulis, mencari, mengedit, dan menyimpan catatan secara live.",
+    variations: ["kelola catatan", "buka jendela catatan", "tutup catatan", "daftar catatan saya"],
     badge: "fast", badgeLabel: "Jendela"
   },
   {
@@ -1453,9 +1460,9 @@ const DATABASE = [
   },
   {
     cat: "notes", catName: "Catatan, Memori, Dikte & Berkas",
-    voice: "mulai dikte / ketik [teks]",
-    desc: "Mode Dikte mengubah seluruh ucapan Anda langsung menjadi ketikan di aplikasi aktif sampai Anda bilang 'selesai dikte'.",
-    variations: ["mode dikte", "ketik selamat pagi semuanya", "tekan ctrl shift t"],
+    voice: "mulai dikte / ketik [teks] / tekan enter 3 kali",
+    desc: "Mode Dikte mengubah ucapan menjadi ketikan sampai bilang 'selesai dikte'. Perintah 'ketik [teks]' otomatis memakai huruf kecil semua (lowercase), mendukung 'lalu enter', tekan tombol berulang, hapus teks, dan pintasan keyboard.",
+    variations: ["mode dikte", "ketik selamat pagi lalu enter", "ketik enter", "tekan enter 3 kali", "tekan tombol ctrl+c", "hapus semua tulisan"],
     badge: "fast", badgeLabel: "Dikte"
   },
   {
@@ -1504,9 +1511,9 @@ const DATABASE = [
   },
   {
     cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
-    voice: "tambah agenda [acara & waktu]", run: "tambah agenda",
-    desc: "Menambahkan acara baru ke kalender agenda (langsung satu kalimat atau dipandu bertahap oleh Digidaw).",
-    variations: ["tambah jadwal besok jam 10 bimbingan", "catat agenda Jumat rapat himpunan"],
+    voice: "tambah agenda [acara & waktu] / hapus agenda [tanggal / nama]", run: "tambah agenda",
+    desc: "Menambahkan acara baru ke kalender agenda (satu kalimat atau dipandu bertahap), maupun menghapus agenda lama berdasarkan nama, tanggal spesifik, atau 'kemarin'.",
+    variations: ["tambah jadwal besok jam 10 bimbingan", "catat agenda Jumat rapat himpunan", "hapus agenda tanggal 7", "hapus agenda kemarin"],
     badge: "fast", badgeLabel: "Acara"
   },
   {
@@ -1622,9 +1629,16 @@ const DATABASE = [
   },
   {
     cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
-    voice: "nyalakan lampu keyboard / matikan lampu keyboard", run: "nyalakan lampu keyboard",
-    desc: "Menyalakan, mematikan, atau mengatur tingkat terang lampu latar RGB keyboard laptop (acer-wmi).",
-    variations: ["lampu keyboard terang", "redupkan lampu keyboard"],
+    voice: "cek kesehatan digidaw / pulihkan digidaw", run: "cek kesehatan digidaw",
+    desc: "Memeriksa kesehatan internal seluruh organ Digidaw (AI, Ollama, suara TTS, mic STT, notifikasi, keyboard RGB, gestur, crash/error terakhir — juga tampil live di tab Kesehatan HUD), memulihkan otomatis gangguan ringan, atau mengirim log teredaksi ke Antigravity.",
+    variations: ["kamu baik baik aja", "kamu ada masalah apa", "kenapa tadi error", "pulihkan digidaw", "analisis masalah digidaw", "minta antigravity perbaiki digidaw"],
+    badge: "fast", badgeLabel: "Self-Health"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "buka menu keyboard / ubah warna lampu keyboard", run: "buka menu keyboard",
+    desc: "Membuka jendela floating Keyboard RGB Studio lengkap (4 zona warna independen, 8 efek animasi, kecepatan, arah, kecerahan & 8 preset — juga bisa diklik dari tombol Keyboard RGB di HUD), atau langsung ubah warna/efek/kecerahan via suara. Mode RGB terakhir otomatis diingat saat dimatikan lalu dinyalakan lagi.",
+    variations: ["buka menu keyboard", "buka pengaturan keyboard", "tutup menu keyboard", "ubah lampu keyboard ke warna merah", "lampu keyboard mode rgb", "lampu keyboard mode pelangi", "lampu keyboard mode gelombang", "kecerahan lampu keyboard 50 persen", "matikan lampu keyboard"],
     badge: "fast", badgeLabel: "Keyboard"
   },
   {
@@ -1708,9 +1722,9 @@ const DATABASE = [
   },
   {
     cat: "info", catName: "Internet, Riset Web, Cuaca & Pasar",
-    voice: "cari di Google [topik] / buka [situs]",
-    desc: "Membuka situs web populer (GitHub, YouTube, ChatGPT, Gmail, dll.) atau mencari langsung di Google maupun YouTube.",
-    variations: ["buka GitHub", "cari di YouTube tutorial Hyprland", "googling resep nasi goreng"],
+    voice: "cari di Google [topik] / cari di TikTok / Shopee / GitHub",
+    desc: "Membuka situs web populer (GitHub, YouTube, ChatGPT, Gmail, dll.) atau mencari langsung di Google, YouTube, TikTok, Shopee, Tokopedia, GitHub, Reddit, Wikipedia, dan Pinterest.",
+    variations: ["buka GitHub", "cari di YouTube tutorial Hyprland", "cari di TikTok setup Hyprland", "cari di Shopee mouse wireless", "googling resep nasi goreng"],
     badge: "fast", badgeLabel: "Web"
   },
   {

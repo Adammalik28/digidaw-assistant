@@ -48,6 +48,7 @@ import faulthandler
 faulthandler.enable(file=sys.stderr, all_threads=True)
 
 import config
+import diag
 import storage
 import hud_server
 import oscompat
@@ -85,6 +86,9 @@ ARGS = _parse_args()
 if not _single_instance(ARGS):
     sys.exit(0)                      # (the launcher icon, while Digidaw runs: the HUD comes forward, nothing else happens)
 print(f"\n===== Digidaw start {time.strftime('%Y-%m-%d %H:%M:%S')} =====")
+_prev_crash = diag.mark_boot()
+if _prev_crash:
+    print(f"[kesehatan] crash sesi sebelumnya terdeteksi: {_prev_crash.get('summary', '')}")
 
 from rich.console import Console
 from rich.panel import Panel
@@ -221,7 +225,8 @@ def print_dashboard(voice_enabled: bool, hud_ok: bool, hotkey_ok: bool, missing:
 
     if hotkey_ok:
         table.add_row("Hotkeys", f"[green]{config.PUSH_TO_TALK_HOTKEY.upper()} bicara · "
-                                 f"{config.SHOW_HUD_HOTKEY.upper()} tampilkan HUD[/green]")
+                                 f"{config.SHOW_HUD_HOTKEY.upper()} HUD · "
+                                 f"{config.GESTURE_HOTKEY.upper()} gestur[/green]")
     else:
         table.add_row("Hotkeys", "[yellow]Tidak aktif (butuh Hyprland)[/yellow]")
     table.add_row("System Automation", f"[green]Full Access ({len(brain.TOOLS)} skills)[/green]")
@@ -434,6 +439,8 @@ def main(args=ARGS):
     smarthome.ANNOUNCE = core.announce
     import screen_agent
     screen_agent.ANNOUNCE = core.announce
+    import fast_click
+    _later(8, fast_click.prewarm)       # warm local RapidOCR ONNX models in background so first button click is instant
     home_auto.start()           # the lamp follows the sun and the user
     watchers.ANNOUNCE = core.announce
     watchers.start()            # "kabari saya kalau …"
@@ -483,8 +490,17 @@ def main(args=ARGS):
         hotkey_ok = hotkeys.start(core.push_to_talk, config.PUSH_TO_TALK_HOTKEY)
     if hud_ok:
         hotkeys.start(hud_server.open_window, config.SHOW_HUD_HOTKEY)
+    import gesture_mouse
+    gesture_mouse.set_announce(core.announce)
+    if getattr(config, "GESTURE_HOTKEY", ""):
+        def _toggle_gesture_hotkey():
+            msg = gesture_mouse.toggle()
+            core.announce(msg, "info", push=False)
+        hotkeys.start(_toggle_gesture_hotkey, config.GESTURE_HOTKEY)
     # Esc-to-talk is handled by the HUD page itself (only while the HUD window is focused)
     monitor.start(core.announce)
+    import self_health
+    self_health.start(core.announce)
     notifications.start()
     import agent_monitor
     import automations
@@ -545,6 +561,11 @@ def main(args=ARGS):
         core.shutdown.set()
         media.unduck(force=True)
         hotkeys.stop()
+        try:
+            import gesture_mouse
+            gesture_mouse.stop()
+        except Exception:
+            pass
         daily.save()            # today's screen time so far
         import metrics
         metrics.save()
@@ -553,6 +574,10 @@ def main(args=ARGS):
             voiceprint.flush()
             import llm
             llm.save_usage()
+        except Exception:
+            pass
+        try:
+            diag.mark_clean_shutdown()
         except Exception:
             pass
         storage.close_db()      # os._exit(0) below skips atexit: checkpoint & truncate digidaw.db-wal explicitly
@@ -571,6 +596,11 @@ if __name__ == "__main__":
     except Exception as e:
         import traceback
         traceback.print_exc()
+        try:
+            diag.record("process.fatal", f"Digidaw berhenti karena galat fatal: {type(e).__name__}", error=e, severity="critical", subsystem="core")
+            diag.flush()
+        except Exception:
+            pass
         if NO_CONSOLE:
             oscompat.notify_error("Digidaw", f"Digidaw berhenti karena error:\n\n{e}\n\nDetail ada di logs/digidaw.log")
         raise

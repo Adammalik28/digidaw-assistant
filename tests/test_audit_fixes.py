@@ -335,6 +335,577 @@ def test_real_usage_dec4_to_dec6_bugs():
         assert "tinggal 100" not in said.lower(), said
 
 
+def test_web_click_fullscreen_and_concise_replies():
+    import core
+    import media
+    import pc_control
+    import persona
+    import presence
+    import screen_agent
+
+    # 1. click_on_screen executes in ONE shot: stops right after click, never calls step 2 (no Esc press on Firefox banner!)
+    decide_calls = []
+    clicked = []
+    steps = [
+        {"aksi": "klik", "x": 850, "y": 920, "langkah": "Mengklik tombol fullscreen", "sasaran": "Fullscreen", "berisiko": False},
+        {"aksi": "tekan", "teks": "esc", "langkah": "Menekan Esc untuk keluar dari layar penuh", "berisiko": False},
+    ]
+
+    def fake_decide(task, history, image):
+        decide_calls.append(len(decide_calls) + 1)
+        return steps[min(len(decide_calls) - 1, len(steps) - 1)]
+
+    with replaced(pc_control, capture=lambda **kw: (b"img", {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1}),
+                  front_window=lambda: "0x1", changed_near=lambda x, y: False,
+                  click=lambda x, y, btn="left", double=False: clicked.append((x, y))), \
+         replaced(screen_agent, _decide=fake_decide, _aim=lambda s: None, _locked=lambda: False,
+                  CALM_SECONDS=0, SETTLE=0), \
+         replaced(presence, _watching=False):
+        screen_agent._cancel.clear()
+        res = screen_agent._run("Klik tombol full screen", max_steps=3, one_shot=True)
+        assert res.startswith("Sudah diklik"), res
+        assert len(clicked) == 1, f"Harus klik 1x saja, bukan {clicked}"
+        assert len(decide_calls) == 1, f"Seharusnya berhenti setelah 1 klik, tidak masuk step 2: {decide_calls}"
+
+    # 2. one_shot rejects non-click actions (e.g. switching to WhatsApp on vague click)
+    decide_calls.clear()
+    with replaced(pc_control, capture=lambda **kw: (b"img", {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1}),
+                  front_window=lambda: "0x1", changed_near=lambda x, y: False), \
+         replaced(screen_agent, _decide=lambda t, h, i: {"aksi": "alat", "alat": "focus_window", "argumen": '{"name":"WhatsApp"}', "langkah": "pindah", "berisiko": False},
+                  _aim=lambda s: None, _locked=lambda: False, CALM_SECONDS=0, SETTLE=0), \
+         replaced(presence, _watching=False):
+        screen_agent._cancel.clear()
+        res = screen_agent._run("Klik tombol", max_steps=3, one_shot=True)
+        assert "tidak terlihat" in res.lower() or "belum selesai" in res.lower(), res
+        assert "->" not in res and "diklik di" not in res, f"Raw log tidak boleh dibacakan TTS: {res}"
+
+    # 3. Concise start replies for click_on_screen Vision fallback (no repetitive "Tekan Esc kalau mau menghentikan")
+    import fast_click
+    with replaced(screen_agent, _job_thread=lambda *a, **kw: None), replaced(fast_click, click_target=lambda *a, **k: None):
+        r = screen_agent.click_on_screen("ikon roda gigi")
+        assert len(r) <= 25 and "Tekan Esc" not in r, r
+        assert "klik" in persona.speak(r).lower()
+
+    # 4. Bare "klik tombol" is NOT routed to click_on_screen and is caught as a bare verb asking "Klik tombol apa?"
+    assert brain._route("klik tombol") is None
+    assert brain._route("klik ikon") is None
+    assert core.BARE_VERB_RE.fullmatch("klik tombol") is not None
+    assert brain._route("klik tombol full screen") == ("click_on_screen", {"target": "tombol full screen"})
+    assert brain._route("klik tombol play") == ("click_on_screen", {"target": "tombol play"})
+    assert brain._route("klik tombol full screen dan tombol play")[0] == "do_on_screen"
+
+    # 5. STT & web routing fixes from Dec 6 session: "kedap lk21", "ke tab lk21", "word's PS2", "besarkan layar dan putar"
+    assert brain._route("kedap lk21") == ("switch_tab", {"name": "lk21"})
+    assert brain._route("ke tab lk21") == ("switch_tab", {"name": "lk21"})
+    assert brain._route("kedap suara") is None
+    assert brain._route("ke word's PS2") == ("switch_workspace", {"workspace": "2"})
+    assert brain.gemini_reason("besarkan layar dan putar") == "beberapa perintah sekaligus"
+
+    # 6. Non-YouTube web video fullscreen (LK21 -> one-shot click_on_screen; Netflix -> key F)
+    clicks_requested = []
+    with replaced(media, _yt_js=lambda *a, **k: None, youtube_window=lambda: None,
+                  web_video_window=lambda: ({"hwnd": "0x2", "title": "Lk21 Nonton Iron Man 2 Sub Indo"}, "click")), \
+         replaced(media.ld, active_window=lambda: None), \
+         replaced(screen_agent, click_on_screen=lambda target: clicks_requested.append(target) or "Oke, saya klik."):
+        ans = media.media_control("fullscreen")
+        assert clicks_requested == ["tombol full screen"] and ans == "Oke, saya klik.", (clicks_requested, ans)
+
+    # 7. one_shot click succeeds even when user wiggled mouse during AI latency & video pixels moved behind button,
+    #    but STILL aborts if active window changed!
+    clicked.clear()
+    with replaced(pc_control, capture=lambda **kw: (b"img", {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1}),
+                  front_window=lambda: "0x1", changed_near=lambda x, y: True,
+                  click=lambda x, y, btn="left", double=False: clicked.append((x, y))), \
+         replaced(screen_agent, _decide=lambda t, h, i: {"aksi": "klik", "x": 850, "y": 920, "langkah": "Klik fullscreen", "sasaran": "Fullscreen", "berisiko": False},
+                  _aim=lambda s: None, _locked=lambda: False, CALM_SECONDS=3, SETTLE=0), \
+         replaced(presence, _watching=True, _last_input=time.time() - 0.5):
+        screen_agent._cancel.clear()
+        res = screen_agent._run("Klik tombol full screen", max_steps=3, one_shot=True)
+        assert res.startswith("Sudah diklik") and len(clicked) == 1, (res, clicked)
+
+    clicked.clear()
+    win_seq = iter(["0x1", "0x2", "0x2", "0x3", "0x3", "0x4"])
+    with replaced(pc_control, capture=lambda **kw: (b"img", {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1}),
+                  front_window=lambda: next(win_seq, "0x9"), changed_near=lambda x, y: False,
+                  click=lambda x, y, btn="left", double=False: clicked.append((x, y))), \
+         replaced(screen_agent, _decide=lambda t, h, i: {"aksi": "klik", "x": 850, "y": 920, "langkah": "Klik fullscreen", "sasaran": "Fullscreen", "berisiko": False},
+                  _aim=lambda s: None, _locked=lambda: False, CALM_SECONDS=0, SETTLE=0), \
+         replaced(presence, _watching=False):
+        screen_agent._cancel.clear()
+        res = screen_agent._run("Klik tombol full screen", max_steps=3, one_shot=True)
+        assert not clicked and "berganti" in res.lower(), (res, clicked)
+
+    # 8. Clean failure text when one_shot returns gagal with "Mencari ..."
+    with replaced(pc_control, capture=lambda **kw: (b"img", {"x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1}),
+                  front_window=lambda: "0x1", changed_near=lambda x, y: False), \
+         replaced(screen_agent, _decide=lambda t, h, i: {"aksi": "gagal", "langkah": "Mencari tombol cari di layar", "teks": "Mencari tombol cari", "berisiko": False},
+                  _locked=lambda: False, CALM_SECONDS=0, SETTLE=0), \
+         replaced(presence, _watching=False):
+        screen_agent._cancel.clear()
+        res = screen_agent._run("Klik tombol cari", max_steps=3, one_shot=True)
+        assert "tidak terlihat di layar" in res.lower(), res
+
+    # 9. llm.generate hedging races backup model quickly when primary stalls
+    from types import SimpleNamespace
+    import llm as llm_mod
+    release_slow = threading.Event()
+    class _FakeModels:
+        def generate_content(self, model, contents, config):
+            if model == "slow-model":
+                release_slow.wait(timeout=2.0)
+                return SimpleNamespace(text="slow")
+            return SimpleNamespace(text="fast-hedged")
+    fake_client = SimpleNamespace(models=_FakeModels())
+    try:
+        with replaced(llm_mod, get_client=lambda: fake_client, candidates=lambda: ["slow-model", "fast-model"],
+                      can_hedge=lambda m: True, record_call=lambda m: None, mark_ok=lambda m: None,
+                      thinking_config=lambda m: None):
+            t0 = time.perf_counter()
+            out = llm_mod.generate("hi", hedge_after=0.06)
+            dt = time.perf_counter() - t0
+            assert out == "fast-hedged" and dt < 1.8, (out, dt)
+    finally:
+        release_slow.set()
+
+
+def test_bluetooth_app_and_unfocused_music_next():
+    import media
+    import system_control as sc
+
+    # 1. "buka bluetooth" resolves to blueman-manager (Bluetooth Manager), NEVER Bluetooth Adapters!
+    assert "bluetooth" in sc.APPS and sc.APPS["bluetooth"][0] == "blueman-manager"
+    assert sc.PROCESS_ALIASES.get("bluetooth") == "blueman-manager"
+    picked = sc._prefer_used(
+        [{"Name": "Bluetooth Adapters", "Exec": "blueman-adapters"},
+         {"Name": "Bluetooth Manager", "Exec": "blueman-manager"}],
+        "bluetooth",
+    )
+    assert picked["Name"] == "Bluetooth Manager", picked
+
+    # 2. "your Space 1" mishearing resolves to workspace 1
+    assert brain._route("pindah ke your Space 1") == ("switch_workspace", {"workspace": "1"})
+
+    # 3. Unfocused Firefox YouTube Mix (CanGoNext=True, but MPRIS next is ignored while unfocused):
+    #    media_control("next") detects unchanged title, briefly focuses the music window, advances, and restores focus!
+    session = {"aumid": "firefox.instance_1_99", "app": "Firefox", "title": "I Wanna Be Yours", "status": media.PLAYING}
+    state = {"focused": "0x11", "ws": "1", "title": "I Wanna Be Yours"}
+    events_log = []
+    fake_wins = [
+        {"hwnd": "0x11", "class": "kitty", "title": "terminal", "workspace": "1"},
+        {"hwnd": "0x22", "class": "firefox", "title": "I Wanna Be Yours - YouTube — Mozilla Firefox", "workspace": "5"},
+    ]
+
+    def fake_media_action(inst, act):
+        events_log.append(("mpris", act, state["focused"]))
+        # Simulates real Wayland Firefox bug: MPRIS next returns True, but ONLY changes track when Firefox is focused!
+        if state["focused"] == "0x22":
+            state["title"] = "505 - Arctic Monkeys"
+        return True
+
+    with replaced(media, _yt_status=lambda: None, _keys_allowed=lambda: True, TAB_CHANGES_WITHIN=0.5,
+                  smtc_sessions=lambda *a, **k: [dict(session, title=state["title"])]), \
+         replaced(media.ld, media_can_go=lambda inst, action="next": True,
+                  media_action=fake_media_action,
+                  media_sessions=lambda *a, **k: [dict(session, title=state["title"])],
+                  windows=lambda: list(fake_wins),
+                  active_address=lambda: state["focused"],
+                  active_workspace=lambda: state["ws"],
+                  focus=lambda h: events_log.append(("focus", h)) or state.update(focused=h, ws="5" if h == "0x22" else "1") or True,
+                  switch_workspace=lambda w: events_log.append(("ws", w)) or state.update(ws=w) or True,
+                  send_keys=lambda k, addr="": events_log.append(("keys", tuple(k), addr)) or True):
+        ans = media.media_control("next")
+        assert ans.startswith("Lagu berikutnya"), ans
+        assert state["title"] == "505 - Arctic Monkeys", state
+        assert state["focused"] == "0x11" and state["ws"] == "1", f"Must restore user window & workspace: {state}"
+
+
+def test_dec6_full_day_usage_fixes():
+    """Real usage audit from 2026-12-06 full-day log (10:33–22:13 WIB, 224 commands)."""
+    import brain
+    import hud_server
+    import local_router
+    import pc_control
+    import system_control as sc
+    import watchers
+    import window_manager_linux as wm
+
+    # 1. Compound "mode senyap" (with and without 'dan') switches workspace & pauses listening (never runs protocol 'fokus'!)
+    ws_switched = []
+    paused_calls = []
+    fake_map = {
+        **brain.TOOL_MAP,
+        "switch_workspace": lambda workspace="": ws_switched.append(workspace) or f"Pindah ke workspace {workspace}, Tuan.",
+        "pause_listening": lambda minutes=0: paused_calls.append(minutes) or "Siap, Tuan, mode senyap aktif.",
+    }
+    with replaced(brain, TOOL_MAP=fake_map):
+        r1 = brain.fast_route("ke Words PS2 dan aktifkan mode senyap")
+        r2 = brain.fast_route("ke Words PS2 mode senyap")
+    assert ws_switched == ["2", "2"] and paused_calls == [0, 0], (ws_switched, paused_calls, r1, r2)
+
+    # 2. "keluar dari catatan" / "tutup catatan" closes notes window via close_application and NEVER triggers delete_last_note
+    assert brain._route("keluar dari catatan") == ("close_application", {"name": "catatan"})
+    assert brain._route("tutup catatan") == ("close_application", {"name": "catatan"})
+    assert brain._route("keluar dari pengelola catatan") == ("close_notes_window", {})
+    assert local_router.settle("delete_last_note", "keluar dari catatan") != "delete_last_note"
+    assert local_router.settle("delete_last_note", "hapus catatan terakhir") == "delete_last_note"
+    with replaced(hud_server, close_notes=lambda: True):
+        assert "Pengelola catatan sudah ditutup" in sc.close_application("catatan")
+
+    # 3. "buka Hud di Word PS3" & "buka system di workspace 4" open HUD on target workspace (never hud.com or System Monitor)
+    assert brain._route("buka Hud di Word PS3") == ("open_on_workspace", {"name": "hud", "workspace": "3"})
+    assert brain._route("buka system di workspace 4") == ("open_on_workspace", {"name": "system", "workspace": "4"})
+    assert brain._route("tutup Hud di Firefox") == ("hide_hud", {})
+    hud_ws = []
+    with replaced(pc_control.ld, opening_quietly=lambda: False, switch_workspace=lambda w: True), \
+         replaced(hud_server, _hud_window=lambda: None, open_window=lambda workspace="": hud_ws.append(workspace)):
+        out_hud = pc_control.open_on_workspace("hud", "3")
+        out_sys = pc_control.open_on_workspace("system", "4")
+    assert hud_ws == ["3", "4"] and "HUD" in out_hud and "HUD" in out_sys, (hud_ws, out_hud, out_sys)
+
+    # 4. "tutup gambar" closes GNOME Loupe / image viewer when a generated picture is open
+    loupe_win = {"hwnd": "0x99", "title": "south_sulawesi_detective.jpg", "pid": 999999,
+                 "process": "loupe", "class": "org.gnome.Loupe", "workspace": "1"}
+    closed_wins = []
+    with replaced(wm, _windows=lambda: [loupe_win], close_window=lambda w: closed_wins.append(w["hwnd"])), \
+         replaced(sc, _screenshot_windows=lambda shots=None: []):
+        assert brain._route("tutup gambar") == ("close_last_screenshot", {})
+        res_img = sc.close_last_screenshot()
+    assert closed_wins == ["0x99"] and "Gambarnya sudah ditutup" in res_img, (closed_wins, res_img)
+
+    # 5. Minimize -> "Munculkan lagi" & "Munculkan kembali terminal" & "minimalis terminal"
+    assert brain._route("minimalis terminal") == ("window_action", {"action": "minimize", "name": "terminal"})
+    assert brain._route("Munculkan lagi") == ("window_action", {"action": "restore"})
+    term_win = {"hwnd": "0x77", "title": "~", "pid": 777777, "process": "kitty", "class": "kitty", "workspace": "1"}
+    focused = []
+    with replaced(wm, _windows=lambda: [term_win]), \
+         replaced(wm.ld, minimize=lambda h: term_win.update(workspace="special:minimized") or True,
+                  window_exists=lambda h: term_win if h == "0x77" else None,
+                  focus=lambda h: focused.append(h) or term_win.update(workspace="1") or True):
+        wm.window_action("minimize")
+        assert term_win["workspace"] == "special:minimized"
+        # While minimized, "Munculkan kembali terminal" still finds kitty in special:minimized!
+        assert brain._route("Munculkan kembali terminal") == ("focus_window", {"name": "terminal"})
+        res_restore = wm.window_action("restore")
+    assert focused == ["0x77"] and "dimunculkan kembali" in res_restore, (focused, res_restore)
+
+    # 6. "putar musik di WordPress 4" & "dengarkan musik keyword PS2 3" -> play_music_on_workspace (never YouTube search "musik di workspace 4")
+    assert brain._route("putar musik di WordPress 4") == ("play_music_on_workspace", {"workspace": "4"})
+    assert brain._route("dengarkan musik keyword PS2 3") == ("play_music_on_workspace", {"workspace": "3"})
+
+    # 7. "gambar jika agen Sulsel" (STT misheard "kabari jika agen selesai") -> watch_for("agen"), NOT generate_image!
+    assert watchers.parse("gambar jika agen Sulsel") == ("agen", "", "")
+    assert not brain.GEMINI_SKILL_RE.search("gambar jika agen sulsel")
+
+    # 8. "cari Doraemon di tik tok" -> search_site(site="tiktok", query="doraemon")
+    assert brain._route("cari Doraemon di tik tok") == ("search_site", {"site": "tiktok", "query": "doraemon"})
+    opened_urls = []
+    with replaced(sc.oscompat, open_url=lambda u: opened_urls.append(u)):
+        sc.search_site("tiktok", "doraemon")
+    assert opened_urls == ["https://www.tiktok.com/search?q=doraemon"], opened_urls
+
+    # 9. "kedap sebelumnnya" & "ke tab berikutnya" -> browser tab navigation
+    assert brain._route("kedap sebelumnnya") == ("navigate", {"action": "previous_tab"})
+    assert brain._route("ke tab berikutnya") == ("navigate", {"action": "next_tab"})
+
+    # 10. "Hapus semua teks" -> edit_action(clear)
+    assert brain._route("Hapus semua teks") == ("edit_action", {"action": "clear"})
+
+    # 11. "Pos 5%" -> fan_speed(percent=5), while bare "pos" stays media pause
+    assert brain._route("Pos 5%") == ("fan_speed", {"percent": 5})
+    assert brain._route("pos") == ("media_control", {"action": "pause"})
+
+
+def test_dec7_morning_log_fixes():
+    """Real usage audit from 2026-12-06 22:13 through 2026-12-07 05:06 WIB."""
+    import experience
+    import gesture_mouse
+    import media
+    import persona
+
+    # 1. "ke word P1" & "keluar P1" switch to workspace 1 instead of launching LibreOffice Writer
+    assert brain._route("ke word P1") == ("switch_workspace", {"workspace": "1"})
+    assert brain._route("keluar P1") == ("switch_workspace", {"workspace": "1"})
+    assert brain._route("buka word") == ("open_application", {"name": "word"})
+
+    # 2. Self-correction prefix "maksud ..." routes directly, and experience.note_correction rejects target/verbless hijacks
+    assert brain._route("maksud tutup semua aplikasi") == ("close_all_apps", {})
+    assert brain._route("maksudnya pindah ke workspace 2") == ("switch_workspace", {"workspace": "2"})
+    with tempfile.TemporaryDirectory() as td:
+        ef = Path(td) / "exp.json"
+        with replaced(experience, FILE=ef, _items=None):
+            assert not experience.note_correction("semua aplikasi", "maksud tutup semua aplikasi", "close_all_apps", {})
+            assert not experience.note_correction("munculkan lagi", "munculkan lagi firefox", "focus_window", {"name": "firefox"})
+            assert experience.note_correction("putuskan blue", "putuskan bluetooth", "bluetooth", {"action": "disconnect"})
+
+    # 3. Bare "mode gesture" hits fast route (0.0s), and gesture_mouse.stop() returns quickly without blocking 2.2s
+    assert brain._route("mode gesture") == ("gesture_mode", {"on": True, "mode": ""})
+    assert brain._route("mode gestur relatif") == ("gesture_mode", {"on": True, "mode": "relatif"})
+    slow_done = threading.Event()
+    slow_th = threading.Thread(target=lambda: slow_done.wait(1.5), daemon=True)
+    slow_th.start()
+    try:
+        with replaced(gesture_mouse, _thread=slow_th):
+            gesture_mouse._state["active"] = True
+            t0 = time.perf_counter()
+            msg = gesture_mouse.stop()
+            dt = time.perf_counter() - t0
+            assert "dimatikan" in msg and dt < 0.5, (msg, dt)
+    finally:
+        slow_done.set()
+
+    # 4. Edge TTS pins IPv4 for 6h even when _synth_edge_hedged's fresh socket wins before link hits IPV6_PROBE_TIMEOUT
+    assert tts.IPV6_DEAD_COOLDOWN >= 21600
+    assert tts.EdgeLink.IPV4_FALLBACK_SECONDS >= 21600
+    eng = object.__new__(tts.NeuralVoice)
+    eng._stop = threading.Event()
+    eng._voice_for = lambda _: config.EDGE_VOICE_ID
+    link = tts.EdgeLink()
+    rel = threading.Event()
+
+    def stalled_stream(text, voice, on_chunk, first_timeout=3.0, should_stop=None, timeout=20):
+        rel.wait(1.0)
+
+    async def fast_fresh(text, on_chunk, stoppable=True, cancel=None, single_socket=False):
+        on_chunk(b"mp3_ok")
+
+    saved_dead = tts._ipv6_dead_until["at"]
+    tts._ipv6_dead_until["at"] = 0.0
+    link._ipv4_until = 0.0
+    try:
+        with replaced(tts, EDGE_HEDGE_AFTER=0.05), replaced(link, stream=stalled_stream), replaced(eng, _race_stream=fast_fresh):
+            got = []
+            eng._synth_edge_hedged(link, "Halo Tuan.", got.append, first_timeout=7.5, timeout=3.0)
+            assert got == [b"mp3_ok"]
+            assert link._ipv4_until > time.time() + 3600 and tts._ipv6_dead_until["at"] > time.time() + 3600
+    finally:
+        rel.set()
+        tts._ipv6_dead_until["at"] = saved_dead
+        import asyncio
+        asyncio.run_coroutine_threadsafe(link._close(), link.loop).result(2)
+
+    # 5. Closing "Semua 2 jendela Libreoffice-writer" never claims "Semua jendela aplikasi sudah tertutup"
+    for _ in range(20):
+        spoken = persona.speak("Semua 2 jendela Libreoffice-writer sudah ditutup, Tuan.")
+        assert "semua jendela aplikasi" not in spoken.lower() and "semua aplikasi" not in spoken.lower(), spoken
+
+    # 6. "keluar dari full screen" exits fullscreen on an active fullscreen Terminal instead of touching background browser
+    dispatched = []
+    term_fs = {"hwnd": "0x55", "class": "kitty", "process": "kitty", "title": "~", "fullscreen": 2}
+    with replaced(media.ld, active_window=lambda: term_fs, dispatch=lambda k, v: dispatched.append((k, v)) or True):
+        out_fs = media._fullscreen_elsewhere()
+    assert dispatched == [("fullscreenstate", "0 0")] and "layar penuh" in out_fs.lower(), (dispatched, out_fs)
+
+    # 7. "setelan layar 10%" fast route & bare "45%" contextual follow-up after proactive fan speed announcement
+    assert brain._route("setelan layar 10%") == ("set_brightness", {"level": 10})
+    with replaced(tts, _last_said={"text": "Tuan, CPU sudah 90 derajat, jadi kipasnya aku naikkan ke 35 persen.", "at": time.time()}), \
+         replaced(brain, _last_fast={"tool": "", "kwargs": {}, "at": 0.0}):
+        assert brain._expand_follow_up("45%") == "kipas 45 persen"
+        assert brain._route(brain._expand_follow_up("10%")) == ("fan_speed", {"percent": 10})
+
+
+def test_dec7_midday_usage_fixes():
+    """Real usage audit from 2026-12-07 05:06 through 11:51 WIB (110 commands)."""
+    import experience
+    import json
+    import llm
+    import local_router
+    import media
+    import monitor
+    import pc_control
+    import screen_context
+    import system_control as sc
+    import watchers
+    import window_manager_linux as wm
+
+    # 1. "sembunyikan music" & "Tampilkan music" control the music window instead of playing a song!
+    assert brain._route("sembunyikan music") == ("window_action", {"action": "minimize", "name": "music"})
+    assert brain._route("sembunyikan musik") == ("window_action", {"action": "minimize", "name": "musik"})
+    yt_win = {"hwnd": "0x88", "title": "YouTube Music — Google Chrome", "pid": 8888, "process": "chrome",
+              "class": "DigidawPlayer", "workspace": "special:minimized"}
+    focused = []
+    with replaced(wm, _windows=lambda: [yt_win]), \
+         replaced(wm.ld, focus=lambda h: focused.append(h) or yt_win.update(workspace="1") or True):
+        assert brain._route("Tampilkan music") == ("focus_window", {"name": "music"})
+        res_show = wm.focus_window("music")
+    assert focused == ["0x88"] and "Beralih ke" in res_show, (focused, res_show)
+    # "tampilkan ruang kerja" still routes to list_workspace_sessions (not stolen by bare tampilkan)
+    assert brain._route("tampilkan ruang kerja")[0] == "list_workspace_sessions"
+
+    # 2. "Hud ke WordPress 3" & "musik ke workspace 2" move HUD / music instead of switch_workspace!
+    assert brain._route("Hud ke WordPress 3") == ("move_to_workspace", {"workspace": "3", "follow": False, "name": "hud"})
+    assert brain._route("musik ke workspace 2") == ("move_to_workspace", {"workspace": "2", "follow": False, "name": "musik"})
+
+    # 3. "buka situs yang paling atas" right after Google search -> open_first_result()
+    with replaced(sc, searched_lately=lambda: True):
+        assert brain._route("buka situs yang paling atas") == ("open_first_result", {})
+        assert brain._route("situs yang paling atas") == ("open_first_result", {})
+
+    # 4. Lo-Fi STT mishearings ("musik santai Luffy", "musik lovy") -> lofi, while One Piece Luffy stays untouched!
+    assert brain._route("putar musik santai Luffy") == ("play_youtube", {"query": "musik santai lofi", "mix": False})
+    assert brain._route("putar musik lovy") == ("play_youtube", {"query": "musik lofi", "mix": False})
+    assert brain._route("putar lagu one piece luffy") == ("play_youtube", {"query": "one piece luffy", "mix": False})
+
+    # 5. "makna lagu ini" routes directly, reads LIVE track from media.snapshot(), and NEVER caches in experience.json!
+    assert brain._route("makna lagu ini")[0] == "summarize_current_page"
+    assert brain._route("makna lagu")[0] == "summarize_current_page"
+    prompts = []
+    with replaced(media, snapshot=lambda: {"title": "Simalakama", "artist": "Vita Alvia", "playing": True}), \
+         replaced(llm, generate=lambda prompt, **kw: prompts.append(prompt) or "Lagu ini tentang dilema serba salah."):
+        ans = screen_context.summarize_current_page("Jelaskan makna lagu yang sedang diputar ini.")
+    assert "dilema" in ans and prompts and "Simalakama" in prompts[0] and "Vita Alvia" in prompts[0], (ans, prompts)
+    with tempfile.TemporaryDirectory() as td:
+        ef = Path(td) / "exp.json"
+        ef.write_text(json.dumps([
+            {"text": "makna lagu ini", "tool": "summarize_current_page", "args": {"question": "Hannah Montana"}, "seen": 2},
+            {"text": "cek ram", "tool": "get_ram", "args": {}, "seen": 2},
+        ]), encoding="utf-8")
+        with replaced(experience, FILE=ef, _items=None):
+            experience.note("makna lagu ini", "summarize_current_page", {"question": "stale"})
+            experience.note("apa ini di layar", "analyze_screen", {"question": "stale"})
+            loaded = experience._load()
+            assert [x["tool"] for x in loaded] == ["get_ram"], loaded
+
+    # 6. Bluetooth STT alias ("trail" -> "realme") + "Aktifkan bluetooth trail" -> connect
+    assert brain._route("Aktifkan bluetooth trail") == ("bluetooth", {"action": "connect", "device": "trail"})
+    bt_calls = []
+
+    def fake_bt_out(cmd, timeout=5):
+        if cmd[:2] == ["bluetoothctl", "devices"]:
+            return "Device 11:22:33:44:55:66 realme Buds Air8\nDevice AA:BB:CC:DD:EE:FF Sony WH"
+        if cmd[:2] == ["bluetoothctl", "info"]:
+            return "Connected: yes" if bt_calls and bt_calls[-1][1] == "connect" else "Connected: no"
+        return ""
+
+    def fake_bt_run(cmd, timeout=7):
+        bt_calls.append(cmd)
+        return type("R", (), {"returncode": 0})()
+
+    with replaced(pc_control.ld, out=fake_bt_out, run=fake_bt_run):
+        res_bt = pc_control.bluetooth("connect", "trail")
+    assert "realme Buds Air8" in res_bt and "tersambung" in res_bt, res_bt
+
+    # 7. Duplicate proactive Bluetooth "tersambung" suppressed right after explicit pc_control.bluetooth() command
+    st = {"initialized": True, "sink": "", "last_offer": 0.0}
+    announced = []
+    with replaced(pc_control, _bt_command_at=time.time()):
+        fired_right_after = monitor.check_bluetooth_trigger(
+            lambda msg, *a, **kw: announced.append(msg) or True,
+            current_bt=("bluez_output.11_22", "realme Buds Air8"),
+            state=st,
+        )
+    assert not fired_right_after and not announced and st["sink"] == "bluez_output.11_22", (fired_right_after, st)
+
+    # 8. "Ingatkan mengecas laptop saat baterai 30%" -> instant watchers.parse() ("baterai", "", "<30")
+    assert watchers.parse("Ingatkan mengecas laptop saat baterai 30%") == ("baterai", "", "<30")
+    assert watchers.parse("Ingatkan cabut charger saat baterai 80%") == ("baterai", "", ">80")
+    assert watchers.parse("kabari aku kalau baterainya penuh") == ("baterai", "", "penuh")
+
+    # 9. Bare 1-word KNOW ("kode") asks back instead of escalating to Gemini with desktop tools
+    assert local_router.settle(local_router.KNOW, "kode", online=True, asked=False) == local_router.ASK
+    assert local_router.settle(local_router.KNOW, "kode", online=True, asked=True) == local_router.KNOW
+
+
+def test_dec9_usage_fixes():
+    """Dec 7-9 real usage log fixes:
+    1. 'ketik enter' / 'aku kan enter' press Enter (without breaking 'ketik enter your password').
+    2. STT fast routes: 'buka UD', 'crown layar 30', 'reboot system', 'lampu udah mode santai'.
+    3. 'hapus agenda tanggal 7' on a later day of the same month finds and deletes that month's event.
+    4. 'Buka folder di works PS4' normalizes bare 'folder' -> 'file manager' in open_on_workspace.
+    5. Chat file-download toasts ('Download complete' from Whatsie) are excluded from messages & daily recap.
+    6. Morning report keeps unambiguous tech headlines (Google/iPhone/AMD) under topic='teknologi'.
+    7. TTS hedge timeout tightened safely within stability invariants.
+    """
+    import datetime
+    import agenda
+    import brain
+    import daily
+    import morning_report
+    import notifications
+    import pc_control
+    import test_router
+    import tts
+    test_router.setup_module()
+
+    # 1. Bare key presses vs normal typing (all typed voice text must be lowercase, punctuation preserved)
+    assert brain._route("ketik enter") == ("press_keys", {"keys": "enter"})
+    assert brain._route("aku kan enter") == ("press_keys", {"keys": "enter"})
+    assert brain._route("ketik halo dunia") == ("type_text", {"text": "halo dunia", "press_enter": False})
+    assert brain._route("Ketik Adam") == ("type_text", {"text": "adam", "press_enter": False})
+    assert brain._route("Ketik Adam@Gmail.com lalu enter") == ("type_text", {"text": "adam@gmail.com", "press_enter": True})
+    assert brain._route("ketikin Halo Dunia") == ("type_text", {"text": "halo dunia", "press_enter": False})
+    assert brain._route("ketik enter your password") == ("type_text", {"text": "enter your password", "press_enter": False})
+    # Even if called directly by AI/dictation with capitals, system_control.type_text types all lowercase
+    import system_control as sc_type
+    pasted = []
+    with replaced(sc_type.ld, clipboard_get=lambda: "", clipboard_image=lambda: b"",
+                  clipboard_set=lambda s: pasted.append(s), send_keys=lambda k: True):
+        sc_type.type_text("Adam Pratama")
+    assert pasted == ["adam pratama"], pasted
+
+    # 2. Spoken STT fast-route misses
+    assert brain._route("buka UD") == ("show_hud", {})
+    assert brain._route("crown layar 30") == ("set_brightness", {"level": 30})
+    assert brain._route("reboot system") == ("restart_pc", {})
+    assert brain._route("lampu udah mode santai") == ("lamp_scene", {"scene": "santai", "name": "lampu"})
+
+    # 3. agenda.delete_event("tanggal <past-day>") finds existing event in current/previous month
+    today = datetime.date.today()
+    past_day = today - datetime.timedelta(days=1)
+    fake_events = [{"id": "e1", "title": "Rapat Kemarin", "date": past_day.isoformat(), "time": "10:00"}]
+    with replaced(agenda, _events=fake_events, _ensure_loaded=lambda: None, _save=lambda: None, _sync_google=lambda: None):
+        out = agenda.delete_event(f"tanggal {past_day.day}")
+    assert "Rapat Kemarin" in out and "dihapus" in out and fake_events == [], (out, fake_events)
+
+    fake_events2 = [{"id": "e2", "title": "Tugas Kemarin", "date": past_day.isoformat(), "time": ""}]
+    with replaced(agenda, _events=fake_events2, _ensure_loaded=lambda: None, _save=lambda: None, _sync_google=lambda: None):
+        out2 = agenda.delete_event("kemarin")
+    assert "Tugas Kemarin" in out2 and fake_events2 == [], (out2, fake_events2)
+
+    # 4. open_on_workspace("folder", "4") maps bare "folder" -> "file manager" (never site_finder)
+    import resolver
+    import site_finder
+    import system_control as sc
+    import window_manager as wm
+    opened = []
+    with (
+        replaced(pc_control.ld, switch_workspace=lambda w: None, opening_quietly=lambda: True),
+        replaced(sc, _match_key=lambda n, d: None, open_app_or_web=lambda n: opened.append(n) or f"Membuka {n}"),
+        replaced(site_finder, is_address=lambda n: False, find=lambda n: (_ for _ in ()).throw(AssertionError("site_finder should not run for folder"))),
+        replaced(resolver, resolve=lambda n, *a, **kw: ("sure", n) if n == "file manager" else ("no", "")),
+        replaced(pc_control, place_on_workspace=lambda *a, **kw: None),
+        replaced(wm, find_app=lambda n: None),
+    ):
+        pc_control.open_on_workspace("folder", "4")
+    assert opened == ["file manager"], opened
+
+    # 5. Chat download-status toast ('Download complete') filtered from notifications & daily recap
+    assert notifications._own_status("Whatsie", "Download complete", "WhatsApp Image.jpeg") is True
+    assert notifications._own_status("Whatsie", "Budi", "Download complete ya filenya") is False
+    now_ts = time.time()
+    fake_items = [
+        {"app": "Whatsie", "summary": "Download complete", "body": "img.jpg", "at": now_ts, "read": False},
+        {"app": "Whatsie", "summary": "Download complete", "body": "img2.jpg", "at": now_ts, "read": False},
+        {"app": "Whatsie", "summary": "Rina", "body": "Halo bro", "at": now_ts, "read": False},
+    ]
+    with replaced(notifications, _fresh=lambda: fake_items):
+        recap = daily._messages_today()
+    assert "Rina" in recap and "Download complete" not in recap and "satu pesan" in recap, recap
+
+    # 6. Morning report keeps unambiguous tech stories even if local LLM topic-check returns False
+    tech_items = [
+        {"title": "Google Meluncurkan Nano Banana 3 dengan Fitur Pengeditan Gambar", "link": "https://a"},
+        {"title": "iPhone 20 Pro Dibingkai Titanium dengan Chip Baru", "link": "https://b"},
+        {"title": "Perhutani Mojokerto dan Polsek Mantup Perkuat Sinergi", "link": "https://c"},
+    ]
+    with replaced(morning_report, _on_topic=lambda title, topic: False):
+        picked = morning_report._choose([], {"teknologi": list(tech_items)}, total=3)
+    titles = [p["title"] for p in picked]
+    assert len(titles) == 2 and any("Google" in t for t in titles) and any("iPhone" in t for t in titles), titles
+
+    # 7. Tightened TTS hedge stays within stability invariants
+    assert 3.0 <= tts.EDGE_HEDGE_AFTER <= 3.5 and tts.EDGE_HEDGE_AFTER < tts.EDGE_FIRST_AUDIO_DEADLINE / 2
+
+
 if __name__ == "__main__":
     tests = [
         test_installer_requirements_and_lf,
@@ -348,6 +919,12 @@ if __name__ == "__main__":
         test_brain_cancelled_tool_does_not_pollute_next_turn,
         test_memory_query_embedding_cache,
         test_real_usage_dec4_to_dec6_bugs,
+        test_web_click_fullscreen_and_concise_replies,
+        test_bluetooth_app_and_unfocused_music_next,
+        test_dec6_full_day_usage_fixes,
+        test_dec7_morning_log_fixes,
+        test_dec7_midday_usage_fixes,
+        test_dec9_usage_fixes,
     ]
     for fn in tests:
         fn()

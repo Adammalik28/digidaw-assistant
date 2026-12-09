@@ -138,24 +138,31 @@ def test_multi_alarm_cancel_disambiguation():
             alarms._pending_cancel.clear()
             sc._last_command.clear()
 
-            alarms.set_alarm("06:00", label="olahraga")
-            alarms.set_alarm("07:00", label="kuliah")
+            import datetime
+            base_dt = datetime.datetime.now()
+            t1_hhmm = (base_dt + datetime.timedelta(hours=2)).strftime("%H:%M")
+            t2_hhmm = (base_dt + datetime.timedelta(hours=3)).strftime("%H:%M")
+            t3_hhmm = (base_dt + datetime.timedelta(hours=4)).strftime("%H:%M")
+            t1_dot, t2_dot = t1_hhmm.replace(":", "."), t2_hhmm.replace(":", ".")
+
+            alarms.set_alarm(t1_hhmm, label="olahraga")
+            alarms.set_alarm(t2_hhmm, label="kuliah")
             assert len(alarms._items) == 2
 
             # 1. "batalkan alarm" (keyword="alarm") with 2 alarms asks which one
             r_ask = alarms.cancel_timers("alarm")
             assert "Ada 2 timer/alarm yang cocok" in r_ask
-            assert "06.00" in r_ask and "07.00" in r_ask
+            assert t1_dot in r_ask and t2_dot in r_ask
             assert len(alarms._items) == 2
 
-            # 2. Answering "yang pertama" cancels only 06:00
+            # 2. Answering "yang pertama" cancels only the soonest alarm (t1)
             r_ans = alarms.answer_which_alarm("yang pertama")
-            assert r_ans and "1 dibatalkan" in r_ans and "06.00" in r_ans
+            assert r_ans and "1 dibatalkan" in r_ans and t1_dot in r_ans
             assert len(alarms._items) == 1
-            assert alarms._items[0]["time"] == "07:00"
+            assert alarms._items[0]["time"] == t2_hhmm
 
             # 3. Add another alarm and cancel all with "semua alarm"
-            alarms.set_alarm("08:00", label="rapat")
+            alarms.set_alarm(t3_hhmm, label="rapat")
             assert len(alarms._items) == 2
             r_all = alarms.cancel_timers("semua alarm")
             assert "2 dibatalkan" in r_all

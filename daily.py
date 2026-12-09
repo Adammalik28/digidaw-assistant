@@ -220,7 +220,9 @@ def _messages_today() -> str:
     try:
         import notifications
         midnight = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp()
-        items = [i for i in notifications._fresh() if i["at"] >= midnight and notifications._is_chat(i["app"])]
+        items = [i for i in notifications._fresh()
+                 if i["at"] >= midnight and notifications._is_chat(i["app"])
+                 and not notifications._own_status(i.get("app", ""), i.get("summary", ""), i.get("body", ""))]
     except Exception:
         return ""
     if not items:

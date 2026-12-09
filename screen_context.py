@@ -202,10 +202,38 @@ def _browser_nearby() -> dict | None:
         return None
 
 
+_SONG_MEANING_RE = re.compile(
+    r"(?:\b(?:makna|arti|maksud|cerita|kisah|tentang)\b.*\b(?:lagu|lirik)\b|\b(?:lagu|lirik)\b.*\b(?:makna|arti|maksud|cerita|kisah|tentang)\b)",
+    re.IGNORECASE,
+)
+
+
 def summarize_current_page(question: str = "") -> str:
     """Summarise (or answer a question about) the web page / article the user has open in the browser:
     'ringkas halaman ini', 'artikel ini tentang apa', 'poin penting dari halaman ini'. question = what
     they want to know (empty = a short summary)."""
+    # Asking the meaning of the currently playing song works even when the player is minimized/in background
+    # and answers dynamically from live media.snapshot() instead of stale cached questions or unrelated active tabs.
+    if question and _SONG_MEANING_RE.search(question):
+        try:
+            import media
+            snap = media.snapshot()
+            song_title = (snap.get("title") or "").strip()
+            song_artist = (snap.get("artist") or "").strip()
+            if song_title:
+                import llm
+                by = f" oleh {song_artist}" if song_artist and song_artist.lower() not in song_title.lower() else ""
+                ans = llm.generate(
+                    f"Lagu yang sedang diputar: {song_title}{by}.\n"
+                    f"Permintaan user: {question}\n"
+                    f"Jelaskan secara singkat makna atau arti lagu tersebut dalam bahasa Indonesia yang enak didengar "
+                    f"(akan dibacakan), tanpa markdown, maksimal 80 kata.",
+                    max_tokens=450,
+                )
+                if ans and ans.strip():
+                    return ans.strip()
+        except Exception:
+            pass
     w = current()
     if not is_browser(w):
         w = _browser_nearby() or w     # "situs apa ini" said with the terminal in front: it was read out as a website

@@ -360,8 +360,10 @@ def test_commands_catalog_completeness_and_js_syntax():
     for kw in (
         "Digidaw, aktif", "Antigravity", "Claude Code", "aturan otomatis",
         "buat project", "buat gambar", "buat dokumen PDF", "kipas 50 persen",
-        "lampu keyboard", "langsung tutup semua aplikasi", "analisis keamanan",
-        "riset tentang", "salin teks di layar", "mulai dikte", "QR HUD HP",
+        "lampu keyboard", "buka menu keyboard", "cek kesehatan digidaw",
+        "mode gesture", "klik tombol", "langsung tutup semua aplikasi",
+        "analisis keamanan", "riset tentang", "salin teks di layar",
+        "mulai dikte", "QR HUD HP",
     ):
         assert kw in html, f"Missing '{kw}' in hud/commands.html"
 

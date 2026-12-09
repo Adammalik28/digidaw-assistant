@@ -680,6 +680,31 @@ def open_last_note() -> str:
 open_notes = open_last_note
 
 
+def close_notes_window() -> str:
+    """Close the Notes Manager window ('tutup catatan', 'keluar dari catatan'). Never deletes any note."""
+    import hud_server
+    import window_manager
+    if hud_server.close_notes():
+        return f"Pengelola catatan sudah ditutup, {T}."
+    notes = _notes()
+    names = {p.name for p in notes[:10]}
+    shown = [w for w in window_manager._windows() if any(n in w.get("title", "") for n in names)] if names else []
+    if shown:
+        for w in shown:
+            window_manager.close_window(w)
+        return f"Jendela catatan sudah ditutup, {T}."
+    return f"Pengelola catatan sedang tidak terbuka, {T}."
+
+
+def pause_listening(minutes: int = 0) -> str:
+    """Aktifkan mode senyap / jeda pendengaran Digidaw ('aktifkan mode senyap', 'mode senyap') sampai dipanggil 'Digidaw, aktif'."""
+    import core
+    inst = core.get_active()
+    if inst is not None:
+        return inst.pause(max(0, int(minutes or 0)))
+    return f"Siap, {T}, mode senyap aktif."
+
+
 def _remove_note(path: str) -> str:
     os.remove(path)
     return f"Catatan itu saya hapus, {T}."
@@ -1115,6 +1140,6 @@ def count_aloud(start: int = 1, end: int = 10) -> str:
 
 
 AI_TOOLS = [apps_open, count_aloud, small_talk, get_volume, get_brightness, brightness_step, dark_mode, disk_space, uptime, heavy_apps, close_heaviest, internet_speed, check_updates,
-            system_update, edit_action, stopwatch, list_notes, open_last_note, delete_last_note, days_until, what_i_can_do, show_commands, hide_commands, how_long_away, go_to_sleep, wake_up, sleep_summary, handle_emotion, check_deadlines, repeat_reply,
+            system_update, edit_action, stopwatch, list_notes, open_last_note, close_notes_window, delete_last_note, pause_listening, days_until, what_i_can_do, show_commands, hide_commands, how_long_away, go_to_sleep, wake_up, sleep_summary, handle_emotion, check_deadlines, repeat_reply,
             last_command, screen_record, clipboard_history, paste_previous, copy_screen_text, port_process, open_ports, service_control,
             explain_last_error]

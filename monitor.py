@@ -92,6 +92,12 @@ def check_bluetooth_trigger(announce, current_bt="AUTO", state: dict | None = No
     if now - st.get("last_offer", 0.0) < BT_OFFER_COOLDOWN:
         return False
     try:
+        import pc_control
+        if now - getattr(pc_control, "_bt_command_at", 0.0) < 25.0:
+            return False
+    except Exception:
+        pass
+    try:
         import habits
         import media
         import persona

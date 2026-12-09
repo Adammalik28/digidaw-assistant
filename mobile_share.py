@@ -110,7 +110,7 @@ def get_clipboard() -> str:
 
 def type_text(text: str) -> str:
     import system_control
-    return system_control.type_text(text[:5000])
+    return system_control._paste_text(text[:5000])
 
 
 # ───────────────────────────── files ─────────────────────────────

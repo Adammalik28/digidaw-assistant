@@ -71,6 +71,17 @@ MOBILE_SCREEN = False          # let the phone see the PC's screen and use it as
 HUD_AUTO_OPEN = True
 SHOW_HUD_HOTKEY = "ctrl+alt+h"   # bring the HUD window back from anywhere
 
+# ── Camera Gesture Mouse (OFF by default for privacy & E-core efficiency) ──
+GESTURE_HOTKEY = "ctrl+alt+g"          # global hotkey: toggle camera hand-gesture mouse on/off
+GESTURE_CURSOR_MODE = "absolute"       # absolute (active box -> full screen) | relative (trackpad style)
+GESTURE_SMOOTHING = 5                  # 1 (snappy) .. 10 (very smooth One-Euro Filter)
+GESTURE_SENSITIVITY = 10               # 5 .. 25 (x0.1 scale for relative cursor & scroll speed)
+GESTURE_ACTIVE_MARGIN = 16             # % horizontal margin of camera frame mapped to full screen width
+GESTURE_IDLE_OFF_MINUTES = 5           # auto-stop camera after this many minutes with no hand seen (0 = never)
+GESTURE_MEDIA_SHORTCUTS = True         # Peace/V hold = Play/Pause, 3-finger swipe = workspace, Shaka = volume
+GESTURE_FEEDBACK_SOUND = True          # subtle short tactile tick on pinch click / right-click / gesture action
+GESTURE_CAMERA_INDEX = 0               # /dev/video0
+
 # ── Folders ─────────────────────────────────────────────────────────
 PROJECT_DIR = ""               # your "focus" project folder (search, new folders, "buka project")
 PROJECT_EDITOR = "vscode"      # open the project with: vscode | explorer | terminal

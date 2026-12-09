@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pengaturan Keyboard Digidaw</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='16' width='52' height='32' rx='7' fill='%230e151f' stroke='%234ad4ff' stroke-width='4'/%3E%3Crect x='14' y='24' width='8' height='6' rx='1.5' fill='%23ff4d79'/%3E%3Crect x='25' y='24' width='8' height='6' rx='1.5' fill='%23ffbb33'/%3E%3Crect x='36' y='24' width='8' height='6' rx='1.5' fill='%2352e5a6'/%3E%3Crect x='47' y='24' width='5' height='6' rx='1.5' fill='%234ad4ff'/%3E%3Crect x='18' y='35' width='28' height='5' rx='2' fill='%234ad4ff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b12;
+    --panel: #0e151f;
+    --panel-2: #141e2b;
+    --panel-3: #1a2636;
+    --line: rgba(166, 205, 238, 0.12);
+    --line-strong: rgba(166, 205, 238, 0.28);
+    --cyan: #4ad4ff;
+    --cyan-soft: #a5e8ff;
+    --good: #52e5a6;
+    --warm: #ffb44f;
+    --bad: #ff6f6f;
+    --text: #ecf4fb;
+    --muted: #8fa1b2;
+    --font-display: 'Chakra Petch', 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --z0: #ff0044;
+    --z1: #ffaa00;
+    --z2: #00ff88;
+    --z3: #0088ff;
+    --kb-bright: 1;
+    --kb-speed: 3.2s;
+    --kb-effect-color: #00aaff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(circle at 20% 0%, rgba(74, 212, 255, 0.08), transparent 45%), var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 13.5px;
+    overflow: hidden;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  .page {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    padding: 16px 22px 18px;
+    gap: 14px;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-icon {
+    width: 38px; height: 38px; border-radius: 10px;
+    background: rgba(74, 212, 255, 0.1); border: 1px solid var(--cyan);
+    display: grid; place-items: center; color: var(--cyan);
+  }
+  .brand h1 { margin: 0; font: 700 18px/1.15 var(--font-display); letter-spacing: 0.05em; }
+  .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .head-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 14px; border-radius: 999px;
+    border: 1px solid var(--line-strong); background: var(--panel-2);
+    font: 700 12px var(--font-display); letter-spacing: 0.08em;
+    transition: all 0.16s ease;
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.on { border-color: rgba(82, 229, 166, 0.55); background: rgba(82, 229, 166, 0.12); color: var(--good); }
+  .pill.on .dot { background: var(--good); box-shadow: 0 0 10px var(--good); }
+  .pill.off { border-color: rgba(255, 111, 111, 0.45); color: var(--bad); }
+  .pill.off .dot { background: var(--bad); }
+  .btn {
+    padding: 7px 12px; border-radius: 9px;
+    border: 1px solid var(--line-strong); background: var(--panel-2);
+    font-size: 12px; font-weight: 600; color: var(--text);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .btn:hover { border-color: var(--cyan); background: var(--panel-3); }
+  .btn.primary { background: rgba(74, 212, 255, 0.16); border-color: var(--cyan); color: var(--cyan-soft); }
+  .btn.active { background: rgba(74, 212, 255, 0.22); border-color: var(--cyan); color: #fff; }
+
+  /* Main 2-column layout */
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.95fr);
+    gap: 14px;
+    min-height: 0;
+  }
+  .col {
+    display: flex; flex-direction: column; gap: 12px;
+    min-height: 0; overflow-y: auto; padding-right: 2px;
+    scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px 16px;
+  }
+  .card-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: 0 0 11px; font: 700 12.5px var(--font-display);
+    letter-spacing: 0.08em; text-transform: uppercase; color: var(--cyan-soft);
+  }
+  .card-title small { font: 500 11.5px var(--font-body); text-transform: none; letter-spacing: 0; color: var(--muted); }
+
+  /* Live 4-Zone Keyboard Visual */
+  .kb-stage {
+    position: relative;
+    padding: 16px 14px 14px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, #0b111a 0%, #070b11 100%);
+    border: 1px solid var(--line-strong);
+    overflow: hidden;
+  }
+  .kb-glow-backdrop {
+    position: absolute; inset: 0; opacity: calc(0.32 * var(--kb-bright));
+    pointer-events: none; transition: background 0.25s ease, opacity 0.2s ease;
+    background: linear-gradient(90deg, var(--z0) 0%, var(--z1) 34%, var(--z2) 67%, var(--z3) 100%);
+    filter: blur(26px);
+  }
+  .kb-stage.is-off .kb-glow-backdrop { opacity: 0; }
+  .kb-stage.mode-wave .kb-glow-backdrop {
+    background: linear-gradient(90deg, #ff0044, #ff9900, #ffee00, #00ff88, #00ccff, #7700ff, #ff00aa, #ff0044);
+    background-size: 260% 100%;
+    animation: kbWave var(--kb-speed) linear infinite;
+  }
+  .kb-stage.mode-wave.dir-ltr .kb-glow-backdrop { animation-direction: reverse; }
+  .kb-stage.mode-neon .kb-glow-backdrop { animation: kbNeon var(--kb-speed) linear infinite; }
+  .kb-stage.mode-breathing .kb-glow-backdrop {
+    background: var(--kb-effect-color);
+    animation: kbBreath var(--kb-speed) ease-in-out infinite;
+  }
+  .kb-stage.mode-shifting .kb-glow-backdrop,
+  .kb-stage.mode-meteor .kb-glow-backdrop {
+    background: linear-gradient(90deg, transparent 10%, var(--kb-effect-color) 50%, transparent 90%);
+    background-size: 220% 100%;
+    animation: kbWave var(--kb-speed) linear infinite;
+  }
+  .kb-stage.mode-shifting.dir-ltr .kb-glow-backdrop { animation-direction: reverse; }
+  .kb-stage.mode-zoom .kb-glow-backdrop {
+    background: radial-gradient(circle, var(--kb-effect-color) 0%, transparent 72%);
+    animation: kbBreath var(--kb-speed) ease-in-out infinite;
+  }
+  .kb-stage.mode-twinkling .kb-glow-backdrop {
+    background: var(--kb-effect-color);
+    animation: kbTwinkle var(--kb-speed) steps(4) infinite;
+  }
+  @keyframes kbWave { 0% { background-position: 0% 50%; } 100% { background-position: 260% 50%; } }
+  @keyframes kbBreath { 0%, 100% { opacity: calc(0.06 * var(--kb-bright)); } 50% { opacity: calc(0.45 * var(--kb-bright)); } }
+  @keyframes kbNeon {
+    0% { background: #ff0044; } 20% { background: #ffaa00; } 40% { background: #00ff66; }
+    60% { background: #00d0ff; } 80% { background: #9900ff; } 100% { background: #ff0044; }
+  }
+  @keyframes kbTwinkle { 0%, 100% { opacity: calc(0.14 * var(--kb-bright)); } 50% { opacity: calc(0.42 * var(--kb-bright)); } }
+
+  .kb-rows { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 5px; }
+  .kb-row { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; }
+  .key {
+    height: 26px; border-radius: 5px;
+    background: rgba(12, 18, 28, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: grid; place-items: center;
+    font: 600 9.5px var(--font-display); color: rgba(236, 244, 251, 0.82);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--kc, #4ad4ff) calc(45% * var(--kb-bright)), transparent),
+                inset 0 -2px 0 color-mix(in srgb, var(--kc, #4ad4ff) calc(85% * var(--kb-bright)), transparent);
+    cursor: pointer; user-select: none;
+    transition: box-shadow 0.2s, border-color 0.2s, transform 0.1s;
+  }
+  .key:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.35); }
+  .kb-stage.is-off .key {
+    box-shadow: none; color: rgba(143, 161, 178, 0.4);
+    border-color: rgba(255, 255, 255, 0.05);
+  }
+  .key.z0 { --kc: var(--z0); } .key.z1 { --kc: var(--z1); }
+  .key.z2 { --kc: var(--z2); } .key.z3 { --kc: var(--z3); }
+  .kb-stage.mode-breathing .key, .kb-stage.mode-shifting .key,
+  .kb-stage.mode-zoom .key, .kb-stage.mode-meteor .key,
+  .kb-stage.mode-twinkling .key { --kc: var(--kb-effect-color); }
+  .kb-stage.mode-wave .key.z0 { --kc: #ff2255; } .kb-stage.mode-wave .key.z1 { --kc: #ffbb00; }
+  .kb-stage.mode-wave .key.z2 { --kc: #00ee88; } .kb-stage.mode-wave .key.z3 { --kc: #0099ff; }
+  .kb-stage.mode-neon .key { --kc: #00e5ff; }
+  .key.w2 { grid-column: span 2; } .key.w3 { grid-column: span 3; } .key.w5 { grid-column: span 5; }
+
+  .kb-zone-labels {
+    position: relative; z-index: 2;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    margin-top: 9px; text-align: center;
+    font: 600 10.5px var(--font-display); letter-spacing: 0.06em; color: var(--muted);
+  }
+  .kb-zone-labels span { padding: 3px 0; border-radius: 6px; background: rgba(255,255,255,0.03); }
+
+  /* 4-Zone Pickers */
+  .zones-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .zone-box {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 9px 8px; border-radius: 11px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    transition: border-color 0.15s;
+  }
+  .zone-box.sel { border-color: var(--cyan); background: var(--panel-3); }
+  .zone-box label { font: 700 11px var(--font-display); color: var(--muted); letter-spacing: 0.05em; }
+  .zone-box input[type="color"] {
+    width: 100%; height: 34px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: transparent; padding: 2px; cursor: pointer;
+  }
+  .zone-hex { font: 600 11px var(--font-display); color: var(--text); opacity: 0.85; text-transform: uppercase; }
+
+  .swatches { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; align-items: center; }
+  .swatch {
+    width: 24px; height: 24px; border-radius: 7px;
+    border: 2px solid rgba(255,255,255,0.18); padding: 0;
+    transition: transform 0.12s, border-color 0.12s;
+  }
+  .swatch:hover { transform: scale(1.14); border-color: #fff; }
+  .sync-toggle {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--muted); cursor: pointer;
+  }
+
+  /* Sliders */
+  .slider-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 48px; align-items: center; gap: 12px; margin-top: 8px; }
+  .slider-row:first-child { margin-top: 0; }
+  .slider-row label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .slider-row output { text-align: right; font: 700 13px var(--font-display); color: var(--cyan-soft); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; }
+
+  /* Effects Grid */
+  .effects-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .fx-btn {
+    display: flex; flex-direction: column; gap: 2px; text-align: left;
+    padding: 9px 11px; border-radius: 10px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .fx-btn:hover { border-color: var(--line-strong); background: var(--panel-3); }
+  .fx-btn.on { border-color: var(--cyan); background: rgba(74, 212, 255, 0.14); }
+  .fx-btn b { font-size: 12.5px; color: var(--text); }
+  .fx-btn span { font-size: 11px; color: var(--muted); }
+
+  .fx-opts { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
+  .fx-opts[hidden] { display: none; }
+  .dir-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .dir-row span { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .dir-btns { display: flex; gap: 6px; }
+  .fx-color-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .fx-color-row span { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .fx-color-row input[type="color"] { width: 72px; height: 30px; border: 1px solid var(--line-strong); border-radius: 7px; background: transparent; padding: 2px; cursor: pointer; }
+
+  /* Presets */
+  .presets-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .preset-btn {
+    display: flex; flex-direction: column; gap: 6px; text-align: left;
+    padding: 9px 11px; border-radius: 10px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    transition: border-color 0.15s, transform 0.12s;
+  }
+  .preset-btn:hover { border-color: var(--cyan); transform: translateY(-1px); }
+  .preset-btn b { font-size: 12px; color: var(--text); }
+  .preset-bar { height: 6px; border-radius: 99px; width: 100%; }
+
+  .warn-banner {
+    padding: 10px 14px; border-radius: 10px;
+    border: 1px solid rgba(255, 180, 79, 0.5); background: rgba(255, 180, 79, 0.12);
+    color: var(--warm); font-size: 12.5px;
+  }
+  .warn-banner[hidden] { display: none; }
+  .toast {
+    position: fixed; right: 20px; bottom: 18px; z-index: 40;
+    padding: 9px 14px; border-radius: 10px;
+    background: var(--panel-3); border: 1px solid var(--cyan);
+    font-size: 12.5px; color: var(--text); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    opacity: 0; transform: translateY(8px); pointer-events: none; transition: all 0.2s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  @media (max-width: 860px) {
+    body { overflow: auto; }
+    .page { height: auto; min-height: 100vh; }
+    .main { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>
+        </svg>
+      </div>
+      <div>
+        <h1>PENGATURAN KEYBOARD RGB</h1>
+        <p id="subStatus">Acer Nitro 4-Zona · Sinkron langsung ke hardware</p>
+      </div>
+    </div>
+    <div class="head-right">
+      <button type="button" class="pill" id="powerPill"><i class="dot"></i><span id="powerText">—</span></button>
+      <button type="button" class="btn" id="refreshBtn" title="Baca ulang status dari hardware">Segarkan</button>
+      <button type="button" class="btn" id="closeBtn" title="Tutup jendela (Esc)">Tutup</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <!-- LEFT: Live Keyboard Preview, Brightness & 4-Zone Colour Control -->
+    <div class="col">
+      <div class="warn-banner" id="unavailWarn" hidden>
+        Akses tulis ke <code>acer-wmi/four_zoned_kb</code> tidak tersedia di perangkat ini.
+      </div>
+
+      <section class="card">
+        <div class="card-title">
+          Pratinjau 4 Zona Live
+          <small id="modeLabel">Memuat…</small>
+        </div>
+        <div class="kb-stage" id="kbStage">
+          <div class="kb-glow-backdrop"></div>
+          <div class="kb-rows" id="kbRows"></div>
+          <div class="kb-zone-labels">
+            <span>ZONA 1 · KIRI</span><span>ZONA 2 · TENGAH KIRI</span><span>ZONA 3 · TENGAH KANAN</span><span>ZONA 4 · KANAN</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          Kecerahan
+          <small>0% = mati · 100% = maksimal</small>
+        </div>
+        <div class="slider-row">
+          <label for="brightRange">Tingkat terang</label>
+          <input type="range" id="brightRange" min="0" max="100" step="5" value="100">
+          <output id="brightOut">100%</output>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          Warna 4 Zona Independen
+          <small>Ubah warna tiap zona atau seragamkan</small>
+        </div>
+        <div class="zones-grid" id="zonesGrid"></div>
+        <div class="swatches" id="swatches">
+          <label class="sync-toggle"><input type="checkbox" id="syncZones"> Seragamkan 4 zona</label>
+        </div>
+      </section>
+    </div>
+
+    <!-- RIGHT: 8 Effects + Speed/Direction + Quick Presets -->
+    <div class="col">
+      <section class="card">
+        <div class="card-title">
+          Mode &amp; Efek Animasi
+          <small>8 mode hardware</small>
+        </div>
+        <div class="effects-grid" id="effectsGrid"></div>
+        <div class="fx-opts" id="fxOpts" hidden>
+          <div class="slider-row" id="speedRow">
+            <label for="speedRange">Kecepatan</label>
+            <input type="range" id="speedRange" min="0" max="9" step="1" value="5">
+            <output id="speedOut">5</output>
+          </div>
+          <div class="dir-row" id="dirRow" hidden>
+            <span>Arah aliran</span>
+            <div class="dir-btns">
+              <button type="button" class="btn" id="dirRtl" data-dir="1">Kanan → Kiri</button>
+              <button type="button" class="btn" id="dirLtr" data-dir="2">Kiri → Kanan</button>
+            </div>
+          </div>
+          <div class="fx-color-row" id="fxColorRow" hidden>
+            <span>Warna efek</span>
+            <input type="color" id="fxColor" value="#00aaff" aria-label="Warna efek animasi">
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          Preset Cepat 1-Klik
+          <small>Langsung terapkan</small>
+        </div>
+        <div class="presets-grid" id="presetsGrid"></div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const TOKEN = "__DIGIDAW_TOKEN__";
+  const $ = (id) => document.getElementById(id);
+
+  const SWATCHES = [
+    ["#ff0000", "Merah"], ["#ff5500", "Oranye"], ["#ffdd00", "Kuning"], ["#00ff44", "Hijau"],
+    ["#00ffd0", "Toska"], ["#00ccff", "Cyan"], ["#0044ff", "Biru"], ["#8800ff", "Ungu"],
+    ["#ff1493", "Pink"], ["#ffcf86", "Putih Hangat"], ["#ffffff", "Putih"],
+  ];
+  const KB_LAYOUT = [
+    [["Esc",1,0],["F1",1,0],["F2",1,0],["F3",1,0],["F4",1,1],["F5",1,1],["F6",1,1],["F7",1,1],["F8",1,2],["F9",1,2],["F10",1,2],["F11",1,2],["F12",1,3],["Ins",1,3],["Del",1,3],["Pwr",1,3]],
+    [["`",1,0],["1",1,0],["2",1,0],["3",1,0],["4",1,1],["5",1,1],["6",1,1],["7",1,1],["8",1,2],["9",1,2],["0",1,2],["-",1,2],["=",1,3],["Bksp",2,3],["PgU",1,3]],
+    [["Tab",2,0],["Q",1,0],["W",1,0],["E",1,1],["R",1,1],["T",1,1],["Y",1,1],["U",1,2],["I",1,2],["O",1,2],["P",1,2],["[",1,3],["]",1,3],["\\",1,3],["PgD",1,3]],
+    [["Caps",2,0],["A",1,0],["S",1,0],["D",1,1],["F",1,1],["G",1,1],["H",1,1],["J",1,2],["K",1,2],["L",1,2],[";",1,2],["'",1,3],["Enter",2,3],["End",1,3]],
+    [["Shift",2,0],["Z",1,0],["X",1,0],["C",1,1],["V",1,1],["B",1,1],["N",1,2],["M",1,2],[",",1,2],[".",1,2],["/",1,3],["Shift",2,3],["↑",1,3],["Hom",1,3]],
+    [["Ctrl",1,0],["Fn",1,0],["Win",1,0],["Alt",1,0],["Spasi",5,1],["Alt",1,2],["Ctrl",1,2],["←",1,3],["↓",1,3],["→",1,3],["0",1,3],[".",1,3]],
+  ];
+
+  let state = null;
+  let activeZone = 0;
+  let sendTimer = 0;
+  let toastTimer = 0;
+  let pendingApplies = 0;
+  let lastLocalEditAt = 0;
+
+  function showToast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+  }
+
+  function buildKeyboardGrid() {
+    const wrap = $("kbRows");
+    wrap.textContent = "";
+    KB_LAYOUT.forEach((row) => {
+      const r = document.createElement("div");
+      r.className = "kb-row";
+      row.forEach(([label, span, zone]) => {
+        const k = document.createElement("div");
+        k.className = `key z${zone}${span > 1 ? " w" + span : ""}`;
+        k.textContent = label;
+        k.title = `Klik untuk memilih Zona ${zone + 1}`;
+        k.addEventListener("click", () => {
+          activeZone = zone;
+          highlightSelectedZone();
+          const inp = document.querySelector(`#zoneInput${zone}`);
+          if (inp) inp.focus();
+        });
+        r.appendChild(k);
+      });
+      wrap.appendChild(r);
+    });
+  }
+
+  function buildZones() {
+    const grid = $("zonesGrid");
+    grid.textContent = "";
+    const names = ["Zona 1", "Zona 2", "Zona 3", "Zona 4"];
+    names.forEach((nm, i) => {
+      const box = document.createElement("div");
+      box.className = "zone-box";
+      box.id = `zoneBox${i}`;
+      const lbl = document.createElement("label");
+      lbl.htmlFor = `zoneInput${i}`;
+      lbl.textContent = nm;
+      const inp = document.createElement("input");
+      inp.type = "color";
+      inp.id = `zoneInput${i}`;
+      inp.value = "#ffffff";
+      const hx = document.createElement("span");
+      hx.className = "zone-hex";
+      hx.id = `zoneHex${i}`;
+      hx.textContent = "#FFFFFF";
+      inp.addEventListener("input", () => {
+        activeZone = i;
+        if (!state) return;
+        const val = inp.value;
+        if ($("syncZones").checked) {
+          state.zones = [val, val, val, val];
+        } else {
+          state.zones[i] = val;
+        }
+        state.mode = 0;
+        state.on = true;
+        if (state.brightness === 0) state.brightness = 100;
+        renderState(state);
+        scheduleApply({ mode: 0, zones: state.zones, brightness: state.brightness });
+      });
+      box.addEventListener("click", () => { activeZone = i; highlightSelectedZone(); });
+      box.append(lbl, inp, hx);
+      grid.appendChild(box);
+    });
+
+    const sw = $("swatches");
+    const syncEl = sw.querySelector(".sync-toggle");
+    SWATCHES.forEach(([hex, label]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "swatch";
+      b.style.background = hex;
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", () => {
+        if (!state) return;
+        const spec = currentSpec();
+        if (state.mode > 0 && spec && spec.has_color) {
+          state.effect_color = hex;
+          state.on = true;
+          if (state.brightness === 0) state.brightness = 100;
+          renderState(state);
+          applyNow({ mode: state.mode, speed: state.speed, brightness: state.brightness, direction: state.direction, color: hex });
+        } else {
+          if ($("syncZones").checked) state.zones = [hex, hex, hex, hex];
+          else state.zones[activeZone] = hex;
+          state.mode = 0;
+          state.on = true;
+          if (state.brightness === 0) state.brightness = 100;
+          renderState(state);
+          applyNow({ mode: 0, zones: state.zones, brightness: state.brightness });
+        }
+      });
+      sw.insertBefore(b, syncEl);
+    });
+  }
+
+  function highlightSelectedZone() {
+    for (let i = 0; i < 4; i++) {
+      const box = $(`zoneBox${i}`);
+      if (box) box.classList.toggle("sel", i === activeZone);
+    }
+  }
+
+  function currentSpec() {
+    if (!state || !Array.isArray(state.effects)) return null;
+    return state.effects.find((e) => e.id === state.mode) || state.effects[0];
+  }
+
+  function buildEffectsAndPresets(s) {
+    const eg = $("effectsGrid");
+    if (!eg.childElementCount && Array.isArray(s.effects)) {
+      s.effects.forEach((fx) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "fx-btn";
+        b.dataset.mode = String(fx.id);
+        const title = document.createElement("b"); title.textContent = fx.name;
+        const desc = document.createElement("span"); desc.textContent = fx.desc;
+        b.append(title, desc);
+        b.addEventListener("click", () => {
+          if (!state) return;
+          state.mode = fx.id;
+          state.on = true;
+          if (state.brightness === 0) state.brightness = 100;
+          renderState(state);
+          if (fx.id === 0) {
+            applyNow({ mode: 0, zones: state.zones, brightness: state.brightness });
+          } else {
+            applyNow({ mode: fx.id, speed: state.speed, brightness: state.brightness, direction: state.direction, color: state.effect_color });
+          }
+        });
+        eg.appendChild(b);
+      });
+    }
+    const pg = $("presetsGrid");
+    if (!pg.childElementCount && Array.isArray(s.presets)) {
+      s.presets.forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "preset-btn";
+        const nm = document.createElement("b"); nm.textContent = p.name;
+        const bar = document.createElement("div"); bar.className = "preset-bar";
+        const cols = p.preview || ["#4ad4ff", "#4ad4ff"];
+        bar.style.background = `linear-gradient(90deg, ${cols.join(", ")})`;
+        b.append(nm, bar);
+        b.addEventListener("click", () => applyNow({ preset: p.id }));
+        pg.appendChild(b);
+      });
+    }
+  }
+
+  function renderState(s) {
+    if (!s) return;
+    state = { ...s, zones: [...(s.zones || ["#ffffff", "#ffffff", "#ffffff", "#ffffff"])] };
+    buildEffectsAndPresets(state);
+    $("unavailWarn").hidden = !!state.available;
+
+    const pill = $("powerPill");
+    pill.className = `pill ${state.on ? "on" : "off"}`;
+    $("powerText").textContent = state.on ? "MENYALA" : "MATI";
+
+    const root = document.documentElement.style;
+    state.zones.forEach((hx, i) => {
+      root.setProperty(`--z${i}`, hx);
+      const inp = $(`zoneInput${i}`);
+      const lbl = $(`zoneHex${i}`);
+      if (inp && inp.value.toLowerCase() !== hx.toLowerCase()) inp.value = hx;
+      if (lbl) lbl.textContent = hx.toUpperCase();
+    });
+    const brightRatio = state.on ? Math.max(0.12, (state.brightness || 0) / 100) : 0;
+    root.setProperty("--kb-bright", String(brightRatio));
+    root.setProperty("--kb-effect-color", state.effect_color || "#00aaff");
+    const spd = state.speed ?? 5;
+    const spdSec = Math.max(0.7, 5.2 - spd * 0.48);
+    root.setProperty("--kb-speed", `${spdSec.toFixed(2)}s`);
+
+    const spec = currentSpec();
+    const stage = $("kbStage");
+    stage.className = `kb-stage${state.on ? "" : " is-off"}${spec ? " mode-" + spec.key : ""}${state.direction === 2 ? " dir-ltr" : ""}`;
+    $("modeLabel").textContent = state.on ? `${spec ? spec.name : "Statis"} · ${state.brightness}%` : "Mati";
+
+    $("brightRange").value = String(state.brightness || 0);
+    $("brightOut").textContent = `${state.brightness || 0}%`;
+
+    document.querySelectorAll(".fx-btn").forEach((b) => {
+      b.classList.toggle("on", state.on && Number(b.dataset.mode) === state.mode);
+    });
+
+    const showOpts = spec && (spec.has_speed || spec.has_dir || spec.has_color);
+    $("fxOpts").hidden = !showOpts;
+    if (spec) {
+      $("speedRow").hidden = !spec.has_speed;
+      $("speedRange").value = String(state.speed ?? 5);
+      $("speedOut").textContent = String(state.speed ?? 5);
+      $("dirRow").hidden = !spec.has_dir;
+      $("dirRtl").classList.toggle("active", state.direction !== 2);
+      $("dirLtr").classList.toggle("active", state.direction === 2);
+      $("fxColorRow").hidden = !spec.has_color;
+      if ($("fxColor").value.toLowerCase() !== (state.effect_color || "#00aaff").toLowerCase()) {
+        $("fxColor").value = state.effect_color || "#00aaff";
+      }
+    }
+    highlightSelectedZone();
+  }
+
+  async function applyNow(payload) {
+    clearTimeout(sendTimer);
+    sendTimer = 0;
+    pendingApplies += 1;
+    lastLocalEditAt = Date.now();
+    try {
+      const r = await fetch("/api/keyboard-light", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.state && pendingApplies <= 1 && !sendTimer) renderState(d.state);
+      if (d.error) showToast(d.error);
+      else if (d.message && (payload.preset || "power" in payload)) showToast(d.message);
+    } catch (e) {
+      showToast("Gagal terhubung ke Digidaw.");
+    } finally {
+      pendingApplies = Math.max(0, pendingApplies - 1);
+    }
+  }
+
+  function scheduleApply(payload) {
+    lastLocalEditAt = Date.now();
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(() => { sendTimer = 0; applyNow(payload); }, 65);
+  }
+
+  async function loadState() {
+    try {
+      const r = await fetch(`/api/keyboard-light?token=${encodeURIComponent(TOKEN)}`);
+      if (r.ok) renderState(await r.json());
+    } catch (e) { /* offline */ }
+  }
+
+  // Event bindings
+  $("powerPill").addEventListener("click", () => {
+    if (!state) return;
+    applyNow({ power: !state.on });
+  });
+  $("refreshBtn").addEventListener("click", () => { loadState(); showToast("Status disegarkan."); });
+  $("closeBtn").addEventListener("click", () => window.close());
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.close(); });
+
+  $("brightRange").addEventListener("input", () => {
+    if (!state) return;
+    const v = Number($("brightRange").value);
+    state.brightness = v;
+    state.on = v > 0;
+    renderState(state);
+    if (v === 0) scheduleApply({ power: false });
+    else if (state.mode === 0) scheduleApply({ mode: 0, zones: state.zones, brightness: v });
+    else scheduleApply({ mode: state.mode, speed: state.speed, brightness: v, direction: state.direction, color: state.effect_color });
+  });
+
+  $("speedRange").addEventListener("input", () => {
+    if (!state || state.mode === 0) return;
+    const v = Number($("speedRange").value);
+    state.speed = v;
+    renderState(state);
+    scheduleApply({ mode: state.mode, speed: v, brightness: state.brightness || 100, direction: state.direction, color: state.effect_color });
+  });
+
+  [$("dirRtl"), $("dirLtr")].forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!state) return;
+      const d = Number(btn.dataset.dir);
+      state.direction = d;
+      renderState(state);
+      applyNow({ mode: state.mode, speed: state.speed, brightness: state.brightness || 100, direction: d, color: state.effect_color });
+    });
+  });
+
+  $("fxColor").addEventListener("input", () => {
+    if (!state || state.mode === 0) return;
+    const hex = $("fxColor").value;
+    state.effect_color = hex;
+    renderState(state);
+    scheduleApply({ mode: state.mode, speed: state.speed, brightness: state.brightness || 100, direction: state.direction, color: hex });
+  });
+
+  // Live SSE sync when keyboard lighting changes via voice commands
+  try {
+    const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg && msg.type === "keyboard_light") {
+          if (pendingApplies === 0 && !sendTimer && (Date.now() - lastLocalEditAt) > 250) renderState(msg);
+        }
+      } catch (e) { /* ignore */ }
+    };
+  } catch (e) { /* no SSE */ }
+
+  buildKeyboardGrid();
+  buildZones();
+  loadState();
+})();
+</script>
+</body>
+</html>

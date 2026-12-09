@@ -38,7 +38,8 @@ BRANDS = {"firefox": "Firefox", "chrome": "Chrome", "google chrome": "Google Chr
           "thunar": "File manager", "whatsie": "WhatsApp", "wasistlos": "WhatsApp Bisnis", "whatsapp bisnis": "WhatsApp Bisnis", "file manager": "File manager", "discord": "Discord", "telegram": "Telegram", "vscode": "VS Code", "code": "VS Code",
           "netflix": "Netflix", "shopee": "Shopee", "tokopedia": "Tokopedia", "chatgpt": "ChatGPT",
           "gemini": "Gemini", "claude": "Claude", "brave": "Brave", "edge": "Edge", "waydroid": "Waydroid",
-          "steam": "Steam", "obs": "OBS", "vlc": "VLC", "gimp": "GIMP", "libreoffice": "LibreOffice"}
+          "steam": "Steam", "obs": "OBS", "vlc": "VLC", "gimp": "GIMP", "libreoffice": "LibreOffice",
+          "bluetooth": "Bluetooth", "blueman-manager": "Bluetooth"}
 
 _state = {"replies": 0, "last_title": -99, "last_offer": -99, "last_at": 0.0, "last": "", "recent": collections.deque(maxlen=RECENT),
           "unclear_at": 0.0, "raw": "", "raw_at": 0.0, "remark_at": 0.0, "late_day": "", "songs_day": "", "songs": {}, "colours": [], "closed": {},
@@ -215,9 +216,11 @@ def _open(m):  # noqa: D401 — small rewrite helpers below: regex match -> sent
 def _closed(m):
     names = [brand(n) for n in re.split(r",\s*", m[1]) if "crashpad" not in n and "helper" not in n.lower()]
     x = " dan ".join(dict.fromkeys(names)) or brand(m[1])
-    if x.lower().startswith("semua "):
+    if re.fullmatch(r"semua(?: aplikasi| jendela(?: aplikasi)?)?", x.lower().strip()):
         return _pick(["semua aplikasi yang terbuka sudah saya tutup.", "beres, semua aplikasi sudah ditutup.",
                       "semua jendela aplikasi sudah tertutup.", "sudah, semua aplikasi saya tutup."])
+    if x.lower().startswith("semua "):
+        return _pick(["{x} sudah saya tutup.", "{x} sudah ditutup.", "beres, {x} ditutup."], x=x)
     return _pick(["{x} sudah saya tutup.", "{x} sudah tertutup.", "beres, {x} ditutup.", "{x} sudah ditutup.", "{x} saya tutupkan.",
                   "selesai, {x} sudah tertutup.", "jendela {x} sudah saya tutup.", "sudah, {x} saya tutup.", "{x} sudah tidak terbuka lagi."], x=x)
 
@@ -735,6 +738,11 @@ REWRITES = [(re.compile(p + rf",? ?(?:{re.escape(T)})?[.?]?$", re.IGNORECASE), f
      lambda m: _pick(["sudah tersambung ke Wi-Fi {x}.", "sip, nyambung ke {x}.", "oke, sudah konek ke Wi-Fi {x}.",
                       "berhasil terhubung ke {x}."], x=m[1])),
     (r"^Sudah diklik", lambda m: _pick(["sudah diklik.", "beres, sudah saya klik.", "oke, diklik.", "sip, sudah diklik."])),
+    (r"^Oke, saya klik yang itu", lambda m: _pick(["oke, saya klik yang itu.", "siap, saya klik yang itu."])),
+    (r"^Oke, saya klik", lambda m: _pick(["oke, saya klik.", "siap, saya klik.", "sebentar, saya klik."])),
+    (r"^Layar penuh(?: YouTube)? diubah", lambda m: _pick(["layar penuh diubah.", "oke, layar penuh.", "sudah layar penuh."])),
+    (r"^Mode gestur tangan aktif \((absolut|relatif)\)", lambda m: _pick(["mode gestur {x} aktif.", "siap, mode gestur {x} nyala.", "mouse tangan mode {x} aktif."], x=m[1])),
+    (r"^Mode gestur dimatikan", lambda m: _pick(["mode gestur dimatikan.", "kamera gestur sudah mati.", "oke, mode gestur mati."])),
     (r"^Pindah ke workspace kosong", lambda m: _pick(["masuk ke workspace kosong.", "sudah di ruang kosong.", "oke, ini workspace kosong.",
                                                       "pindah ke workspace kosong, silakan."])),
     (r"^Anda sudah di workspace (\d+)", lambda m: _pick(["kita memang sudah di workspace {n}.", "sekarang sudah di workspace {n} kok.",
@@ -810,7 +818,7 @@ ROBOTIC_LEADS = re.compile(r"^(?:Tentu(?: saja)?[,!.]\s*|Baiklah[,!.]\s*|Berikut
 # orders in a row doesn't want five sentences back (16:51 on 16 Nov: timer, pengingat, HUD, terminal, bluetooth, each answered in full).
 TERSE = {
     _open: lambda m: ["oke, {x}.", "{x} siap.", "{x} terbuka.", "ini {x}.", "{x} sudah siap."],
-    _closed: lambda m: ["semua aplikasi ditutup.", "oke, semua ditutup."] if (m and str(m[1]).lower().startswith("semua ")) else ["{x} ditutup.", "oke, {x} ditutup.", "{x} tertutup."],
+    _closed: lambda m: ["semua aplikasi ditutup.", "oke, semua ditutup."] if (m and re.fullmatch(r"semua(?: aplikasi| jendela(?: aplikasi)?)?", str(m[1]).lower().strip())) else ["{x} ditutup.", "oke, {x} ditutup.", "{x} tertutup."],
     _workspace: lambda m: ["workspace {n}.", "oke, workspace {n}.", "ke workspace {n}."],
     _volume: lambda m: ["volume {n} persen.", "suara {n} persen.", "volume jadi {n}."],
     _brightness: lambda m: ["layar {n} persen.", "kecerahan {n} persen.", "terang {n} persen."],
@@ -1569,7 +1577,9 @@ def warm_phrases() -> list[str]:
                 f"Kipas kembali otomatis, {T}.", f"Alarm dimatikan, {T}.",
                 f"Sudah saya catat, {T}.", f"Belum ada catatan, {T}.",
                 f"Semua teks disalin, {T}.", f"Disalin, {T}.", f"Ditempel, {T}.", f"Disimpan, {T}.",
-                f"Buka apa, {T}?", f"Cari apa, {T}?", f"Putar lagu apa, {T}?", f"Pindah ke mana, {T}?", f"Acaranya apa, {T}?"]
+                f"Sudah diklik, {T}.", "Oke, saya klik.", "Oke, saya klik yang itu.", f"Layar penuh diubah, {T}.",
+                f"Mode gestur tangan aktif (absolut), {T}.", f"Mode gestur tangan aktif (relatif), {T}.", f"Mode gestur dimatikan, {T}.",
+                f"Buka apa, {T}?", f"Cari apa, {T}?", f"Putar lagu apa, {T}?", f"Pindah ke mana, {T}?", f"Acaranya apa, {T}?", f"Klik tombol apa, {T}?"]
     replies += [f"Kipas saya atur ke {n} persen, {T}." for n in (0, 5, 10, 20, 30, 40, 50, 60, 80, 100)]
     try:                                 # the lamp: the colours and moods said most (half of them weren't cached)
         import smarthome

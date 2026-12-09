@@ -173,9 +173,9 @@ _job_stopped_now: list[bool] = []                      # this command stopped a 
 SCREEN_TOOLS = {"open_application", "open_many", "open_website", "open_folder", "open_file", "open_generated", "open_last_screenshot", "close_last_screenshot",
                 "close_application", "close_many", "close_all_apps", "close_tab", "close_current_tab", "switch_tab",
                 "focus_window", "window_action", "switch_workspace", "move_to_workspace", "navigate", "google_search",
-                "search_youtube", "play_youtube", "play_favourite", "play_spotify", "type_text", "press_keys", "show_hud", "hide_hud",
-                "lock_workstation", "click_here", "run_protocol", "open_script_manager", "run_script", "close_script_window", "open_agenda_page", "close_agenda_page", "sound_settings", "open_setup_settings",
-                "side_by_side", "place_window", "swap_windows", "tidy_windows", "focus_previous", "open_on_workspace", "move_all_to_workspace",
+                "search_youtube", "search_site", "play_youtube", "play_favourite", "play_spotify", "type_text", "press_keys", "show_hud", "hide_hud",
+                "lock_workstation", "click_here", "run_protocol", "open_script_manager", "run_script", "close_script_window", "open_agenda_page", "close_agenda_page", "close_notes_window", "sound_settings", "open_setup_settings",
+                "side_by_side", "place_window", "swap_windows", "tidy_windows", "focus_previous", "open_on_workspace", "play_music_on_workspace", "move_all_to_workspace",
                 "close_others", "open_terminal_in", "restore_workspace_session"}
 # tools that start work in the background: no open "follow-up" window afterwards, so a stray word
 # ("Star") isn't taken as a second image / file / scan
@@ -184,7 +184,14 @@ BACKGROUND_TOOLS = {"research_web", "browse_web", "news_details", "train_my_call
 
 
 def started_background_job() -> bool:
-    return any(t in BACKGROUND_TOOLS for t in _tools_used)
+    for t in _tools_used:
+        if t == "click_on_screen":
+            # Instant local clicks finish synchronously; only treat as background if Vision thread is actually running
+            if screen_agent.running():
+                return True
+        elif t in BACKGROUND_TOOLS:
+            return True
+    return False
 
 
 DROPPED_TOOLS: list[str] = []     # tools Gemini couldn't read (left out instead of breaking every request)
@@ -272,12 +279,14 @@ def forget_correction(word: str) -> str:
 
 import agent_monitor
 import automations
+import gesture_mouse
+import self_health
 import setup_manager
 import workspace_sessions
 
 ALL_SKILLS = (everyday.AI_TOOLS + web_agent.AI_TOOLS + morning_report.AI_TOOLS + quick_facts.AI_TOOLS + sysadmin.AI_TOOLS + name_spotter.AI_TOOLS + sc.AI_TOOLS + media.AI_TOOLS + window_manager.AI_TOOLS + ai_skills.AI_TOOLS
               + protocols.AI_TOOLS + hud_server.AI_TOOLS + project_builder.AI_TOOLS + security_scan.AI_TOOLS + antigravity_analysis.AI_TOOLS + screen_context.AI_TOOLS + generator.AI_TOOLS + alarms.AI_TOOLS + agenda.AI_TOOLS + mobile_server.AI_TOOLS + gcal_sync.AI_TOOLS + notifications.AI_TOOLS + weather.AI_TOOLS + smarthome.AI_TOOLS + home_auto.AI_TOOLS + watchers.AI_TOOLS + daily.AI_TOOLS + whatsapp.AI_TOOLS + metrics.AI_TOOLS + pc_control.AI_TOOLS + file_tools.AI_TOOLS + screen_agent.AI_TOOLS + mind.AI_TOOLS + undo.AI_TOOLS + assist.AI_TOOLS + keyboard_light.AI_TOOLS
-              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS + setup_manager.AI_TOOLS
+              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS + setup_manager.AI_TOOLS + gesture_mouse.AI_TOOLS + self_health.AI_TOOLS
               + [ai_status, learned_habits, forget_correction, say])
 def _usable(fn) -> bool:
     """Gemini must be able to build a schema from the function signature; one bad tool would make every
@@ -447,20 +456,21 @@ _GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
      {"file_tools", "rag_skills"},
      {"open_folder", "create_folder", "find_files", "open_file", "delete_file", "open_project", "project_location",
       "empty_recycle_bin", "recycle_bin_status", "clean_temp_files", "system_cleanup", "list_notes",
-      "open_last_note", "delete_last_note", "append_to_last_note", "read_last_note", "get_clipboard",
+      "open_last_note", "close_notes_window", "delete_last_note", "append_to_last_note", "read_last_note", "get_clipboard",
       "set_clipboard", "clipboard_history", "paste_previous", "type_text", "press_keys", "start_dictation"}),
-    (re.compile(r"\b(?:buka|tutup|close|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
-                r"aturan|otomasi|protokol|protocol|rutinitas|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
+    (re.compile(r"\b(?:buka|tutup|close|keluar|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
+                r"aturan|otomasi|protokol|protocol|rutinitas|mode senyap|senyap|diam|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
                 r"kipas|fan|daya|power|audio|speaker|mikrofon|mic|skrip|script|dnd|jangan ganggu|notif|"
                 r"terminal|perintah|command|bagi layar|berdampingan|rapikan|susun|gelap|terang|dark)\b", re.I),
      {"window_manager_linux", "workspace_sessions", "pc_control", "hud_server", "protocols", "automations",
       "setup_manager", "mobile_server"},
      {"open_many", "close_many", "close_all_apps", "list_running_apps", "apps_open", "heavy_apps",
-      "close_heaviest", "dark_mode", "edit_action", "show_commands", "hide_commands", "run_command"}),
+      "close_heaviest", "dark_mode", "edit_action", "show_commands", "hide_commands", "pause_listening",
+      "close_notes_window", "search_site", "run_command"}),
     (re.compile(r"\b(?:musik|lagu|video|youtube|spotify|putar|setel|mainkan|play|pause|jeda|next|skip|ulang|"
                 r"playlist|favorit|kesukaan|suka lagu|volume|suara|keras|kecil|bisu|mute|alarm lagu|sleep timer)\b", re.I),
      {"media", "alarm_sounds"},
-     {"search_youtube", "play_spotify", "volume_up", "volume_down", "volume_mute", "get_volume", "app_volume", "sleep_timer"}),
+     {"search_youtube", "search_site", "play_music_on_workspace", "play_spotify", "volume_up", "volume_down", "volume_mute", "get_volume", "app_volume", "sleep_timer"}),
     (re.compile(r"\b(?:alarm|timer|ingatkan|ingetin|pengingat|reminder|agenda|acara|jadwal|kuliah|kelas|matkul|"
                 r"kalender|calendar|gcal|tidur|bangun|pergi|pulang|berangkat|pamit|cuaca|hujan|prakiraan|matahari|"
                 r"pantau|awasi|kabari|rekap|rangkuman hari|screen time|deadline|tenggat|capek|sedih|stres|bosan|"
@@ -472,14 +482,14 @@ _GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
                 r"backlight|baterai|batre|ram|cpu|gpu|vga|rtx|vram|suhu|panas|disk|penyimpanan|uptime|kecepatan internet|"
                 r"speedtest|kecerahan|brightness|matikan|shutdown|restart|reboot|kunci|lock|sleep|log ?out|log ?off)\b", re.I),
      {"smarthome", "home_auto", "keyboard_light"},
-     {"get_battery", "get_ram", "get_cpu", "get_gpu", "get_temperature", "get_network_info", "disk_space",
+     {"open_keyboard_settings", "close_keyboard_settings", "get_battery", "get_ram", "get_cpu", "get_gpu", "get_temperature", "get_network_info", "disk_space",
       "uptime", "internet_speed", "brightness_step", "get_brightness", "power_mode", "fan_speed",
       "lock_workstation", "unlock_screen", "shutdown_pc", "restart_pc", "sleep_pc", "log_off", "cancel_shutdown"}),
     (re.compile(r"\b(?:project|proyek|buatkan|bikin|generate|gambar|logo|poster|wallpaper|presentasi|slide|excel|word|"
                 r"agen|agent|antigravity|agy|claude|codex|aider|git|diubah|sudo|root|update|perbarui|paket|pacman|aur|"
                 r"keamanan|security|scan|pindai|virus|malware|diagnos|analisis sistem|port|service|servis|systemctl|"
-                r"error|kode|coding|program|skrip|terminal)\b", re.I),
-     {"project_builder", "agent_monitor", "sysadmin", "security_scan", "antigravity_analysis", "diagnostics", "generator"},
+                r"error|galat|crash|masalah|kesehatan|sehat|pulihkan|sembuhkan|kode|coding|program|skrip|terminal)\b", re.I),
+     {"project_builder", "agent_monitor", "sysadmin", "security_scan", "antigravity_analysis", "diagnostics", "self_health", "generator"},
      {"run_command", "port_process", "open_ports", "service_control", "explain_last_error", "check_updates",
       "system_update", "open_terminal_in", "open_project", "project_location"}),
     (re.compile(r"\b(?:pesan|chat|notif|notifikasi|whatsapp|wa\b|telegram|email|surel|balas|bales|kirim|telepon|panggilan|"
@@ -974,7 +984,8 @@ ASKING_RE = re.compile(r"\b(?:apa|apakah|siapa|berapa|kapan|bagaimana|gimana|man
 GEMINI_SKILL_RE = re.compile(
     r"\b(?:layar|screen|lihat ini|baca ini|apa ini|error (?:apa|ini)|dokumen|file ini|pdf|halaman ini|artikel ini|"
     r"(?:rangkum(?:kan)?|ringkas(?:kan)?)(?! (?:semua |isi )?(?:pesan|chat|obrolan|percakapan|notif|notifikasi)\b)|"
-    r"terjemahkan|teks yang (?:saya |aku )?(?:blok|pilih|sorot)|project|proyek|gambar|logo|poster|"
+    r"terjemahkan|teks yang (?:saya |aku )?(?:blok|pilih|sorot)|project|proyek|"
+    r"gambar(?!\s+(?:jika|kalau|kalo|bila|apabila|begitu|saat|ketika)\b)|logo|poster|"
     r"wallpaper|presentasi|excel|word|protokol|protocol|scan|pindai|keamanan (?:laptop|komputer|pc|sistem)|"
     r"(?:cek|ada|scan|pindai) virus|malware|diagnos|briefing|"
     r"clipboard|perintah terminal|jalankan perintah)\b")
@@ -1052,7 +1063,8 @@ def ask_online_ai(reason: str) -> str:
 
 MULTI_ACTION_RE = re.compile(r"(?:^|\b(?:dan|lalu|terus|kemudian|habis itu|setelah itu|sambil)\s+|,\s*)"
                              r"(?:buka|tutup|putar|putarkan|ketik|ketikkan|cari|carikan|catat|tulis|kirim|setel|"
-                             r"atur|matikan|nyalakan|pindah|pindahkan|simpan|ingatkan)\b")
+                             r"atur|matikan|nyalakan|pindah|pindahkan|simpan|ingatkan|"
+                             r"besarkan|perbesar|kecilkan|perkecil|maksimalkan|lanjutkan|jeda|pause|klik)\b")
 
 
 TWO_SETTINGS_RE = re.compile(r"\b(?:volume|suara|kecerahan|lampu|layar)\b.*\b(?:dan|lalu|terus|sambil)\b.*"
@@ -1068,6 +1080,8 @@ GEMINI_ONLY_REASONS = ("beberapa perintah sekaligus", "pertanyaan panjang")
 def gemini_reason(text: str) -> str:
     """Why this request may need the online AI ('' = nothing suggests it). Instant keyword check."""
     cmd = _normalize(text)
+    if len(MULTI_ACTION_RE.findall(cmd)) >= 2 or TWO_SETTINGS_RE.search(cmd):
+        return "beberapa perintah sekaligus"
     if ONLINE_TOPIC_RE.search(cmd):
         return "butuh internet"
     if GEMINI_SKILL_RE.search(cmd):
@@ -1076,8 +1090,6 @@ def gemini_reason(text: str) -> str:
         return "data terbaru"   # "siapa juara liga sekarang" — but "jam berapa sekarang" is local
     if COMPLEX_RE.search(cmd):
         return "pertanyaan kompleks"
-    if len(MULTI_ACTION_RE.findall(cmd)) >= 2 or TWO_SETTINGS_RE.search(cmd):
-        return "beberapa perintah sekaligus"
     words = len(cmd.split())
     if words > 30 or (words > 14 and len(ASKING_RE.findall(cmd)) >= 3):
         return "pertanyaan panjang"   # several questions in one go
@@ -1954,8 +1966,23 @@ def _flagged_delete():
     return ("delete_file", {"path": path}) if path else None
 
 
+_LOFI_STT_RE = re.compile(r"\b(?:lovy|lovi|lovie|loffi|lufi|lo fi)\b", re.IGNORECASE)
+_LUFFY_LOFI_RE = re.compile(r"\bluffy\b", re.IGNORECASE)
+_ANIME_HINT_RE = re.compile(r"\b(?:one piece|anime|ost|opening|ending|zoro|nami|sanji|bajak laut|pirate)\b", re.IGNORECASE)
+_LOFI_CONTEXT_RE = re.compile(r"\b(?:musik|music|santai|belajar|fokus|tidur|kerja|chill|relax|beats?|hip ?hop|jazz|malam|hujan|study)\b", re.IGNORECASE)
+
+
+def _normalize_music_query(query: str) -> str:
+    """Fix frequent Google Indonesian STT mishearings of 'lofi' ('lovy', 'lufi', 'musik santai Luffy')."""
+    q = _LOFI_STT_RE.sub("lofi", query)
+    if _LUFFY_LOFI_RE.search(q) and not _ANIME_HINT_RE.search(q):
+        if _LOFI_CONTEXT_RE.search(q) or q.strip().lower() in ("luffy", "musik luffy"):
+            q = _LUFFY_LOFI_RE.sub("lofi", q)
+    return re.sub(r"\s+", " ", q).strip()
+
+
 def _play(query: str, mix: bool = False):
-    query = query.strip()
+    query = _normalize_music_query(query.strip())
     if ALARM_WORDS.search(query):
         return None   # "setel alarm jam ..." is an alarm, not a song
     if not query or set(query.split()) & VAGUE_WORDS:
@@ -2109,6 +2136,12 @@ def _focus_known(target: str, raw_fallback: bool = True):
     target = re.sub(r"^(?:jendela|aplikasi|app) ", "", target.strip())
     try:
         import window_manager
+        low_t = target.lower().strip()
+        if (hasattr(window_manager, "MUSIC_WORDS") and window_manager.MUSIC_WORDS.fullmatch(low_t)) or (
+            hasattr(window_manager, "HUD_WORDS") and window_manager.HUD_WORDS.fullmatch(low_t)
+        ):
+            if getattr(window_manager, "_window_by_word", lambda _: None)(low_t):
+                return "focus_window", {"name": low_t}
         if hasattr(window_manager, "parse_window_qualifier"):
             base, q = window_manager.parse_window_qualifier(target)
             if (q.get("workspace") or q.get("active") or q.get("all") or q.get("index") is not None) and base:
@@ -2125,7 +2158,7 @@ def _focus_known(target: str, raw_fallback: bool = True):
         return found
     try:
         import window_manager
-        if window_manager.find_app(target):
+        if window_manager.find_app(target) or getattr(window_manager, "find_minimized_app", lambda _: None)(target):
             return "focus_window", {"name": target}   # "pindah ke WhatsApp" with WhatSie open, "pindah ke terminal" with kitty
     except (AttributeError, OSError):                 # (Windows: no such lookup)
         pass
@@ -2209,7 +2242,7 @@ def _answer_pick(cmd: str) -> str | None:
 
 
 # WORKSPACE & WS_NUM are imported from route_constants.py (single source of truth shared with routes.py)
-WS_GLUED = re.compile(r"\b(words?|world|works?|work|quotes|chords?|towers?|powers?|for|kurs|kursus|course|kers) ?ps(\d{1,2})\b")   # "word ps4" / "chord ps3" -> "word ps 4"
+WS_GLUED = re.compile(r"\b(word'?s?|world|works?|work|keywords?|quotes|chords?|towers?|powers?|for|kurs|kursus|course|kers) ?(?:ps|p(?= ?\d)) ?(\d{1,2})\b", re.IGNORECASE)   # "word's PS2" / "word P1" -> "word's ps 2"
 
 
 def _ws(words: str) -> str:
@@ -2340,9 +2373,11 @@ def _route(text: str):
     cmd = re.sub(r"^(.{3,40}?)(?: \1)+$", r"\1", cmd)     # "putar lagu. putar lagu. putar lagu": said once
     cmd = re.sub(r"^(\w+(?: ke)?) \1 (?=\S)", r"\1 ", cmd)  # "buka" … "buka Firefox" heard as one sentence
     cmd = STRAY_START_RE.sub("", cmd, count=1)              # "ini pindah ke word ps2", "buka tutup fire": the last verb counts
+    cmd = re.sub(r"^(?:(?:eh|oh) )?maksud(?:nya| saya| aku|ku)? (?=\S)", "", cmd)
     for heard, verb in HEARD_VERBS:
         cmd = heard.sub(verb, cmd)
     cmd = re.sub(r"^(?:titik|tik|ketip|ketig|ketek) (?=.+ (?:dan|lalu|terus) (?:tekan |klik )?enter$)", "ketik ", cmd)
+    cmd = re.sub(r"^(?:pindah )?keluar p[s ]?(\d{1,2})$", r"pindah ke workspace \1", cmd)
     cmd = re.sub(rf"\bpindah keluar (?={WORKSPACE} )", "pindah ke ", cmd)   # "pindah keluar SP1" = "pindah ke ws 1"
     bare = _bare_name(cmd)
     if bare:
@@ -2375,12 +2410,12 @@ OWNED_QUESTION_RE = re.compile(r"(\w{3,}?)nya (berapa|berapa persen|apa)")
 NOT_OWNED = {"apa", "sia", "ber", "dia"}           # (no word of their own: "apanya", "siapanya")
 
 
-# what the user dictates is typed / said exactly as spoken (capitals, punctuation), not in the lowercased command form
+# what the user dictates is typed / said verbatim (punctuation preserved); type_text is always lowercased ("ketik Adam" -> "adam")
 VERBATIM_ARGS = {"type_text": "text", "say": "text", "write_note": "content", "send_to_agent": "instruction"}
 _VERBATIM_RE = re.compile(r"^(?:\W*(?:tolong|coba|mohon)\s+)?(?:"
-                          r"(?:ketik|ketikkan|kirim|kirimkan)(?:\s+(?:instruksi|perintah|pesan))?\s+ke\s+(?:terminal\s+|agen\s+)?"
+                          r"(?:ketik|ketikkan|ketikin|kirim|kirimkan)(?:\s+(?:instruksi|perintah|pesan))?\s+ke\s+(?:terminal\s+|agen\s+)?"
                           r"(?:antigravity|anti gravity|antifravity|agy|claude(?:\s+code)?|gemini(?:\s+cli)?|codex|aider|opencode|agen)(?:\s*[:,])?|"
-                          r"catatkan|catat|tulis catatan|buat catatan|bikin catatan|ketikkan|ketik|tuliskan di sini|type|katakan|ucapkan|"
+                          r"catatkan|catat|tulis catatan|buat catatan|bikin catatan|ketikkan|ketikin|ketik|tuliskan di sini|type|katakan|ucapkan|"
                           r"coba katakan|coba ucapkan|coba bilang|bilang|sebutkan|sebut)\s+(.+?)(?:\s+(?:dan|lalu|terus|kemudian)\s+"
                           r"(?:tekan\s+|klik\s+|pencet\s+)?enter)?[\s.!]*$", re.IGNORECASE | re.DOTALL)
 
@@ -2388,7 +2423,12 @@ _VERBATIM_RE = re.compile(r"^(?:\W*(?:tolong|coba|mohon)\s+)?(?:"
 def _with_original_text(text: str, name: str, kwargs: dict):
     m = _VERBATIM_RE.match(text.strip())
     if m:
-        kwargs = dict(kwargs, **{VERBATIM_ARGS[name]: m[1].strip()})
+        val = m[1].strip()
+        if name == "type_text":
+            val = val.lower()
+        kwargs = dict(kwargs, **{VERBATIM_ARGS[name]: val})
+    elif name == "type_text" and isinstance(kwargs.get("text"), str):
+        kwargs = dict(kwargs, text=kwargs["text"].lower())
     return name, kwargs
 
 
@@ -2469,6 +2509,13 @@ def _compound(text: str) -> str | None:
     else:
         splitter = COMPOUND_SPLIT
     parts = [p.strip() for p in splitter.split(norm) if p.strip()]
+    if len(parts) == 1:
+        m_tail = re.fullmatch(
+            r"(.{3,}?)\s+((?:(?:aktifkan|nyalakan|hidupkan|masuk(?: ke)?|pakai) )?mode (?:senyap|privasi|diam|jeda|hening))$",
+            norm,
+        )
+        if m_tail:
+            parts = [m_tail[1].strip(), m_tail[2].strip()]
     if len(parts) < 2:
         return None
     steps = []
@@ -2961,10 +3008,12 @@ def process_command(text: str) -> tuple[str, bool]:
     _settle_lesson()
     text = WAKE_PREFIX_RE.sub("", text, count=1).strip() or text     # "Digidaw, buka Firefox." from the phone
     fixed = text if DICTATION_RE.match(text) else habits.apply_aliases(text)
+    if not DICTATION_RE.match(text) and WS_GLUED.search(fixed):
+        fixed = WS_GLUED.sub(r"workspace \2", fixed)
     if fixed != text:
         console.print(f"[dim]  ↪ dikoreksi: {escape(fixed)}[/dim]")
     said = fixed
-    learned = "" if DICTATION_RE.match(text) or safety.has_pending() or whatsapp.composing() else experience.meant(fixed)
+    learned = "" if DICTATION_RE.match(text) or safety.has_pending() or whatsapp.composing() or _route(fixed) else experience.meant(fixed)
     if learned:
         console.print(f"[dim]  ↪ dipelajari dari koreksi: \"{escape(fixed)}\" = {escape(learned)}[/dim]")
         fixed = learned
@@ -2982,6 +3031,10 @@ def process_command(text: str) -> tuple[str, bool]:
         if _brain_used == "gemini" and len(_calls_this_turn) == 1 and not habits.FAILED_RESULT.search(_calls_this_turn[0][2]):
             _lesson.update(text=fixed, tool=_calls_this_turn[0][0], args=_calls_this_turn[0][1], at=time.time())
     _learn_from_retry(said, reply)
+    try:
+        self_health.note_command_outcome(fixed, list(_calls_this_turn), reply or "")
+    except Exception:
+        pass
     if _job_stopped_now:
         _job_stopped_now.clear()
         reply = f"Tugas tadi saya hentikan. {reply}"
@@ -3173,6 +3226,32 @@ def _expand_follow_up(text: str) -> str:
         metrics.count("lanjutan_dilengkapi")
         _understood_as = "lagu berikutnya"
         return "lagu berikutnya"
+    m_pct = re.fullmatch(r"(\d{1,3})\s*(?:%|persen)", text.strip(), re.IGNORECASE)
+    if m_pct and 0 <= int(m_pct[1]) <= 100:
+        now_t = time.time()
+        pct_prefix = ""
+        if now_t - _last_fast.get("at", 0.0) <= 60:
+            pct_prefix = {
+                "fan_speed": "kipas",
+                "set_volume": "volume",
+                "volume_up": "volume",
+                "volume_down": "volume",
+                "set_brightness": "kecerahan layar",
+                "brightness_step": "kecerahan layar",
+                "lamp_brightness": "lampu",
+            }.get(_last_fast.get("tool", ""), "")
+        if not pct_prefix:
+            import tts as _tts
+            if now_t - _tts._last_said.get("at", 0.0) <= 60:
+                last_spoken = (_tts._last_said.get("text") or "").lower()
+                if "kipas" in last_spoken and "persen" in last_spoken:
+                    pct_prefix = "kipas"
+        if pct_prefix:
+            expanded_pct = f"{pct_prefix} {m_pct[1]} persen"
+            console.print(f"[dim]  ↪ maksudnya: {escape(expanded_pct)}[/dim]")
+            metrics.count("lanjutan_dilengkapi")
+            _understood_as = expanded_pct
+            return expanded_pct
     turn = _dialog[-1] if _dialog else None
     if (not turn or time.time() - turn.get("at", 0) > FOLLOW_UP_SECONDS or not 2 <= len(cmd.split()) <= FOLLOW_UP_WORDS or not FOLLOW_UP_RE.search(cmd) or NOT_FOLLOW_UP_RE.match(cmd)
             or config.BRAIN_MODE == "gemini" or _route(text) or not local_llm.available()

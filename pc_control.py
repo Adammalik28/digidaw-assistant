@@ -288,18 +288,51 @@ def _live() -> bool:
     return os.environ.get("SDL_AUDIODRIVER") != "dummy"
 
 
+_bt_command_at: float = 0.0    # last explicit user Bluetooth connect/disconnect command (suppresses duplicate monitor.py announcement)
+_BT_ALIASES: dict[str, str] = {
+    "trail": "realme",
+    "trails": "realme",
+    "trail mini": "realme",
+    "rail": "realme",
+    "real": "realme",
+    "relmi": "realme",
+    "rilmi": "realme",
+    "realmi": "realme",
+    "real me": "realme",
+    "ril me": "realme",
+    "remi": "realme",
+}
+
+
+def _normalize_bt_device(device: str) -> str:
+    """Normalize common Google Indonesian STT mishearings for Bluetooth device names ('trail' -> 'realme')."""
+    low = (device or "").strip().lower()
+    if not low:
+        return ""
+    if low in _BT_ALIASES:
+        return _BT_ALIASES[low]
+    words = [_BT_ALIASES.get(w, w) for w in low.split()]
+    return " ".join(words)
+
+
 def bluetooth(action: str, device: str = "") -> str:
     """Bluetooth. action: "on", "off", "connect" or "disconnect"; device: part of its name ("sambungkan bluetooth ke
     headset", "matikan bluetooth")."""
+    global _bt_command_at
     # Music that was playing goes on where the sound now comes out. A player pauses when its headset leaves, and the user then had to
     # say "lanjutkan musik" (after 5 of 19 disconnects and 7 of 20 connects in the log of 5-16 Nov).
-    moving = str(action).lower().strip() in ("connect", "disconnect") and _live()
+    act_norm = str(action).lower().strip()
+    if act_norm in ("connect", "disconnect"):
+        _bt_command_at = time.time()
+    moving = act_norm in ("connect", "disconnect") and _live()
     try:
         import media
         was_playing = moving and media.is_playing()
     except Exception:
         was_playing = False
     result = _bluetooth(action, device)
+    if act_norm in ("connect", "disconnect"):
+        _bt_command_at = time.time()
     if was_playing and re.search(r" (?:tersambung|terputus), ", result) and "sudah" not in result:
         try:
             deadline = time.time() + MUSIC_SETTLES
@@ -337,6 +370,7 @@ def bluetooth_answer(said: str) -> str | None:
     low = re.sub(r"^(?:(?:yang|ke|sambungkan|sambung|connect|pakai|pilih|itu)\s+)+|(?:\s+(?:aja|saja|dong|ya|itu|deh))+$", "", low).strip()
     if len(low) < 3 or len(low.split()) > 4 or re.fullmatch(r"(?:tidak|nggak|enggak|gak|ga|batal|jangan|iya|oke|ok|sudah|udah)\b.*", low):
         return None
+    low = _normalize_bt_device(low)
     match = _closest(low, names)
     if not match:                            # one word in common, with one name only
         words = {w for w in low.split() if len(w) >= 3}
@@ -376,6 +410,7 @@ def _bluetooth(action: str, device: str = "") -> str:
         return f"Perintah Bluetooth {action} belum saya kenal, {T}."
     device = re.sub(r"^(?:(?:ke|dari|dengan|sama|perangkat|bluetooth)\s+)+", "", (device or "").strip(), flags=re.IGNORECASE)
     device = re.sub(r"\s*\bbluetooth\b\s*", " ", device, flags=re.IGNORECASE).strip()
+    device_norm = _normalize_bt_device(device)
     devices = dict(reversed(line.split(" ", 2)[1:]) for line in ld.out(["bluetoothctl", "devices"], timeout=5).splitlines()
                    if line.startswith("Device ") and len(line.split(" ", 2)) == 3)
     if action == "disconnect" and not device:
@@ -386,7 +421,7 @@ def _bluetooth(action: str, device: str = "") -> str:
         if names:
             _bt_asked.update(action="connect", names=list(devices), at=time.time())
         return f"Disambungkan ke yang mana, {T}? Yang dikenal: {names}." if names else f"Belum ada perangkat Bluetooth yang dikenal, {T}."
-    match = next(iter(devices)) if action == "connect" and not device else _closest(device, list(devices))
+    match = next(iter(devices)) if action == "connect" and not device else (_closest(device, list(devices)) or _closest(device_norm, list(devices)))
     if not match:
         names = ", ".join(devices) or "belum ada"
         return f"Perangkat {device} tidak ada di daftar Bluetooth, {T}. Yang dikenal: {names}."
@@ -925,7 +960,16 @@ def open_on_workspace(name: str, workspace: str) -> str:
     if len(several) > 1 and all(len(part.split()) <= 3 for part in several):
         # "buka WhatsApp dan WhatsApp bisnis di workspace 1" opened only the second (13 Nov)
         return " ".join(open_on_workspace(part, workspace) for part in several)
+    if name.lower().strip() in ("folder", "pengelola file", "berkas"):
+        name = "file manager"
     in_routine = ld.opening_quietly()
+    if wm.HUD_WORDS.fullmatch(name.lower().strip()):
+        import hud_server
+        if not in_routine:
+            ld.switch_workspace(workspace)
+        existed = hud_server._hud_window() is not None
+        hud_server.open_window(workspace=workspace)
+        return f"HUD {'dipindah ke' if existed else 'dibuka di'} workspace {workspace}, {T}."
     if not in_routine:
         ld.switch_workspace(workspace)
     with ld.quiet_opening(workspace):
@@ -944,6 +988,22 @@ def open_on_workspace(name: str, workspace: str) -> str:
                 return _site_on_workspace(name, found, workspace)
         place_on_workspace(name, workspace)
         return sc.open_app_or_web(name)
+
+
+def play_music_on_workspace(workspace: str, query: str = "") -> str:
+    """Play or resume music and place the music player window on `workspace` ('putar musik di workspace 4')."""
+    import media
+    import window_manager as wm
+    workspace = str(workspace)
+    if not workspace.isdigit():
+        return f"Workspace '{workspace}' tidak dikenal, {T}."
+    if not ld.opening_quietly():
+        ld.switch_workspace(workspace)
+    reply = media.play_youtube(query) if (query or "").strip() else media.media_control("play")
+    win = wm._music_window() if hasattr(wm, "_music_window") else None
+    if win and str(win.get("workspace")) != workspace and not str(win.get("workspace", "")).startswith("special:"):
+        ld.move_to_workspace(win["hwnd"], workspace, False)
+    return f"{reply.rstrip('.')} di workspace {workspace}."
 
 
 def move_all_to_workspace(workspace: str) -> str:
@@ -1256,5 +1316,5 @@ def mic_control(action: str = "status", level: int = -1) -> str:
 
 AI_TOOLS = [click_here, wifi_power, wifi_connect, bluetooth, power_mode, do_not_disturb, audio_output, screen_power,
             fan_speed, open_script_manager, run_script, close_script_window, side_by_side, place_window, swap_windows,
-            tidy_windows, focus_previous, open_on_workspace, move_all_to_workspace, close_others, open_terminal_in,
+            tidy_windows, focus_previous, open_on_workspace, play_music_on_workspace, move_all_to_workspace, close_others, open_terminal_in,
             app_volume, mic_control]

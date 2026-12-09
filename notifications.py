@@ -263,7 +263,7 @@ def _maybe_offer_focus_dnd(now: float):
         active_core = core.get_active()
         if active_core and (getattr(active_core, "_boot_dormant", False) or active_core.is_paused()):
             return
-        if presence.is_away() or safety.has_pending() or pc_control.dnd_on():
+        if presence.is_away() or safety.has_pending() or _do_not_disturb():
             return
         fg = screen_context.foreground() or {}
         fg_ident = f"{fg.get('class', '')} {fg.get('process', '')}".lower()
@@ -343,11 +343,23 @@ def _unread_in_titles(wanted: str = "") -> list[tuple[str, int]]:
     return list(found.items())
 
 
+_CHAT_STATUS_NOISE_RE = re.compile(
+    r"^(?:download(?:ing| complete|s|ed)?|unduhan selesai|mengunduh|file (?:saved|downloaded)|"
+    r"berkas disimpan|disimpan ke|upload(?:ing| complete)?|mengunggah|backup|cadangan|"
+    r"checking for (?:new )?messages?|memeriksa pesan baru|syncing|menyinkronkan|"
+    r"connecting|menghubungkan|logged in|masuk sebagai|web whatsapp|whatsapp web)\b",
+    re.IGNORECASE,
+)
+
+
 def _own_status(app: str, summary: str, body: str = "") -> bool:
-    """A chat app talking about itself, with its own name as the sender: "WhatSie: Restore already running instance" isn't a message."""
+    """A chat app talking about itself or file-transfer toasts ('WhatSie: Restore...', 'Download complete') isn't a message."""
     if _parse_call_fields(summary, body) is not None:
         return False
-    return _is_chat(app) and summary.strip().lower() == app.strip().lower()
+    if not _is_chat(app):
+        return False
+    s = summary.strip()
+    return s.lower() == app.strip().lower() or bool(_CHAT_STATUS_NOISE_RE.match(s))
 
 
 def _is_osd_spam(app: str, summary: str, body: str) -> bool:
@@ -432,33 +444,73 @@ def _handle(line: str):
         _add(str(data[0]), str(data[3]), str(data[4]), int(data[1] or 0))
 
 
-def _listen():
+_listen_gen = 0
+_listen_wake = threading.Event()
+
+
+def _listen(gen: int = 0):
     global _proc
     delay = 2
-    while True:
+    while gen == _listen_gen:
         try:
-            _proc = subprocess.Popen(["busctl", "--user", "monitor", "--json=short", "--match", MATCH],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                     text=True, preexec_fn=_die_with_parent)
+            proc = subprocess.Popen(["busctl", "--user", "monitor", "--json=short", "--match", MATCH],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                    text=True, preexec_fn=_die_with_parent)
+            if gen != _listen_gen:
+                proc.terminate()
+                return
+            _proc = proc
             started = time.time()
-            for line in _proc.stdout:
+            for line in proc.stdout:
+                if gen != _listen_gen:
+                    break
                 _handle(line)
-            _proc.wait()
+            proc.wait()
             delay = 2 if time.time() - started > 60 else min(delay * 2, 120)
         except OSError:
             delay = min(delay * 2, 120)
-        time.sleep(delay)
+        if gen != _listen_gen:
+            return
+        _listen_wake.wait(delay)
+        _listen_wake.clear()
+
+
+def restart() -> bool:
+    """Safely replace a dead/stalled busctl monitor without leaking duplicate listener threads."""
+    global _started, _listen_gen, _proc
+    if not shutil.which("busctl"):
+        return False
+    if not _started:
+        start()
+        time.sleep(0.15)
+        return bool(_proc is not None and _proc.poll() is None)
+    with _lock:
+        _listen_gen += 1
+        my_gen = _listen_gen
+        old = _proc
+        _proc = None
+    _listen_wake.set()
+    if old is not None and old.poll() is None:
+        try:
+            old.terminate()
+        except OSError:
+            pass
+    threading.Thread(target=_listen, args=(my_gen,), daemon=True, name=f"notifications-{my_gen}").start()
+    time.sleep(0.2)
+    return bool(_proc is not None and _proc.poll() is None)
 
 
 def start():
     """Start listening in the background (Linux with busctl; elsewhere nothing happens)."""
     from pathlib import Path
     _load_kept(Path(config.LOG_DIR) / "notifications.json")
-    global _started
+    global _started, _listen_gen
     if _started or not shutil.which("busctl"):
         return
     _started = True
-    threading.Thread(target=_listen, daemon=True, name="notifications").start()
+    _listen_gen += 1
+    my_gen = _listen_gen
+    threading.Thread(target=_listen, args=(my_gen,), daemon=True, name="notifications").start()
     atexit.register(lambda: _proc and _proc.poll() is None and _proc.terminate())
 
 
@@ -1068,7 +1120,18 @@ def _announce_waiting():
         elif said and not said.get("chosen"):
             pass                         # announced meanwhile (the welcome back): nothing left to say
         else:
-            print(f"· {len(chosen)} pesan/panggilan baru tidak diumumkan (Anda sedang bicara dengan Digidaw)")
+            why = "Anda sedang bicara dengan Digidaw"
+            try:
+                import core
+                import sleep_assistant
+                ac = core.get_active()
+                if sleep_assistant.asleep():
+                    why = "sedang mode tidur"
+                elif ac and getattr(ac, "paused_until", 0):
+                    why = "sedang mode senyap"
+            except Exception:
+                pass
+            print(f"· {len(chosen)} pesan/panggilan baru tidak diumumkan ({why})")
     except Exception as e:
         print(f"[notifikasi] {e}")
     finally:

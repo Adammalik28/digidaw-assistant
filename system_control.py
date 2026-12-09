@@ -209,6 +209,10 @@ APPS = {
     "control panel": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
     "panel kontrol": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
     "pengaturan suara": ["pavucontrol", "pwvucontrol"], "sound settings": ["pavucontrol", "pwvucontrol"],
+    "bluetooth": ["blueman-manager", "overskride", "blueberry", "gnome-control-center bluetooth"],
+    "pengaturan bluetooth": ["blueman-manager", "overskride", "blueberry", "gnome-control-center bluetooth"],
+    "bluetooth manager": ["blueman-manager", "overskride", "blueberry"],
+    "bluetooth settings": ["blueman-manager", "overskride", "blueberry", "gnome-control-center bluetooth"],
     "paint": ["pinta", "kolourpaint", "drawing", "gimp"],
     "word": ["libreoffice --writer", "onlyoffice-desktopeditors", "wps"],
     "microsoft word": ["libreoffice --writer", "onlyoffice-desktopeditors", "wps"],
@@ -240,6 +244,8 @@ PROCESS_ALIASES = {
     "wa business": "wasistlos", "task manager": "missioncenter", "terminal": os.path.basename(_TERMINAL),
     "steam": "steam", "zoom": "zoom", "obs": "obs", "vlc": "vlc", "gimp": "gimp",
     "file manager": _fm_proc, "explorer": _fm_proc, "file explorer": _fm_proc,
+    "bluetooth": "blueman-manager", "pengaturan bluetooth": "blueman-manager",
+    "bluetooth manager": "blueman-manager", "bluetooth settings": "blueman-manager",
 }
 PROTECTED_PROCESSES = {
     "systemd", "init", "kthreadd", "hyprland", "xwayland", "pipewire", "pipewire-pulse", "wireplumber",
@@ -303,10 +309,20 @@ def _start_apps() -> list[dict]:
 GENERIC_APP_WORDS = {"aplikasi", "aplikasinya", "app", "apps", "program", "software", "aplikasi itu", "itu", "ini"}
 
 
-def _prefer_used(matches: list[dict]) -> dict:
-    """Several apps fit: the one the user opens most (habits), else the first."""
+_SECONDARY_APP_WORDS = re.compile(r"\b(?:adapters?|daemon|server|agent|helper|applet|preferences)\b", re.IGNORECASE)
+
+
+def _prefer_used(matches: list[dict], asked: str = "") -> dict:
+    """Several apps fit: prefer primary manager/app entries over secondary helper/adapter dialogs, then most used."""
     import habits
-    return max(matches, key=lambda a: habits.usage_count("app", a["Name"]))
+    asked_secondary = bool(_SECONDARY_APP_WORDS.search(asked or ""))
+    return max(
+        matches,
+        key=lambda a: (
+            0 if (not asked_secondary and _SECONDARY_APP_WORDS.search(a.get("Name", ""))) else 1,
+            habits.usage_count("app", a["Name"]),
+        ),
+    )
 
 
 def _find_start_app(name: str) -> dict | None:
@@ -327,7 +343,7 @@ def _find_start_app(name: str) -> dict | None:
     for tier in ([a for n, a in lowered if n.startswith(name)],
                  [a for n, a in lowered if re.search(rf"\b{re.escape(name)}", n)]):
         if tier:
-            return _prefer_used(tier)
+            return _prefer_used(tier, name)
     if len(name) >= 4:
         close = difflib.get_close_matches(name, [n for n, _ in lowered], n=1, cutoff=0.75)
         if close:
@@ -384,10 +400,17 @@ def _open_application_linux(name: str, new_window: bool = False) -> str:
     import resolver
     import window_manager
     name = resolver.SHORT.get(name.lower().strip(), name)      # "wasis lord", as Google wrote it, from the local brain or the AI
+    if name.lower().strip() in ("kamera", "camera"):
+        try:
+            import gesture_mouse
+            if gesture_mouse.is_active():
+                return gesture_mouse.gesture_preview(show=True)
+        except Exception:
+            pass
     leaving = _closing.pop(name.lower().strip(), None)
     if leaving:                        # "tutup firefox, buka firefox": it first has to be gone
         leaving.join(CLOSE_GRACE_SECONDS * 2 + 2)
-    open_window = window_manager.find_app(name) if not new_window else None
+    open_window = (window_manager.find_app(name) or getattr(window_manager, "find_minimized_app", lambda _: None)(name)) if not new_window else None
     if open_window:
         if ld.opening_quietly():         # a routine run twice doesn't open everything twice
             return f"{name} sudah terbuka, {T}."
@@ -728,6 +751,17 @@ def close_application(name: str, force: bool = False) -> str:
     questions: the app gets no chance to ask "save changes?" or "close all tabs?"; if it doesn't quit within
     a few seconds it is stopped forcibly. force=True kills it immediately (frozen apps, 'paksa tutup')."""
     import window_manager
+    if (name or "").lower().strip() in ("catatan", "pengelola catatan", "daftar catatan", "jendela catatan"):
+        import hud_server
+        if hud_server.close_notes():
+            return f"Pengelola catatan sudah ditutup, {T}."
+    if (name or "").lower().strip() in ("kamera", "camera"):
+        try:
+            import hud_server
+            if hud_server.close_gesture_pip():
+                return f"Pratinjau kamera gestur sudah ditutup, {T}."
+        except Exception:
+            pass
     clean_name, qual = (window_manager.parse_window_qualifier(name)
                         if hasattr(window_manager, "parse_window_qualifier") else (name, {}))
     all_windows = bool(qual.get("all")) or _command_has_all()
@@ -888,6 +922,28 @@ def search_youtube(query: str) -> str:
     """Show YouTube search results for a query (does not auto-play)."""
     oscompat.open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
     return f"Menampilkan hasil pencarian YouTube untuk {query}, {T}."
+
+
+SITE_SEARCH_URLS = {
+    "tiktok": ("TikTok", "https://www.tiktok.com/search?q={q}"),
+    "tokopedia": ("Tokopedia", "https://www.tokopedia.com/search?st=product&q={q}"),
+    "shopee": ("Shopee", "https://shopee.co.id/search?keyword={q}"),
+    "github": ("GitHub", "https://github.com/search?q={q}"),
+    "reddit": ("Reddit", "https://www.reddit.com/search/?q={q}"),
+    "wikipedia": ("Wikipedia", "https://id.wikipedia.org/w/index.php?search={q}"),
+    "pinterest": ("Pinterest", "https://www.pinterest.com/search/pins/?q={q}"),
+}
+
+
+def search_site(site: str, query: str) -> str:
+    """Search directly inside a website ('cari doraemon di tiktok', 'cari headset di shopee')."""
+    key = re.sub(r"[\s-]+", "", (site or "").lower())
+    label, tpl = SITE_SEARCH_URLS.get(
+        key,
+        (site.title(), "https://www.google.com/search?q=" + urllib.parse.quote(f"site:{site} ") + "{q}"),
+    )
+    oscompat.open_url(tpl.format(q=urllib.parse.quote(query)))
+    return f"Menampilkan hasil pencarian {label} untuk {query}, {T}."
 
 
 def play_youtube(query: str, mix: bool = False) -> str:
@@ -1061,17 +1117,40 @@ def open_last_screenshot() -> str:
     return f"Membuka screenshot terakhir, {T}."
 
 
+IMAGE_VIEWER_CLASSES = (
+    "org.gnome.loupe", "loupe", "eog", "imv", "feh", "gwenview", "ristretto",
+    "viewnior", "nomacs", "qimgv", "sxiv", "nsxiv", "oculante", "swayimg",
+)
+
+
+def _image_viewer_windows() -> list[dict]:
+    """Open dedicated image-viewer windows (e.g. GNOME Loupe showing a generated image or photo)."""
+    import window_manager
+    out = []
+    for w in window_manager._windows():
+        if w.get("pid") == os.getpid() or window_manager._is_digidaw(w):
+            continue
+        ident = f"{w.get('process', '')} {w.get('class', '')}".lower()
+        if any(v in ident.split() or ident.endswith(v) or f".{v}" in ident for v in IMAGE_VIEWER_CLASSES):
+            out.append(w)
+    return out
+
+
 def close_last_screenshot() -> str:
-    """Close the screenshots opened to look at them ('tutup hasil screenshot', 'tutup screenshotnya', 'tutup gambar screenshot'): every
-    viewer window showing a picture from the screenshots folder, without asking which. (On 18 Nov "tutup hasil screenshot" closed the
-    file manager instead, and then asked which of two windows of the same picture.)"""
+    """Close the screenshots or image viewer opened to look at a picture ('tutup hasil screenshot', 'tutup gambar', 'tutup foto'):
+    every viewer window showing a screenshot or open image, without asking which."""
     import window_manager
     shown = _screenshot_windows()
-    if not shown:
-        return f"Tidak ada screenshot yang sedang terbuka, {T}."
-    for w in shown:
-        window_manager.close_window(w)
-    return f"{'Screenshotnya' if len(shown) == 1 else f'{len(shown)} jendela screenshot'} sudah ditutup, {T}."
+    if shown:
+        for w in shown:
+            window_manager.close_window(w)
+        return f"{'Screenshotnya' if len(shown) == 1 else f'{len(shown)} jendela screenshot'} sudah ditutup, {T}."
+    viewers = _image_viewer_windows()
+    if viewers:
+        for w in viewers:
+            window_manager.close_window(w)
+        return f"{'Gambarnya' if len(viewers) == 1 else f'{len(viewers)} jendela gambar'} sudah ditutup, {T}."
+    return f"Tidak ada screenshot atau gambar yang sedang terbuka, {T}."
 
 
 # ───────────────────────── keyboard & clipboard ─────────────────────────
@@ -1087,9 +1166,8 @@ def _paste_keys() -> list[str]:
     return ["ctrl", "shift", "v"] if terminal else ["ctrl", "v"]
 
 
-def type_text(text: str, press_enter: bool = False) -> str:
-    """Type text into the currently focused window (like dictation into any app).
-    press_enter=True also presses Enter afterwards ('ketik ls lalu enter')."""
+def _paste_text(text: str, press_enter: bool = False) -> str:
+    """Paste exact text into the currently focused window while preserving the user's existing clipboard."""
     text = text.rstrip("\n")
     previous = ld.clipboard_get()
     picture = b"" if previous else ld.clipboard_image()
@@ -1106,9 +1184,16 @@ def type_text(text: str, press_enter: bool = False) -> str:
     return f"Teks sudah saya ketik{' dan Enter ditekan' if press_enter else ''}, {T}."
 
 
-def press_keys(keys: str) -> str:
+def type_text(text: str, press_enter: bool = False) -> str:
+    """Type text in lowercase into the currently focused window (like dictation into any app).
+    press_enter=True also presses Enter afterwards ('ketik ls lalu enter')."""
+    return _paste_text(text.lower(), press_enter=press_enter)
+
+
+def press_keys(keys: str, times: int = 1) -> str:
     """Press a keyboard shortcut, keys joined with '+'. Examples: 'ctrl+c', 'alt+tab',
-    'win+d' (show desktop), 'ctrl+w' (close tab), 'alt+f4' (close window), 'enter', 'f5'."""
+    'win+d' (show desktop), 'ctrl+w' (close tab), 'alt+f4' (close window), 'enter', 'f5'.
+    times: how many times to press (1-9)."""
     parts = [k.strip().lower() for k in keys.replace(" ", "").split("+") if k.strip()]
     aliases = {"windows": "win", "control": "ctrl", "return": "enter", "escape": "esc"}
     parts = [aliases.get(k, k) for k in parts]
@@ -1123,9 +1208,13 @@ def press_keys(keys: str) -> str:
         ld.dispatch("cyclenext", *(["prev"] if "shift" in parts else []))
         ld.dispatch("bringactivetotop")
         return f"Pindah jendela, {T}."
-    if not ld.send_keys(parts):
-        return f"Tombol {combo} tidak bisa ditekan, {T}."
-    return f"Menekan {combo}, {T}."
+    count = max(1, min(9, int(times or 1)))
+    for i in range(count):
+        if not ld.send_keys(parts):
+            return f"Tombol {combo} tidak bisa ditekan, {T}."
+        if i + 1 < count:
+            time.sleep(0.05)
+    return f"Menekan {combo}{f' {count} kali' if count > 1 else ''}, {T}."
 
 
 def show_desktop() -> str:
@@ -2110,7 +2199,7 @@ def recall_memories() -> str:
 # Skills exposed to Gemini function calling (media/window/AI skills live in their own modules)
 AI_TOOLS = [
     get_battery, open_first_result, open_application, open_many, close_application, close_many, close_all_apps, list_running_apps, open_website, google_search, project_location,
-    search_youtube, play_spotify,
+    search_youtube, search_site, play_spotify,
     set_volume, volume_up, volume_down, volume_mute, set_brightness, take_screenshot, open_last_screenshot, close_last_screenshot,
     type_text, press_keys, get_clipboard, set_clipboard, start_dictation,
     write_note, append_to_last_note, read_last_note,

@@ -198,7 +198,7 @@
   /* the lower deck: the AI Digidaw is connected to, its own agents, what it has learned */
   .ai-deck { position: relative; flex: none; width: 100%; max-width: 1060px; margin: 12px auto 0; padding: 10px 12px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
   .deck-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 9px; }
-  .deck-head .tab .n.bad { color: var(--bad); } .deck-head .tab .n.good { color: var(--good); }
+  .deck-head .tab .n.bad { color: var(--bad); } .deck-head .tab .n.good { color: var(--good); } .deck-head .tab .n.warn { color: var(--warm); }
   .deck-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; }
   .ai-card { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 1px 10px; align-content: start; min-width: 0; padding: 9px 10px 10px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; transition: border-color 0.15s, background 0.15s; }
@@ -251,6 +251,22 @@
   .det-models tr.on td:first-child { color: var(--accent); font-weight: 600; }
   .det-models td.bad { color: var(--bad); } .det-models td.warn { color: var(--warm); }
   .det-note { margin-top: 10px; font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+  /* Digidaw internal self-health panel */
+  .health-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 11px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+  .health-bar.degraded { border-color: color-mix(in srgb, var(--warm) 45%, transparent); }
+  .health-bar.critical { border-color: color-mix(in srgb, var(--bad) 55%, transparent); background: color-mix(in srgb, var(--bad) 8%, var(--surface-2)); }
+  .health-sum { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 240px; }
+  .health-score { flex: none; font: 700 13px/1 var(--tech); padding: 5px 8px; border-radius: 8px; background: var(--surface-3); color: var(--good); font-variant-numeric: tabular-nums; }
+  .health-bar.degraded .health-score { color: var(--warm); } .health-bar.critical .health-score { color: var(--bad); }
+  .health-text { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .health-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .health-actions .btn { padding: 4px 9px; font-size: 11px; }
+  .health-crash { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 11px; border-radius: 11px; border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent); background: color-mix(in srgb, var(--bad) 10%, var(--surface-2)); font-size: 12px; color: var(--text); }
+  .health-inc-box { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; max-height: 116px; overflow-y: auto; scrollbar-width: thin; }
+  .health-inc-row { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); font-size: 11.5px; color: var(--text-2); }
+  .health-inc-row.resolved { opacity: 0.58; }
+  .health-inc-row .hi-msg { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .health-inc-row .hi-meta { flex: none; font: 600 10.5px var(--tech); color: var(--text-3); }
   /* a small window or screen: the cards in one line each, so the reactor keeps its room (set by deckFit) */
   .ai-deck.compact { padding: 8px 10px 10px; }
   .ai-deck.compact .deck-head { margin-bottom: 7px; }
@@ -555,6 +571,14 @@
   @media (max-width: 720px) { .main { grid-template-columns: minmax(0, 1fr); } .clock #date { display: none; } }
   @media (max-height: 760px) and (min-width: 1241px) { .reactor-stage { height: min(40vh, 340px); } .state-hint { display: none; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition: none !important; } .hud-ring { animation: none !important; } }
+  .gesture-preview { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 344px; background: var(--panel-strong); border: 1px solid var(--cyan); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); overflow: hidden; }
+  .gesture-preview[hidden] { display: none; }
+  .gesture-preview-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 11px; font: 600 12px var(--tech); color: var(--cyan-soft); border-bottom: 1px solid var(--line); }
+  .gesture-preview img { display: block; width: 100%; height: 192px; object-fit: cover; background: #030a12; }
+  .gesture-preview-btns { display: flex; gap: 6px; padding: 7px 10px 4px; flex-wrap: wrap; }
+  .gesture-preview-btns button { flex: 1; font: 600 11.5px var(--sans); padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--surface-3); color: var(--text); cursor: pointer; }
+  .gesture-preview-btns button:hover { border-color: var(--cyan); color: var(--cyan-soft); }
+  .gesture-preview-foot { padding: 5px 10px 8px; font-size: 11px; color: var(--text-2); line-height: 1.4; }
 </style>
 </head>
 <body class="state-idle">
@@ -572,9 +596,16 @@
       <span class="ai-ind" id="localInd" title="Otak lokal (Ollama): menjawab pertanyaan ringan dan perintah dasar"><span class="dot check" id="localDot"></span>Qwen <b id="localText">—</b></span>
       <span class="badge" id="dictBadge">MODE DIKTE AKTIF</span>
       <span class="badge" id="briefBadge">BRIEF PROJECT</span>
+      <button class="badge" id="gestureBadge" type="button" style="cursor:pointer;border:1px solid var(--cyan)" title="Klik untuk lihat/tutup pratinjau kamera gestur">GESTUR AKTIF</button>
       <span class="badge" id="updateBadge"></span>
     </div>
     <div class="top-right">
+      <button class="top-btn" id="gestureBtn" title="Mode Gestur Tangan (Ctrl+Alt+G) — kendalikan mouse dengan kamera" aria-label="Mode Gestur Tangan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.3L3.3 16.9a2 2 0 0 1 2.8-2.8L8 16"/></svg>
+      </button>
+      <button class="top-btn" id="kbdBtn" title="Pengaturan Lampu RGB Keyboard (4 Zona &amp; Efek)" aria-label="Pengaturan Lampu Keyboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+      </button>
       <button class="top-btn" id="pauseBtn" title="Jeda pendengaran (Digidaw berhenti mendengarkan)" aria-label="Jeda pendengaran">
         <svg viewBox="0 0 24 24" fill="currentColor" id="pauseIcon"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
       </button>
@@ -707,6 +738,7 @@
             <button class="tab on" type="button" role="tab" aria-selected="true" aria-controls="aiGrid" data-deck="aiGrid">Koneksi AI<span class="n" id="aiCount"></span></button>
             <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="agentGrid" data-deck="agentGrid">Agen<span class="n" id="agentCount"></span></button>
             <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="memGrid" data-deck="memGrid">Ingatan</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="healthGrid" data-deck="healthGrid">Kesehatan<span class="n" id="healthCount"></span></button>
           </div>
           <div class="deck-meta">
             <span class="tag" id="aiUpdated" title="Diperbarui setiap 10 detik selama HUD terbuka">—</span>
@@ -716,6 +748,7 @@
         <div class="deck-grid" id="aiGrid" role="tabpanel"><div class="deck-empty">Memeriksa koneksi AI…</div></div>
         <div class="deck-grid" id="agentGrid" role="tabpanel" hidden></div>
         <div class="deck-grid" id="memGrid" role="tabpanel" hidden></div>
+        <div class="deck-grid" id="healthGrid" role="tabpanel" hidden><div class="deck-empty">Memeriksa kesehatan internal Digidaw…</div></div>
         <div class="ai-detail" id="aiDetail" role="region" aria-label="Rincian" hidden></div>
       </section>
     </section>
@@ -806,6 +839,18 @@
 
 <div class="curtain" id="curtain"><b id="curtainTitle">DIGIDAW OFFLINE</b><span id="curtainText">Jalankan lagi dari shortcut Digidaw di Desktop.</span></div>
 
+<div class="gesture-preview" id="gesturePreviewBox" hidden>
+  <div class="gesture-preview-head"><span>PRATINJAU GESTUR</span><span id="gesturePreviewMeta" style="font-weight:500;color:var(--text-2)">—</span><button class="link" type="button" id="gesturePreviewClose">Tutup</button></div>
+  <img id="gesturePreviewImg" alt="Pratinjau skeleton tangan">
+  <div class="gesture-preview-btns">
+    <button type="button" id="gestureModeBtn" title="Ganti gaya gerak kursor">Mode: Absolut</button>
+    <button type="button" id="gestureCalBtn" title="Pusatkan kotak aktif ke posisi tangan sekarang">Kalibrasi</button>
+    <button type="button" id="gesturePipBtn" title="Tampilkan jendela kecil melayang di pojok semua ruang kerja">PiP Pojok</button>
+    <button type="button" id="gestureStopBtn" title="Matikan kamera gestur">Matikan</button>
+  </div>
+  <div class="gesture-preview-foot">Tangan rileks/telunjuk: gerak · Cubit: klik · Cubit 2x: klik dua kali · Tahan cubit: drag · Tengah+jempol: klik kanan · 2 jari: scroll · Peace 0.7d: play/pause · 3 jari: workspace · Shaka: volume · Kepal/5 jari: istirahat</div>
+</div>
+
 <script>
 (() => {
   const TOKEN = "__DIGIDAW_TOKEN__";
@@ -834,6 +879,75 @@
     b.title = on ? "Aktifkan pendengaran lagi" : "Jeda pendengaran (Digidaw berhenti mendengarkan)";
     b.setAttribute("aria-label", b.title);
     $("pauseIcon").innerHTML = on ? '<path d="M7 5v14l12-7z"/>' : '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>';
+  }
+  const GESTURE_POSE_ID = {
+    point: "MENUNJUK",
+    aim_lock: "KUNCI BIDIK",
+    pinch: "CUBIT",
+    click: "KLIK KIRI",
+    double_click: "KLIK 2X",
+    right_click: "KLIK KANAN",
+    drag: "SERET",
+    scroll: "SCROLL",
+    peace: "PLAY/PAUSE",
+    swipe: "WORKSPACE",
+    volume: "VOLUME",
+    pause: "JEDA",
+    idle: "CARI TANGAN",
+    ready: "SIAGA",
+  };
+  let gestureActive = false, gesturePreviewOpen = false, gesturePreviewTimer = null, gestureUserClosedPreview = false;
+  function stopGesturePreview(byUser = false) {
+    gesturePreviewOpen = false;
+    if (byUser) gestureUserClosedPreview = true;
+    const box = $("gesturePreviewBox");
+    if (box) box.hidden = true;
+    if (gesturePreviewTimer) { clearInterval(gesturePreviewTimer); gesturePreviewTimer = null; }
+  }
+  function startGesturePreview() {
+    if (!gestureActive) return;
+    gestureUserClosedPreview = false;
+    gesturePreviewOpen = true;
+    const box = $("gesturePreviewBox"), img = $("gesturePreviewImg");
+    if (!box || !img) return;
+    box.hidden = false;
+    const tick = () => {
+      if (!gesturePreviewOpen || !gestureActive) return stopGesturePreview();
+      img.src = `/api/gesture/preview?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`;
+    };
+    tick();
+    if (gesturePreviewTimer) clearInterval(gesturePreviewTimer);
+    gesturePreviewTimer = setInterval(tick, 130);
+  }
+  function renderGesture(g) {
+    const wasActive = gestureActive;
+    const on = !!(g && g.active);
+    gestureActive = on;
+    const btn = $("gestureBtn"), badge = $("gestureBadge");
+    if (btn) {
+      btn.classList.toggle("on", on);
+      btn.title = on ? "Matikan Mode Gestur Tangan (Ctrl+Alt+G)" : "Nyalakan Mode Gestur Tangan (Ctrl+Alt+G)";
+    }
+    if (badge) {
+      badge.classList.toggle("show", on);
+      const poseLabel = GESTURE_POSE_ID[g && g.pose] || ((g && g.pose) || "SIAGA").toUpperCase();
+      const act = g && g.last_action ? ` · ${g.last_action}` : "";
+      badge.textContent = on ? `GESTUR · ${poseLabel}${act}` : "GESTUR AKTIF";
+    }
+    const meta = $("gesturePreviewMeta");
+    if (meta && g) {
+      const modeName = g.mode === "relative" ? "Trackpad" : "Absolut";
+      const light = g.low_light ? " · Auto-Cahaya" : "";
+      meta.textContent = `${modeName} · ${g.fps || 0} fps${light}`;
+    }
+    const mBtn = $("gestureModeBtn");
+    if (mBtn && g) mBtn.textContent = g.mode === "relative" ? "Mode: Trackpad" : "Mode: Absolut";
+    if (!on) {
+      gestureUserClosedPreview = false;
+      stopGesturePreview(false);
+    } else if (!wasActive && !gesturePreviewOpen && !gestureUserClosedPreview) {
+      startGesturePreview();
+    }
   }
   let voiceEnabled = false;
   let userTitle = "Sir";
@@ -867,6 +981,14 @@
   });
   $("micBtn").addEventListener("click", () => sendAction("talk"));
   $("stopBtn").addEventListener("click", () => sendAction("stop_speaking"));
+  $("gestureBtn")?.addEventListener("click", () => sendAction("toggle_gesture"));
+  $("kbdBtn")?.addEventListener("click", () => sendAction("open_keyboard"));
+  $("gestureBadge")?.addEventListener("click", () => { if (gesturePreviewOpen) stopGesturePreview(true); else startGesturePreview(); });
+  $("gesturePreviewClose")?.addEventListener("click", () => stopGesturePreview(true));
+  $("gestureModeBtn")?.addEventListener("click", () => sendAction("gesture:mode"));
+  $("gestureCalBtn")?.addEventListener("click", () => sendAction("gesture:calibrate"));
+  $("gesturePipBtn")?.addEventListener("click", () => sendAction("gesture:pip"));
+  $("gestureStopBtn")?.addEventListener("click", () => sendAction("toggle_gesture"));
   document.querySelectorAll("[data-cmd]").forEach((b) => b.addEventListener("click", () => sendCommand(b.dataset.cmd)));
   document.querySelectorAll("[data-settings]").forEach((b) => b.addEventListener("click", () => openSettings(b.dataset.settings)));
   document.querySelectorAll("[data-action]").forEach((b) => b.addEventListener("click", () => sendAction(b.dataset.action)));
@@ -1260,15 +1382,15 @@
     return box;
   };
   const STATE_WORD = { ok: "tersambung", warn: "terbatas", down: "terputus", off: "tidak dipakai" };
-  const deck = { status: null, tab: "aiGrid", open: "", seen: {} };
-  try { const t = localStorage.getItem("digidaw.deckTab"); if (["aiGrid", "agentGrid", "memGrid"].includes(t)) deck.tab = t; } catch (e) { /* no storage: the first tab */ }
+  const deck = { status: null, health: null, lastOverall: "", tab: "aiGrid", open: "", seen: {} };
+  try { const t = localStorage.getItem("digidaw.deckTab"); if (["aiGrid", "agentGrid", "memGrid", "healthGrid"].includes(t)) deck.tab = t; } catch (e) { /* no storage: the first tab */ }
   function showDeckTab(id) {
     deck.tab = id;
     document.querySelectorAll("[data-deck]").forEach((b) => {
       const on = b.dataset.deck === id;
       b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on));
     });
-    ["aiGrid", "agentGrid", "memGrid"].forEach((g) => { $(g).hidden = g !== id; });
+    ["aiGrid", "agentGrid", "memGrid", "healthGrid"].forEach((g) => { $(g).hidden = g !== id; });
     if (id !== "aiGrid") closeAiDetail();
     try { localStorage.setItem("digidaw.deckTab", id); } catch (e) { /* not kept: fine */ }
   }
@@ -1391,6 +1513,118 @@
       wide.querySelector(".route-legend").appendChild(em);
     });
     grid.appendChild(wide);
+  }
+  const HEALTH_ICONS = {
+    gemini: "spark", ollama: "chip", tts: "speaker", stt: "mic", notifications: "bell",
+    keyboard_light: "wave", desktop: "globe", gesture: "eye", hud: "home",
+  };
+  async function runHealthAction(action) {
+    try {
+      const r = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+        body: JSON.stringify({ action }),
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.self_health) renderSelfHealth(d.self_health);
+      if (d.message) toast(d.message, d.ok === false ? "warning" : "info");
+    } catch (e) { /* ignore offline */ }
+  }
+  function renderSelfHealth(h) {
+    if (!h || !Array.isArray(h.subsystems)) return;
+    const prev = deck.lastOverall;
+    deck.health = h;
+    deck.lastOverall = h.overall || "healthy";
+    if (prev === "healthy" && (h.overall === "degraded" || h.overall === "critical")) {
+      toast(`Kesehatan Digidaw: ${h.summary || "ada gangguan internal"}`, "warning");
+    }
+    const badge = $("healthCount");
+    if (h.overall === "critical") { badge.textContent = "KRITIS"; badge.className = "n bad"; }
+    else if (h.overall === "degraded") { badge.textContent = `${h.issue_count || 1} MASALAH`; badge.className = "n warn"; }
+    else { badge.textContent = `${h.score ?? 100}%`; badge.className = "n good"; }
+
+    const grid = $("healthGrid");
+    grid.textContent = "";
+
+    const bar = document.createElement("div");
+    bar.className = `health-bar ${h.overall || "healthy"}`;
+    const sum = document.createElement("div"); sum.className = "health-sum";
+    const sc = document.createElement("span"); sc.className = "health-score"; sc.textContent = `${h.score ?? 100}/100`;
+    const txt = document.createElement("span"); txt.className = "health-text";
+    txt.textContent = h.summary || "Semua organ internal Digidaw sehat.";
+    txt.title = txt.textContent;
+    sum.append(sc, txt);
+
+    const acts = document.createElement("div"); acts.className = "health-actions";
+    const mkBtn = (label, action, title) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "btn";
+      b.textContent = label; if (title) b.title = title;
+      b.addEventListener("click", (e) => { e.stopPropagation(); runHealthAction(action); });
+      return b;
+    };
+    acts.append(
+      mkBtn("Periksa", "self_health:refresh", "Pindai ulang seluruh subsistem Digidaw"),
+      mkBtn("Pulihkan", "self_health:heal", "Jalankan pemulihan otomatis yang aman"),
+      mkBtn("Antigravity", "self_health:antigravity", "Kirim catatan kesehatan & log error ke Antigravity"),
+    );
+    if ((h.incidents || []).some((i) => i.resolved)) {
+      acts.append(mkBtn("Bersihkan", "self_health:clear", "Hapus riwayat insiden yang sudah pulih"));
+    }
+    bar.append(sum, acts);
+    grid.appendChild(bar);
+
+    const crash = h.last_crash;
+    const crashActive = crash && (h.incidents || []).some((i) => i.key === "process.crash" && !i.resolved);
+    if (crashActive) {
+      const cb = document.createElement("div"); cb.className = "health-crash";
+      const cm = document.createElement("span");
+      cm.textContent = `Crash sesi sebelumnya: ${crash.summary || "Berhenti mendadak"}`;
+      cb.append(cm, mkBtn("Analisis Crash", "self_health:antigravity"));
+      grid.appendChild(cb);
+    }
+
+    h.subsystems.forEach((s) => {
+      const healable = s.healable && (s.state === "warn" || s.state === "down");
+      const card = document.createElement(healable ? "button" : "div");
+      if (healable) card.type = "button";
+      card.className = `ai-card ${s.state}`;
+      card.title = `${s.name}: ${s.status}${s.detail ? " — " + s.detail : ""}${healable ? "\nKlik untuk coba pulihkan" : ""}`;
+      const tone = s.state === "down" ? "var(--bad)" : s.state === "warn" ? "var(--warm)" : s.state === "off" ? "var(--text-3)" : "var(--good)";
+      card.appendChild(deckIcon(HEALTH_ICONS[s.id] || "chip", tone));
+      const nm = document.createElement("span"); nm.className = "ai-name"; nm.textContent = s.name;
+      const st = document.createElement("span"); st.className = "ai-state";
+      st.innerHTML = '<i class="dot"></i><span></span>';
+      st.querySelector(".dot").className = `dot ${s.state === "ok" ? "on" : s.state === "warn" ? "warn" : s.state === "down" ? "" : "off"}`;
+      st.querySelector("span").textContent = s.status;
+      const sub = document.createElement("span"); sub.className = "ai-sub"; sub.textContent = s.detail || "";
+      card.append(nm, st, sub);
+      if (healable) {
+        card.addEventListener("click", (e) => { e.stopPropagation(); runHealthAction(`self_health:heal:${s.id}`); });
+      }
+      grid.appendChild(card);
+    });
+
+    const incs = (h.incidents || []).slice(0, 6);
+    if (incs.length) {
+      const box = document.createElement("div"); box.className = "health-inc-box";
+      incs.forEach((i) => {
+        const row = document.createElement("div");
+        row.className = `health-inc-row${i.resolved ? " resolved" : ""}`;
+        const dot = document.createElement("i");
+        dot.className = `dot ${i.resolved ? "on" : i.severity === "critical" ? "" : "warn"}`;
+        const msg = document.createElement("span"); msg.className = "hi-msg";
+        msg.textContent = i.what + (i.error ? ` — ${i.error}` : "");
+        msg.title = `${i.what}${i.error ? "\n" + i.error : ""}${i.detail ? "\n" + i.detail : ""}`;
+        const meta = document.createElement("span"); meta.className = "hi-meta";
+        const t = new Date((i.last_at || Date.now() / 1000) * 1000);
+        const hm = `${String(t.getHours()).padStart(2, "0")}.${String(t.getMinutes()).padStart(2, "0")}`;
+        meta.textContent = `${i.count > 1 ? `×${i.count} · ` : ""}${i.resolved ? "Pulih · " : ""}${hm}`;
+        row.append(dot, msg, meta);
+        box.appendChild(row);
+      });
+      grid.appendChild(box);
+    }
   }
   function closeAiDetail() {
     if (!deck.open) return;
@@ -1521,6 +1755,7 @@
         if (ev.open_settings) openSettings(ev.open_settings);
         renderDeck(ev.ai_status);
         if (!ev.ai_status || !ev.ai_status.providers) refreshDeckSoon();
+        if (ev.self_health) renderSelfHealth(ev.self_health);
         voiceEnabled = !!ev.state.voice_enabled;
         userTitle = ev.user_title || "Sir";
         $("modeText").textContent = voiceEnabled ? "SUARA + TEKS" : "TEKS";
@@ -1543,6 +1778,7 @@
         agendaItems = ev.agenda || []; renderAgenda();
         renderBuild(ev.build);
         renderPaused(!!ev.state.paused);
+        renderGesture(ev.gesture);
         renderUpdate(ev.state.update);
         renderAi(ev.ai);
         renderAlarm(ev.state.alarm || { ringing: false });
@@ -1560,6 +1796,7 @@
       case "media": updateMedia(ev); break;
       case "lamp": renderLamp(ev); break;
       case "metrics": renderPerf(ev); break;
+      case "gesture": renderGesture(ev); break;
       case "weather": updateWeather(ev); break;
       case "timers": timers = ev.timers || []; renderTimers(); break;
       case "agenda": agendaItems = ev.items || []; renderAgenda(); break;
@@ -1568,6 +1805,7 @@
       case "routines": if (cp.open && cp.section === "Rutinitas") renderSettings("Rutinitas"); break;
       case "workspace_sessions": if (cp.open && cp.section === "Ruang Kerja") renderSettings("Ruang Kerja"); break;
       case "ai_status": renderDeck(ev); break;
+      case "self_health": renderSelfHealth(ev); break;
       case "dictation": $("dictBadge").classList.toggle("show", !!ev.active); break;
       case "listening": startCountdown(ev.seconds, ev.kind || "wake"); break;
       case "heard": addLog({ type: "heard", text: ev.text, ts: ev.ts }); break;

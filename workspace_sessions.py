@@ -572,9 +572,11 @@ def _restore_environment(env: dict) -> list[str]:
                     effect_file, zones_file = keyboard_light._files()
                     if kb.get("active") == "effect" and kb.get("effect"):
                         effect_file.write_text(str(kb["effect"]))
+                        keyboard_light.clear_saved()
                         return "lampu keyboard"
                     if kb.get("zones"):
                         zones_file.write_text(str(kb["zones"]))
+                        keyboard_light.clear_saved()
                         return "lampu keyboard"
             except Exception:
                 pass
