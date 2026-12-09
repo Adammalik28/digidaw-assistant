@@ -602,6 +602,11 @@ class _Handler(BaseHTTPRequestHandler):
                 import gesture_mouse
                 msg = gesture_mouse.switch_cursor_mode()
                 return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:profile" or action.startswith("gesture:profile:"):
+                import gesture_mouse
+                prof = action.split(":", 2)[2] if action.count(":") >= 2 else ""
+                msg = gesture_mouse.set_profile(prof)
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
             elif action == "gesture:pip":
                 import gesture_mouse
                 ok = open_gesture_pip()

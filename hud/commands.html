@@ -786,7 +786,7 @@
       </div>
       <div class="brand-text">
         <h1>Daftar Perintah Digidaw</h1>
-        <div class="brand-sub"><span class="dot-live"></span> 301 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
+        <div class="brand-sub"><span class="dot-live"></span> 306 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
       </div>
     </div>
 
@@ -1111,15 +1111,15 @@ const DATABASE = [
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "klik tombol [login / mulai / fullscreen]",
-    desc: "Klik Tombol Instan (~0,02–0,4 dtk lokal via pintasan semantik + cache piksel + RapidOCR dwibahasa ID/EN), klik di posisi kursor, dan otomatis fallback ke AI Vision untuk ikon tanpa teks.",
+    desc: "Klik Tombol Instan (~0,01–0,3 dtk lokal via pintasan semantik + pohon aksesibilitas AT-SPI2 + cache piksel + RapidOCR dwibahasa ID/EN), klik di posisi kursor, dan fallback AI Vision hibrida.",
     variations: ["klik tombol login", "klik tombol mulai", "klik kanan tombol mulai", "klik dua kali tombol skip iklan", "klik di sini", "klik kanan di sini"],
     badge: "fast", badgeLabel: "Klik Instan"
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
-    voice: "mode gesture / matikan gesture", run: "mode gesture",
-    desc: "Kendalikan kursor mouse lewat kamera (otomatis jeda jika aplikasi kamera dibuka): Tangan rileks/telunjuk = gerak stabil (knuckle-anchor) · Cubit telunjuk+jempol = klik kiri · Cubit 2x = klik dua kali · Tahan cubit = drag · Tengah+jempol = klik kanan · 2 jari = scroll · Peace tahan = play/pause · 3 jari = pindah workspace · Shaka = volume · Kepal/5 jari = istirahat.",
-    variations: ["mode gestur trackpad", "mode gestur absolut", "kalibrasi gestur", "reset kalibrasi gestur", "status gestur", "buka pratinjau gestur", "tutup pratinjau gestur", "matikan mode gestur"],
+    voice: "mode gesture / profil gestur [presentasi / media / browser]", run: "mode gesture",
+    desc: "Kendalikan kursor lewat kamera dengan profil otomatis per-aplikasi (Presentasi = ganti slide & layar penuh · Media = seek/next · Browser = pindah tab · Desktop = pindah workspace) + hemat baterai saat diam: Cubit = klik kiri · 2x = dobel klik · Tahan = drag · Tengah = klik kanan · 2 jari = scroll · Peace = play/fullscreen · 3 jari = geser kontekstual · Shaka = volume · Kepal/5 jari = istirahat.",
+    variations: ["mode gestur trackpad", "profil gestur presentasi", "profil gestur otomatis", "kalibrasi gestur", "buka pratinjau gestur", "matikan mode gestur"],
     badge: "fast", badgeLabel: "Gestur Kamera"
   },
   {
@@ -1168,9 +1168,9 @@ const DATABASE = [
   },
   {
     cat: "agents", catName: "Agen Koding Terminal & Proyek Dev",
-    voice: "ketik ke Antigravity [instruksi]",
-    desc: "Menempelkan instruksi suara atau dari HP langsung ke terminal agen koding secara aman (dengan konfirmasi sebelum menekan Enter bila diminta).",
-    variations: ["ketik ke Antigravity jalankan pytest", "kirim ke Claude rapikan komponen login dan tekan enter"],
+    voice: "ketik ke Antigravity [instruksi] / setujui Antigravity",
+    desc: "Menempelkan instruksi suara ke terminal agen koding, atau menyetujui / menolak permintaan konfirmasi agen, menjalankan test proyek (pytest/npm/cargo), dan membalas langsung lewat suara.",
+    variations: ["ketik ke Antigravity jalankan pytest", "setujui Antigravity", "tolak Claude", "jalankan test di Antigravity", "balas ke agen lanjutkan refactoring"],
     badge: "smart", badgeLabel: "Bridge"
   },
   {
@@ -1781,9 +1781,16 @@ const DATABASE = [
   {
     cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
     voice: "rangkum dokumen ini / simpan hasil analisis",
-    desc: "Membaca dan menganalisis dokumen PDF, Word, Excel, atau kode yang terbuka, menjawab pertanyaan isinya, dan menyimpan rangkumannya.",
+    desc: "Membaca dan menganalisis dokumen PDF, Word, Excel, atau kode yang terbuka dengan streaming suara kalimat-per-kalimat, menjawab pertanyaan isinya, dan menyimpan rangkumannya.",
     variations: ["apa kesimpulan PDF ini", "simpan hasil analisis dokumen"],
     badge: "ai", badgeLabel: "RAG / Doc"
+  },
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "cari di dokumen saya tentang [topik] / indeks dokumen saya", run: "indeks dokumen saya",
+    desc: "Pencarian Semantik & RAG Offline (SQLite FTS5 + embedding lokal Ollama + sitasi file/halaman): cari pembahasan spesifik di seluruh PDF, Word, PowerPoint, catatan, dan memori jangka panjang Anda tanpa internet.",
+    variations: ["cari di dokumen saya tentang TCP dan UDP", "di catatan saya apa jadwal bimbingan", "indeks dokumen saya", "status indeks dokumen"],
+    badge: "offline", badgeLabel: "RAG Offline"
   },
   {
     cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",

@@ -19,6 +19,7 @@ from __future__ import annotations
 import collections
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -44,8 +45,39 @@ MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/han
 ABS_MAX = 10000
 TARGET_ACTIVE_FPS = 30.0
 TARGET_IDLE_FPS = 6.0
+TARGET_DEEP_IDLE_FPS = 2.5
 IDLE_DROP_SECONDS = 3.0
+DEEP_IDLE_SECONDS = 45.0
 PREVIEW_TTL_SECONDS = 3.5
+
+# Per-app context gesture profiles
+PROFILE_NAMES = ("auto", "desktop", "presentation", "media", "browser")
+PROFILE_LABELS_ID = {
+    "desktop": "DESKTOP",
+    "presentation": "PRESENTASI",
+    "media": "MEDIA",
+    "browser": "BROWSER",
+}
+_PRESENTATION_CLASS_RE = re.compile(
+    r"(?:impress|soffice|libreoffice|okular|evince|zathura|sioyek|pdfpc|impressive|papers|mupdf|qpdfview)",
+    re.I,
+)
+_PRESENTATION_TITLE_RE = re.compile(
+    r"(?:google slides|powerpoint|presentasi|canva\b.*\b(?:slide|present)|\.pdf\b|pitch\.com|keynote|slides\s*[-–—])",
+    re.I,
+)
+_MEDIA_CLASS_RE = re.compile(
+    r"(?:mpv|vlc|celluloid|haruna|totem|spotify|elisa|rhythmbox|stremio|kodi|freetube)",
+    re.I,
+)
+_MEDIA_TITLE_RE = re.compile(
+    r"(?:youtube|netflix|twitch|prime video|disney\+|bilibili|vidio\.com|iqiyi|wetv|vimeo|hotstar|spotify)",
+    re.I,
+)
+_BROWSER_CLASS_RE = re.compile(
+    r"(?:firefox|zen|chromium|chrome|brave|vivaldi|edge|librewolf|floorp|opera)",
+    re.I,
+)
 
 # MediaPipe 21-landmark indices
 WRIST = 0
@@ -1027,6 +1059,8 @@ _state = {
     "active": False,
     "pose": "off",
     "mode": "absolute",
+    "profile": "desktop",
+    "profile_override": "auto",
     "fps": 0.0,
     "hand_seen": False,
     "low_light": False,
@@ -1038,6 +1072,44 @@ _preview_lock = threading.Lock()
 _preview = {"jpeg": b"", "requested_at": 0.0, "updated_at": 0.0}
 _sm: GestureStateMachine | None = None
 _saved_center = [0.50, 0.45]
+_profile_cache = {"at": 0.0, "profile": "desktop", "win_class": "", "win_title": "", "address": ""}
+
+
+def detect_app_profile(win_class: str, win_title: str) -> str:
+    """Classify the active window into a gesture profile ('presentation', 'media', 'browser', 'desktop')."""
+    wc = (win_class or "").strip()
+    wt = (win_title or "").strip()
+    if _PRESENTATION_CLASS_RE.search(wc) or _PRESENTATION_TITLE_RE.search(wt):
+        return "presentation"
+    if _MEDIA_CLASS_RE.search(wc) or _MEDIA_TITLE_RE.search(wt):
+        return "media"
+    if _BROWSER_CLASS_RE.search(wc):
+        return "browser"
+    return "desktop"
+
+
+def _active_app_context(max_age: float = 0.8) -> tuple[str, dict]:
+    """Return `(resolved_profile, win_meta)` using manual override or cached Hyprland active window."""
+    with _lock:
+        override = str(_state.get("profile_override") or "auto")
+    now = time.time()
+    if now - _profile_cache["at"] >= max_age:
+        wc = wt = addr = ""
+        try:
+            import linux_desktop as ld
+            raw = ld._hypr_json("activewindow") if hasattr(ld, "_hypr_json") else None
+            if isinstance(raw, dict):
+                wc = str(raw.get("class") or "")
+                wt = str(raw.get("title") or "")
+                addr = str(raw.get("address") or "")
+        except Exception:
+            pass
+        detected = detect_app_profile(wc, wt)
+        _profile_cache.update(at=now, profile=detected, win_class=wc, win_title=wt, address=addr)
+    resolved = _profile_cache["profile"] if override == "auto" else override
+    with _lock:
+        _state["profile"] = resolved
+    return resolved, dict(_profile_cache)
 
 
 def set_announce(fn):
@@ -1158,10 +1230,11 @@ def _render_preview(frame, pts: list[tuple[float, ...]] | None, sm: GestureState
 
     pose_id = POSE_LABELS_ID.get(sm.pose, sm.pose.upper())
     mode_id = "TRACKPAD" if sm.cursor_mode == "relative" else "ABSOLUT"
-    boost_tag = " | AUTO-CAHAYA" if low_light else ""
-    label = f"{pose_id} | {mode_id}{boost_tag}"
-    cv2.rectangle(vis, (6, 6), (min(w - 6, 14 + len(label) * 9), 28), (12, 20, 32), -1)
-    cv2.putText(vis, label, (10, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (80, 235, 255), 1, cv2.LINE_AA)
+    prof_id = PROFILE_LABELS_ID.get(str(_state.get("profile") or "desktop"), "DESKTOP")
+    boost_tag = " | CAHAYA" if low_light else ""
+    label = f"{pose_id} | {mode_id} | {prof_id}{boost_tag}"
+    cv2.rectangle(vis, (6, 6), (min(w - 6, 14 + len(label) * 8), 28), (12, 20, 32), -1)
+    cv2.putText(vis, label, (10, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (80, 235, 255), 1, cv2.LINE_AA)
     ok, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
     return buf.tobytes() if ok else b""
 
@@ -1169,20 +1242,47 @@ def _render_preview(frame, pts: list[tuple[float, ...]] | None, sm: GestureState
 def _run_digidaw_shortcut(action: tuple):
     kind = action[0]
     try:
+        profile, win_meta = _active_app_context(max_age=0.6)
+        addr = win_meta.get("address") or None
         if kind == "media_toggle":
-            import media
-            media.media_control("toggle")
-            _play_tick("action")
-            with _lock:
-                _state["last_action"] = "Play/Pause"
-            _emit_state()
+            if profile == "presentation":
+                import linux_desktop as ld
+                key = "f5" if re.search(r"impress|soffice|libreoffice", win_meta.get("win_class") or "", re.I) else "f"
+                ld.send_keys([key], addr)
+                _play_tick("action")
+                with _lock:
+                    _state["last_action"] = "Layar Penuh Slide"
+                _emit_state()
+            else:
+                import media
+                media.media_control("toggle")
+                _play_tick("action")
+                with _lock:
+                    _state["last_action"] = "Play/Pause"
+                _emit_state()
         elif kind == "workspace_delta":
             import linux_desktop as ld
             delta = int(action[1])
-            ld.dispatch("workspace", "e+1" if delta > 0 else "e-1")
+            if profile == "presentation":
+                ld.send_keys(["right" if delta > 0 else "left"], addr)
+                label = "Slide Berikutnya" if delta > 0 else "Slide Sebelumnya"
+            elif profile == "media":
+                if re.search(r"spotify", f"{win_meta.get('win_class','')} {win_meta.get('win_title','')}", re.I):
+                    import media
+                    media.media_control("next" if delta > 0 else "previous")
+                    label = "Lagu Berikutnya" if delta > 0 else "Lagu Sebelumnya"
+                else:
+                    ld.send_keys(["right" if delta > 0 else "left"], addr)
+                    label = "Maju Video" if delta > 0 else "Mundur Video"
+            elif profile == "browser":
+                ld.send_keys(["ctrl", "tab"] if delta > 0 else ["ctrl", "shift", "tab"], addr)
+                label = "Tab Berikutnya" if delta > 0 else "Tab Sebelumnya"
+            else:
+                ld.dispatch("workspace", "e+1" if delta > 0 else "e-1")
+                label = "WS berikutnya" if delta > 0 else "WS sebelumnya"
             _play_tick("action")
             with _lock:
-                _state["last_action"] = "WS berikutnya" if delta > 0 else "WS sebelumnya"
+                _state["last_action"] = label
             _emit_state()
         elif kind == "volume_delta":
             import linux_desktop as ld
@@ -1330,6 +1430,11 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                 if idle_mins > 0 and (loop_t0 - last_hand_at) >= idle_mins * 60:
                     stop_reason = f"tidak ada tangan selama {idle_mins} menit"
                     break
+                # Refresh active per-app gesture profile at most once per second
+                prev_prof = _state.get("profile")
+                new_prof, _ = _active_app_context(max_age=0.9)
+                if new_prof != prev_prof:
+                    _emit_state()
 
             ok, frame = cap.read()
             if not ok or frame is None:
@@ -1411,7 +1516,13 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                         _state["hand_seen"] = pts is not None
                 _emit_state()
 
-            target_fps = TARGET_ACTIVE_FPS if (loop_t0 - last_hand_at) < IDLE_DROP_SECONDS else TARGET_IDLE_FPS
+            idle_for = loop_t0 - last_hand_at
+            if idle_for < IDLE_DROP_SECONDS:
+                target_fps = TARGET_ACTIVE_FPS
+            elif idle_for < DEEP_IDLE_SECONDS:
+                target_fps = TARGET_IDLE_FPS
+            else:
+                target_fps = TARGET_DEEP_IDLE_FPS
             sleep_for = (1.0 / target_fps) - (time.time() - loop_t0)
             if sleep_for > 0.002:
                 stop_ev.wait(sleep_for)
@@ -1552,12 +1663,52 @@ def gesture_calibrate(reset: bool = False) -> str:
     return calibrate(reset=reset)
 
 
+def set_profile(profile: str = "") -> str:
+    """Set or cycle per-app gesture profile ('auto', 'desktop', 'presentation', 'media', 'browser')."""
+    raw = (profile or "").strip().lower()
+    aliases = {
+        "auto": "auto", "otomatis": "auto", "adaptif": "auto",
+        "desktop": "desktop", "standar": "desktop", "normal": "desktop", "workspace": "desktop",
+        "presentation": "presentation", "presentasi": "presentation", "slide": "presentation", "pdf": "presentation",
+        "media": "media", "video": "media", "film": "media", "youtube": "media", "musik": "media",
+        "browser": "browser", "web": "browser", "tab": "browser",
+    }
+    with _lock:
+        if not raw:
+            cur = str(_state.get("profile_override") or "auto")
+            idx = PROFILE_NAMES.index(cur) if cur in PROFILE_NAMES else 0
+            chosen = PROFILE_NAMES[(idx + 1) % len(PROFILE_NAMES)]
+        else:
+            chosen = aliases.get(raw)
+            if not chosen:
+                return f"Profil gestur '{profile}' tidak dikenali, {T}. Pilihan: otomatis, desktop, presentasi, media, atau browser."
+        _state["profile_override"] = chosen
+    resolved, _ = _active_app_context(max_age=0.0)
+    _emit_state()
+    if chosen == "auto":
+        return f"Profil gestur diatur otomatis mengikuti aplikasi aktif (sekarang {PROFILE_LABELS_ID.get(resolved, resolved).lower()}), {T}."
+    desc = {
+        "presentation": "geser 3 jari untuk ganti slide dan peace untuk layar penuh",
+        "media": "geser 3 jari untuk maju/mundur video atau lagu dan peace untuk play/pause",
+        "browser": "geser 3 jari untuk pindah tab browser dan peace untuk play/pause",
+        "desktop": "geser 3 jari untuk pindah workspace Hyprland dan peace untuk play/pause",
+    }.get(chosen, "")
+    return f"Profil gestur diubah ke {PROFILE_LABELS_ID.get(chosen, chosen).lower()} ({desc}), {T}."
+
+
+def gesture_profile(profile: str = "auto") -> str:
+    """Switch hand-gesture per-app profile ('profil gestur presentasi', 'profil gestur media',
+    'profil gestur browser', 'profil gestur desktop', 'profil gestur otomatis')."""
+    return set_profile(profile)
+
+
 def gesture_status() -> str:
     """Report whether camera hand-gesture mouse mode is active ("status mode gestur", "apakah gestur aktif")."""
     s = status()
     if s["active"]:
         seen = "tangan terdeteksi" if s["hand_seen"] else "belum ada tangan di depan kamera"
-        return f"Mode gestur sedang aktif ({s['mode']}, {seen}), {T}."
+        prof = PROFILE_LABELS_ID.get(s.get("profile", "desktop"), "desktop").lower()
+        return f"Mode gestur sedang aktif ({s['mode']}, profil {prof}, {seen}), {T}."
     ok, why = dependencies_ok()
     if not ok:
         return f"Mode gestur nonaktif dan belum siap ({why}), {T}."
@@ -1577,4 +1728,4 @@ def gesture_preview(show: bool = True) -> str:
     return f"Pratinjau kamera gestur saya tampilkan di pojok layar, {T}." if ok else f"Pratinjau kamera gestur belum bisa dibuka, {T}."
 
 
-AI_TOOLS = [gesture_mode, gesture_calibrate, gesture_status, gesture_preview]
+AI_TOOLS = [gesture_mode, gesture_calibrate, gesture_profile, gesture_status, gesture_preview]

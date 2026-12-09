@@ -28,6 +28,11 @@ EMBED_MODEL = "gemini-embedding-001"   # text-embedding-004 was retired by Googl
 EMBED_DIMS = 768
 ALL_IN_PROMPT = 25                     # up to this many facts simply all go into the prompt (no lookup needed)
 SEMANTIC_FILE = config.STATE_DIR / "memory_semantic.json"
+_OLLAMA_EMBED_CANDIDATES = (
+    "nomic-embed-text", "mxbai-embed-large", "all-minilm",
+    "bge-m3", "bge-small", "snowflake-arctic-embed",
+)
+_ollama_embed_cache = {"at": 0.0, "model": ""}
 _lock = threading.RLock()
 _backfill_running = False
 _query_emb_cache: collections.OrderedDict[tuple[int, str], list[float]] = collections.OrderedDict()
@@ -51,25 +56,67 @@ def _save(items: list[dict]):
 
 # ───────────────────────────── embeddings ─────────────────────────────
 
+def _discover_ollama_embed_model() -> str:
+    """Return an installed lightweight Ollama embedding model name, or '' if none is installed."""
+    import os
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return ""
+    now = time.time() if "time" in globals() else __import__("time").time()
+    if now - _ollama_embed_cache["at"] < 120.0:
+        return _ollama_embed_cache["model"]
+    found = ""
+    try:
+        import requests
+        url = f"{getattr(config, 'LOCAL_LLM_URL', 'http://127.0.0.1:11434').rstrip('/')}/api/tags"
+        r = requests.get(url, timeout=1.0)
+        if r.ok:
+            names = [str(m.get("name") or "") for m in (r.json().get("models") or [])]
+            for cand in _OLLAMA_EMBED_CANDIDATES:
+                hit = next((n for n in names if n.lower().startswith(cand)), "")
+                if hit:
+                    found = hit
+                    break
+    except Exception:
+        found = ""
+    _ollama_embed_cache["at"] = now
+    _ollama_embed_cache["model"] = found
+    return found
+
+
+def _get_local_embedding(text: str) -> list[float]:
+    """Offline semantic vector via local Ollama `/api/embed` when a dedicated embed model is installed."""
+    model = _discover_ollama_embed_model()
+    if not model or not (text or "").strip():
+        return []
+    try:
+        import requests
+        url = f"{getattr(config, 'LOCAL_LLM_URL', 'http://127.0.0.1:11434').rstrip('/')}/api/embed"
+        r = requests.post(url, json={"model": model, "input": text}, timeout=3.0)
+        if r.ok:
+            embs = r.json().get("embeddings") or []
+            if embs and isinstance(embs[0], list):
+                return [float(v) for v in embs[0]]
+    except Exception:
+        pass
+    return []
+
+
 def _get_embedding(text: str) -> list[float]:
-    """Get a vector representation of text using Gemini Embeddings."""
+    """Get a vector representation of text using Gemini Embeddings, falling back to local Ollama embed."""
     try:
         client = llm.get_client()
-        if not client:
-            return []
-        from google.genai import types
-        response = client.models.embed_content(
-            model=EMBED_MODEL,
-            contents=text,
-            config=types.EmbedContentConfig(output_dimensionality=EMBED_DIMS),
-        )
-        # response.embeddings is a list; each element has a .values attribute
-        values = response.embeddings[0].values
-        # Convert to plain Python list of floats for JSON serialisation
-        return [float(v) for v in values]
+        if client:
+            from google.genai import types
+            response = client.models.embed_content(
+                model=EMBED_MODEL,
+                contents=text,
+                config=types.EmbedContentConfig(output_dimensionality=EMBED_DIMS),
+            )
+            values = response.embeddings[0].values
+            return [float(v) for v in values]
     except Exception as e:
-        log.warning("Embedding gagal, memakai mode tanpa vektor: %s", e)
-        return []
+        log.warning("Embedding Gemini gagal, mencoba fallback lokal: %s", e)
+    return _get_local_embedding(text)
 
 
 def _cosine_similarity(v1: list[float], v2: list[float]) -> float:

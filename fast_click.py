@@ -831,9 +831,8 @@ def find_best_match(
     }
 
 
-def _active_window_crop(pil_img, monitor: dict, hide_own: bool) -> tuple[object, int, int, str, bool]:
-    """Crop screenshot to the focused Hyprland window when cleanly inside `monitor`.
-    Returns (cropped_pil_img, offset_x_px, offset_y_px, win_class, is_browser)."""
+def _active_window_info(hide_own: bool = True) -> dict:
+    """Return active Hyprland window metadata `{pid, win_class, title, rect, is_browser, raw}`."""
     import linux_desktop as ld
     win = None
     try:
@@ -845,28 +844,160 @@ def _active_window_crop(pil_img, monitor: dict, hide_own: bool) -> tuple[object,
     except Exception:
         win = None
     if not win:
-        return pil_img, 0, 0, "", False
+        return {"pid": 0, "win_class": "", "title": "", "rect": None, "is_browser": False, "raw": None}
+    title = str(win.get("title") or "")
+    if hide_own and "digidaw" in title.lower():
+        return {"pid": 0, "win_class": "", "title": "", "rect": None, "is_browser": False, "raw": None}
     win_class = str(win.get("class") or win.get("process") or "")
     is_browser = bool(_BROWSER_CLASS_RE.search(win_class))
-    if hide_own and "digidaw" in str(win.get("title") or "").lower():
-        return pil_img, 0, 0, "", False
     at = win.get("at")
     size = win.get("size")
-    if not (isinstance(at, (list, tuple)) and isinstance(size, (list, tuple)) and len(at) == 2 and len(size) == 2):
+    rect = None
+    if isinstance(at, (list, tuple)) and isinstance(size, (list, tuple)) and len(at) == 2 and len(size) == 2:
+        rect = (float(at[0]), float(at[1]), float(size[0]), float(size[1]))
+    try:
+        pid = int(win.get("pid") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    return {"pid": pid, "win_class": win_class, "title": title, "rect": rect, "is_browser": is_browser, "raw": win}
+
+
+def _active_window_crop(pil_img, monitor: dict, hide_own: bool) -> tuple[object, int, int, str, bool]:
+    """Crop screenshot to the focused Hyprland window when cleanly inside `monitor`.
+    Returns (cropped_pil_img, offset_x_px, offset_y_px, win_class, is_browser)."""
+    info = _active_window_info(hide_own=hide_own)
+    rect = info["rect"]
+    if not rect:
         return pil_img, 0, 0, "", False
     scale = float(monitor.get("scale") or 1.0) or 1.0
     mx, my = float(monitor.get("x", 0)), float(monitor.get("y", 0))
-    px1 = max(0, int(round((float(at[0]) - mx) * scale)))
-    py1 = max(0, int(round((float(at[1]) - my) * scale)))
-    px2 = min(pil_img.width, int(round((float(at[0]) + float(size[0]) - mx) * scale)))
-    py2 = min(pil_img.height, int(round((float(at[1]) + float(size[1]) - my) * scale)))
+    wx, wy, ww, wh = rect
+    px1 = max(0, int(round((wx - mx) * scale)))
+    py1 = max(0, int(round((wy - my) * scale)))
+    px2 = min(pil_img.width, int(round((wx + ww - mx) * scale)))
+    py2 = min(pil_img.height, int(round((wy + wh - my) * scale)))
     if px2 - px1 < 160 or py2 - py1 < 120:
         return pil_img, 0, 0, "", False
-    return pil_img.crop((px1, py1, px2, py2)), px1, py1, win_class, is_browser
+    return pil_img.crop((px1, py1, px2, py2)), px1, py1, info["win_class"], info["is_browser"]
+
+
+def _try_atspi_locate(
+    target_body: str,
+    clean: str,
+    *,
+    hide_own: bool = True,
+    monitor: dict | None = None,
+    win_info: dict | None = None,
+) -> dict | None:
+    """Tier 0.5: Query native Linux AT-SPI2 accessibility tree (~8-25 ms, works on icon-only ARIA buttons too)."""
+    try:
+        import atspi_bridge
+    except Exception:
+        return None
+    if getattr(atspi_bridge, "_worker_disabled", False) or os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        if getattr(atspi_bridge, "fetch_nodes", None) is getattr(atspi_bridge, "_REAL_FETCH_NODES", None):
+            return None
+    cands = target_candidates(clean)
+    if not cands:
+        return None
+    info = win_info if win_info is not None else _active_window_info(hide_own=hide_own)
+    want_tab = any(k in (target_body or "").lower() for k in ("tab", "tutup tab", "new tab"))
+    try:
+        return atspi_bridge.find_node(
+            cands,
+            win_pid=info["pid"],
+            win_class=info["win_class"],
+            win_title=info["title"],
+            win_rect=info["rect"],
+            monitor=monitor,
+            want_tab=want_tab,
+        )
+    except Exception as e:
+        diag.warn_once("fast_click.atspi", "AT-SPI2 lookup gagal, lanjut ke OCR", e)
+        return None
+
+
+def locate_target(
+    target: str,
+    *,
+    full_img=None,
+    monitor: dict | None = None,
+    hide_own: bool = True,
+    allow_ocr: bool = True,
+) -> dict | None:
+    """Locate a UI element locally via AT-SPI2 (Tier 0.5), patch cache (Tier 1), or local OCR (Tier 2)
+    without clicking. Used by hybrid `screen_agent` to skip redundant cloud Vision `_aim()` calls."""
+    import pc_control
+
+    target_body, _, _ = parse_click_modifiers(target)
+    clean, _ = clean_target(target_body)
+    if not clean:
+        return None
+
+    # Tier 0.5: AT-SPI2 accessibility tree
+    atspi_hit = _try_atspi_locate(target_body, clean, hide_own=hide_own, monitor=monitor)
+    if atspi_hit is not None and atspi_hit.get("x") is not None and atspi_hit.get("y") is not None:
+        lx, ly = int(atspi_hit["x"]), int(atspi_hit["y"])
+        nx = ny = None
+        if monitor:
+            scale = float(monitor.get("scale") or 1.0) or 1.0
+            mw = max(1.0, float(monitor.get("width") or 1) / scale)
+            mh = max(1.0, float(monitor.get("height") or 1) / scale)
+            nx = max(0.0, min(1000.0, (lx - float(monitor.get("x", 0))) / mw * 1000.0))
+            ny = max(0.0, min(1000.0, (ly - float(monitor.get("y", 0))) / mh * 1000.0))
+        return {
+            "lx": lx, "ly": ly, "nx": nx, "ny": ny,
+            "text": str(atspi_hit["text"]),
+            "score": float(atspi_hit["score"]),
+            "source": "atspi",
+            "role": str(atspi_hit.get("role") or ""),
+        }
+
+    if not allow_ocr:
+        return None
+
+    import cv2
+    import numpy as np
+
+    if full_img is None or monitor is None:
+        try:
+            full_img, monitor = pc_control.focused_picture(hide_own=hide_own)
+        except Exception:
+            return None
+
+    crop_img, ox, oy, win_class, is_browser = _active_window_crop(full_img, monitor, hide_own=hide_own)
+    full_rgb = np.array(full_img.convert("RGB"))
+    full_gray = cv2.cvtColor(full_rgb, cv2.COLOR_RGB2GRAY)
+
+    cached = _cache_lookup(win_class, clean, full_gray)
+    if cached is not None:
+        nx, ny, label = cached
+        lx, ly = pc_control.to_layout(monitor, nx, ny)
+        return {"lx": lx, "ly": ly, "nx": nx, "ny": ny, "text": label, "score": 0.99, "source": "cache"}
+
+    crop_rgb = np.array(crop_img.convert("RGB"))
+    hit = find_best_match(crop_rgb, target_body, is_browser=is_browser)
+    crop_area = crop_img.width * crop_img.height
+    full_area = max(1, full_img.width * full_img.height)
+    if hit is None and crop_area < 0.65 * full_area:
+        hit = find_best_match(full_rgb, target_body, is_browser=False)
+        if hit is not None:
+            ox, oy = 0, 0
+    if hit is None:
+        return None
+    fx = ox + float(hit["x"])
+    fy = oy + float(hit["y"])
+    nx = fx / float(full_img.width) * 1000.0
+    ny = fy / float(full_img.height) * 1000.0
+    lx, ly = pc_control.to_layout(monitor, nx, ny)
+    return {
+        "lx": lx, "ly": ly, "nx": nx, "ny": ny,
+        "text": str(hit["text"]), "score": float(hit["score"]), "source": "ocr",
+    }
 
 
 def click_target(target: str, button: str = "left", double: bool = False) -> str | None:
-    """Attempt instant local click for `target` (Tiers 0 -> 1 -> 2).
+    """Attempt instant local click for `target` (Tiers 0 -> 0.5 AT-SPI2 -> 1 Cache -> 2 OCR).
     Returns a spoken Indonesian reply if handled (or guarded), or None to fall back to Vision (Tier 3)."""
     import cv2
     import numpy as np
@@ -885,8 +1016,43 @@ def click_target(target: str, button: str = "left", double: bool = False) -> str
         print(f"[klik-instan] Lapis 0 (semantik) '{clean}' -> {(time.perf_counter() - t0) * 1000:.0f} ms")
         return sem
 
-    # Grab current focused monitor & crop to active window
     hide_own = not bool(_OWN_WINDOW_RE.search(target or ""))
+
+    # ── Tier 0.5: AT-SPI2 Accessibility Tree (~8-25ms, zero screenshot needed for safe clicks!) ──
+    atspi_hit = _try_atspi_locate(target_body, clean, hide_own=hide_own)
+    if atspi_hit is not None:
+        matched_label = str(atspi_hit["text"])
+        has_xy = atspi_hit.get("x") is not None and atspi_hit.get("y") is not None
+        action_ref = atspi_hit.get("action_ref")
+        can_invoke = bool(action_ref) and button == "left" and not double
+        if has_xy or can_invoke:
+            guarded_front = pc_control.front_window() if hasattr(pc_control, "front_window") else ""
+
+            def _perform_atspi(verify_live: bool = False) -> str:
+                if verify_live:
+                    cur_front = pc_control.front_window() if hasattr(pc_control, "front_window") else ""
+                    if guarded_front and cur_front and cur_front != guarded_front:
+                        return f"Jendela aktif sudah berubah, klik tombol {matched_label} dibatalkan demi keamanan, {T}."
+                if has_xy:
+                    lx, ly = int(atspi_hit["x"]), int(atspi_hit["y"])
+                    pc_control.click(lx, ly, button=button, double=double)
+                    loc = f"di ({lx},{ly})"
+                else:
+                    import atspi_bridge
+                    if not atspi_bridge.invoke_node_action(action_ref):
+                        return f"Tombol {matched_label} tidak merespons aksi aksesibilitas, {T}."
+                    loc = "via aksi AT-SPI2"
+                ms = (time.perf_counter() - t0) * 1000.0
+                metrics.count("klik_instan_atspi")
+                events.emit("tool", name="layar:klik_instan", args={"sasaran": matched_label[:50], "sumber": "atspi", "ms": round(ms)})
+                print(f"[klik-instan] Lapis 0.5 (AT-SPI2 {atspi_hit.get('role') or 'ui'} skor {atspi_hit['score']}): '{matched_label}' {loc} dalam {ms:.0f} ms")
+                return f"Sudah diklik, {T}."
+
+            if RISKY_CLICK_RE.search(f"{_norm_text(target_body)} {_norm_text(matched_label)}"):
+                return safety.guard(f"mengklik tombol {matched_label}", lambda: _perform_atspi(verify_live=True), always=True)
+            return _perform_atspi()
+
+    # Grab current focused monitor & crop to active window
     try:
         full_img, monitor = pc_control.focused_picture(hide_own=hide_own)
     except Exception as e:

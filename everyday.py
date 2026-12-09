@@ -608,9 +608,59 @@ def explain_last_error() -> str:
         source = _error_part(_ocr_screen_text()[0])
     if source and local_llm.available():
         # (with a plain instruction the small model answered 4 of 6 errors with "tidak ada konteks"; like this, 10 of 10)
-        reply = local_llm.generate(_EXPLAIN_SYSTEM, f"Pesan error:\n{source}", max_tokens=160, temperature=0.2, history=_EXPLAIN_EXAMPLES)
-        if reply and not _NO_HELP_RE.search(reply):
-            return reply.replace("*", "").replace("`", "").strip()
+        live = None
+        try:
+            import brain
+            if config.STREAM_REPLIES:
+                live = brain.get_live()
+        except Exception:
+            live = None
+        if live is not None:
+            import tts
+            st = {"raw": "", "buf": "", "voiced": False, "aborted": False}
+
+            def _on_tok(delta: str):
+                if st["aborted"] or not delta:
+                    return
+                st["raw"] += delta
+                if "<think>" in st["raw"] and "</think>" not in st["raw"]:
+                    return
+                if _NO_HELP_RE.search(local_llm.strip_thinking(st["raw"])):
+                    st["aborted"] = True
+                    if st["voiced"]:
+                        live.abort()
+                        tts.stop()
+                    return
+                st["buf"] += delta
+                if "<think>" in st["buf"]:
+                    st["buf"] = re.sub(r"<think>.*?</think>", "", st["buf"], flags=re.DOTALL)
+                parts = tts.LiveSpeech.BREAK_RE.split(st["buf"])
+                if len(parts) > 1:
+                    done_p, st["buf"] = parts[:-1], parts[-1]
+                    chunk = " ".join(done_p).replace("*", "").replace("`", "").strip()
+                    if len(chunk) >= tts.LiveSpeech.MIN_CHARS:
+                        live.feed(chunk + " ")
+                        st["voiced"] = True
+                    elif chunk:
+                        st["buf"] = f"{chunk} {st['buf']}".lstrip()
+
+            reply = local_llm.generate_stream(_EXPLAIN_SYSTEM, f"Pesan error:\n{source}", max_tokens=160, temperature=0.2,
+                                              history=_EXPLAIN_EXAMPLES, on_token=_on_tok)
+            if reply and not _NO_HELP_RE.search(reply):
+                if st["voiced"] and not st["aborted"]:
+                    tail = local_llm.strip_thinking(st["buf"]).replace("*", "").replace("`", "").strip()
+                    if tail:
+                        live.feed(tail)
+                    live.flush()
+                    live.covered = True
+                return reply.replace("*", "").replace("`", "").strip()
+            if st["voiced"]:
+                live.abort()
+                tts.stop()
+        else:
+            reply = local_llm.generate(_EXPLAIN_SYSTEM, f"Pesan error:\n{source}", max_tokens=160, temperature=0.2, history=_EXPLAIN_EXAMPLES)
+            if reply and not _NO_HELP_RE.search(reply):
+                return reply.replace("*", "").replace("`", "").strip()
     return ai_skills.analyze_screen("Jelaskan singkat error yang terlihat di layar ini dan cara memperbaikinya.")
 
 

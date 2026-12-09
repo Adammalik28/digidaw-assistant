@@ -1734,31 +1734,47 @@ class NeuralVoice:
         ready = threading.Condition()
 
         def prefetch():
+            from concurrent.futures import ThreadPoolExecutor
             cursor = 1
-            while not self._stop.is_set():
-                text = live.sentence(cursor, wait=True)
-                if text is None:
-                    break
-                cursor += 1
-                if not self._is_cached(text) and config.TTS_ENGINE == "edge" and self.edge_ok():
-                    while True:
-                        nxt = live.sentence(cursor, wait=False)
-                        if nxt is None or self._is_cached(nxt) or len(text) + 1 + len(nxt) > STREAM_GROUP_CHARS:
+            pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts-pre")
+            try:
+                while not self._stop.is_set():
+                    text = live.sentence(cursor, wait=True)
+                    if text is None:
+                        break
+                    cursor += 1
+                    if not self._is_cached(text) and config.TTS_ENGINE == "edge" and self.edge_ok():
+                        while True:
+                            nxt = live.sentence(cursor, wait=False)
+                            if nxt is None or self._is_cached(nxt) or len(text) + 1 + len(nxt) > STREAM_GROUP_CHARS:
+                                break
+                            text = f"{text} {nxt}"
+                            cursor += 1
+                    entry = [text, None, False]
+                    with ready:
+                        batches.append(entry)
+                        ready.notify_all()
+
+                    def _fetch_job(e=entry, t=text):
+                        res = self._fetch_ahead(t) if not self._stop.is_set() and not self._answer_cut else (None, False)
+                        with ready:
+                            e[1] = res
+                            e[2] = True
+                            ready.notify_all()
+
+                    pool.submit(_fetch_job)
+                    # Backpressure: keep at most 2 in-flight prefetches ahead of playback
+                    while not self._stop.is_set():
+                        with ready:
+                            pending_cnt = sum(1 for e in batches if not e[2])
+                        if pending_cnt < 2:
                             break
-                        text = f"{text} {nxt}"
-                        cursor += 1
-                entry = [text, None, False]
+                        time.sleep(0.05)
+            finally:
+                pool.shutdown(wait=True)
                 with ready:
-                    batches.append(entry)
+                    state["done"] = True
                     ready.notify_all()
-                result = self._fetch_ahead(text) if not self._stop.is_set() and not self._answer_cut else (None, False)
-                with ready:
-                    entry[1] = result
-                    entry[2] = True
-                    ready.notify_all()
-            with ready:
-                state["done"] = True
-                ready.notify_all()
 
         def take_entry(entry):
             with ready:
@@ -1898,7 +1914,7 @@ class LiveSpeech:
     whole answer. close() = no more text is coming. covered = the brain's final reply is exactly what was spoken here,
     so it must not be said a second time."""
 
-    MIN_CHARS = 25          # a shorter piece waits for the next one: no choppy "Ya." on its own
+    MIN_CHARS = 18          # punchy sentence-1 starts quickly without choppy single-word bursts
     BREAK_RE = re.compile(r"(?<=[.!?])\s+(?=\S)|\s*\n+\s*")
 
     def __init__(self, shape=None):

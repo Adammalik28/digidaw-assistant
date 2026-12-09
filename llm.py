@@ -630,3 +630,82 @@ def generate(contents, system_instruction: str | None = None, max_tokens: int = 
                     break
     mark_failed(tried)
     raise RuntimeError(short_reason())
+
+
+_REAL_GENERATE = generate
+
+
+def generate_stream(
+    contents,
+    system_instruction: str | None = None,
+    max_tokens: int = 600,
+    temperature: float = 0.4,
+    on_chunk=None,
+) -> str:
+    """Streaming one-shot Gemini generation without tools: forwards non-thought text deltas to `on_chunk` as soon
+    as they arrive so LiveSpeech can start voicing sentence 1 while later sentences are still being written.
+    Automatically delegates to `generate(...)` when tests monkeypatch `llm.generate`."""
+    if generate is not _REAL_GENERATE:
+        ans = generate(contents, system_instruction=system_instruction, max_tokens=max_tokens, temperature=temperature)
+        if on_chunk and ans:
+            on_chunk(ans)
+        return ans
+
+    from google.genai import types
+
+    client = get_client()
+    if not client:
+        mark_failed(tried=False)
+        raise RuntimeError(short_reason())
+
+    models = candidates()
+    tried, slow_failures = False, 0
+    for model in models:
+        tried = True
+        pieces: list[str] = []
+        emitted = False
+        try:
+            record_call(model)
+            stream = client.models.generate_content_stream(
+                model=model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    max_output_tokens=max_tokens,
+                    temperature=temperature,
+                    thinking_config=thinking_config(model),
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                ),
+            )
+            for chunk in stream:
+                cand = chunk.candidates[0] if getattr(chunk, "candidates", None) else None
+                if cand is None or not getattr(cand, "content", None):
+                    continue
+                delta = "".join(p.text for p in (cand.content.parts or []) if getattr(p, "text", None) and not getattr(p, "thought", False))
+                if delta:
+                    pieces.append(delta)
+                    if on_chunk is not None:
+                        on_chunk(delta)
+                        emitted = True
+            full = "".join(pieces)
+            if not full.strip():
+                raise RuntimeError("respons kosong dari Gemini")
+            mark_ok(model)
+            return clean(full)
+        except Exception as e:
+            print(f"[AI] {model} (stream): {report_error(model, e)}")
+            if emitted:
+                # Partial text was already voiced; return what we got rather than speaking a duplicate retry
+                partial = clean("".join(pieces))
+                if partial:
+                    return partial
+                raise
+            kind = classify(e)
+            if kind in GLOBAL_FAILURES:
+                break
+            if kind == "busy":
+                slow_failures += 1
+                if slow_failures >= 3:
+                    break
+    mark_failed(tried)
+    raise RuntimeError(short_reason())

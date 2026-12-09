@@ -280,13 +280,14 @@ def forget_correction(word: str) -> str:
 import agent_monitor
 import automations
 import gesture_mouse
+import local_rag
 import self_health
 import setup_manager
 import workspace_sessions
 
 ALL_SKILLS = (everyday.AI_TOOLS + web_agent.AI_TOOLS + morning_report.AI_TOOLS + quick_facts.AI_TOOLS + sysadmin.AI_TOOLS + name_spotter.AI_TOOLS + sc.AI_TOOLS + media.AI_TOOLS + window_manager.AI_TOOLS + ai_skills.AI_TOOLS
               + protocols.AI_TOOLS + hud_server.AI_TOOLS + project_builder.AI_TOOLS + security_scan.AI_TOOLS + antigravity_analysis.AI_TOOLS + screen_context.AI_TOOLS + generator.AI_TOOLS + alarms.AI_TOOLS + agenda.AI_TOOLS + mobile_server.AI_TOOLS + gcal_sync.AI_TOOLS + notifications.AI_TOOLS + weather.AI_TOOLS + smarthome.AI_TOOLS + home_auto.AI_TOOLS + watchers.AI_TOOLS + daily.AI_TOOLS + whatsapp.AI_TOOLS + metrics.AI_TOOLS + pc_control.AI_TOOLS + file_tools.AI_TOOLS + screen_agent.AI_TOOLS + mind.AI_TOOLS + undo.AI_TOOLS + assist.AI_TOOLS + keyboard_light.AI_TOOLS
-              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS + setup_manager.AI_TOOLS + gesture_mouse.AI_TOOLS + self_health.AI_TOOLS
+              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS + setup_manager.AI_TOOLS + gesture_mouse.AI_TOOLS + local_rag.AI_TOOLS + self_health.AI_TOOLS
               + [ai_status, learned_habits, forget_correction, say])
 def _usable(fn) -> bool:
     """Gemini must be able to build a schema from the function signature; one bad tool would make every
@@ -450,14 +451,15 @@ _GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
      {"screen_context", "screen_agent"},
      {"analyze_screen", "debug_screen", "capture_agenda_from_screen", "take_screenshot", "open_last_screenshot",
       "close_last_screenshot", "copy_screen_text", "explain_last_error", "click_here", "screen_record"}),
-    (re.compile(r"\b(?:file|berkas|folder|direktori|dokumen|pdf|doc|docx|excel|xlsx|ppt|pptx|catatan|note|notepad|"
+    (re.compile(r"\b(?:file|berkas|folder|direktori|dokumen|pdf|doc|docx|excel|xlsx|ppt|pptx|catatan|note|notepad|materi|indeks|"
                 r"clipboard|salin|copy|kopi|tempel|paste|ketik|tulis|dikte|tekan|tombol|shortcut|hapus|buang|"
                 r"pindah|rename|ganti nama|sampah|trash|recycle|bersih|cache|temp)\b", re.I),
-     {"file_tools", "rag_skills"},
+     {"file_tools", "rag_skills", "local_rag"},
      {"open_folder", "create_folder", "find_files", "open_file", "delete_file", "open_project", "project_location",
       "empty_recycle_bin", "recycle_bin_status", "clean_temp_files", "system_cleanup", "list_notes",
       "open_last_note", "close_notes_window", "delete_last_note", "append_to_last_note", "read_last_note", "get_clipboard",
-      "set_clipboard", "clipboard_history", "paste_previous", "type_text", "press_keys", "start_dictation"}),
+      "set_clipboard", "clipboard_history", "paste_previous", "type_text", "press_keys", "start_dictation",
+      "index_local_knowledge", "search_local_knowledge", "knowledge_index_status"}),
     (re.compile(r"\b(?:buka|tutup|close|keluar|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
                 r"aturan|otomasi|protokol|protocol|rutinitas|mode senyap|senyap|diam|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
                 r"kipas|fan|daya|power|audio|speaker|mikrofon|mic|skrip|script|dnd|jangan ganggu|notif|"
@@ -647,6 +649,51 @@ def set_live(live):
     global _live
     _live = live
     _voiced.clear()
+
+
+def get_live():
+    """Return the active tts.LiveSpeech object for the current foreground command turn, or None."""
+    return _live
+
+
+def stream_gemini(
+    contents,
+    *,
+    system_instruction: str | None = None,
+    max_tokens: int = 600,
+    temperature: float = 0.4,
+    prefix: str = "",
+) -> str:
+    """Generate a Gemini text answer and stream completed sentences straight to LiveSpeech when active.
+    Sets `live.covered = True` on completion so `core.py` does not speak the same answer twice."""
+    live = _live if (_live is not None and config.STREAM_REPLIES) else None
+    if live is None:
+        ans = llm.generate(contents, system_instruction=system_instruction, max_tokens=max_tokens, temperature=temperature)
+        return f"{prefix} {ans}".strip() if prefix else ans
+
+    voiced = {"any": False, "prefixed": False}
+
+    def on_chunk(delta: str):
+        if not delta:
+            return
+        if prefix and not voiced["prefixed"]:
+            live.feed(prefix.rstrip() + " ")
+            voiced["prefixed"] = True
+            voiced["any"] = True
+        live.feed(delta)
+        voiced["any"] = True
+
+    ans = llm.generate_stream(
+        contents,
+        system_instruction=system_instruction,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        on_chunk=on_chunk,
+    )
+    if voiced["any"]:
+        live.flush()
+        live.covered = True
+    return f"{prefix} {ans}".strip() if prefix else ans
 
 
 def speaking_aloud() -> bool:
@@ -1135,10 +1182,12 @@ LOCAL_TOOL_GROUPS = [
     (r"pesan|chat|notif|notifikasi|whatsapp|telegram|email|surel|obrolan|grup|telepon|telpon|telfon|nelpon|menelepon|menelpon|panggilan|missed call", [
         "read_notifications", "summarize_notifications"]),
     (r"balas|bales|kirim (?:pesan|wa|whatsapp)", ["reply_message"]),
-    (r"file|berkas|folder|direktori|dokumen|unduhan|download", ["open_folder", "open_file", "find_files"]),
+    (r"file|berkas|folder|direktori|dokumen|materi|indeks|unduhan|download", [
+        "open_folder", "open_file", "find_files", "search_local_knowledge", "index_local_knowledge", "knowledge_index_status"]),
     (r"ketik|ketikkan|tekan|shortcut|tombol|enter", ["type_text", "press_keys"]),
     (r"screenshot|screenshoot|tangkap layar|tangkapan layar", ["take_screenshot", "open_last_screenshot", "close_last_screenshot"]),
-    (r"ingat|lupa|tentang saya|tentang aku|kebiasaan|favorit|kesukaan|pelajari|saran rutinitas", ["recall_memories", "learned_habits", "learned_routines", "suggest_routine"]),
+    (r"ingat|lupa|tentang saya|tentang aku|kebiasaan|favorit|kesukaan|pelajari|saran rutinitas", [
+        "recall_memories", "search_local_knowledge", "learned_habits", "learned_routines", "suggest_routine"]),
     (r"kunci|matikan|shutdown|restart|mulai ulang|sleep|tidurkan", [
         "lock_workstation", "shutdown_pc", "restart_pc", "sleep_pc"]),
     (r"cari|carikan|google|search", ["google_search"]),

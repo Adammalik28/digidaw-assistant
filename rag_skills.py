@@ -288,8 +288,9 @@ INFO_RE = re.compile(r"^(?:ini )?(?:file|dokumen|berkas)(?: apa)?(?: ini)?$|^(?:
 DETAIL_RE = re.compile(r"\b(?:detail|lengkap|rinci|semua poin|per bab|per halaman|per slide|panjang)\b", re.I)
 
 
-def _ask(question: str, label: str, kind: str, doc: dict, info_mode: bool) -> tuple[str, str]:
-    """(spoken answer, full answer)."""
+def _ask(question: str, label: str, kind: str, doc: dict, info_mode: bool, prefix: str = "") -> tuple[str, str]:
+    """(spoken answer, full answer). Streams the LISAN: portion sentence-by-sentence to LiveSpeech while
+    the longer LENGKAP: Markdown section finishes generating in parallel."""
     from google.genai import types
     meta = ", ".join(f"{k}: {v}" for k, v in doc["meta"].items() if k not in ("size",))
     text = doc["text"][:MAX_CHARS]
@@ -306,7 +307,73 @@ def _ask(question: str, label: str, kind: str, doc: dict, info_mode: bool) -> tu
               "LENGKAP: <jawaban lengkap dalam markdown (boleh poin-poin, sebut halaman/slide/sheet bila relevan)>")
     contents = [prompt] + [types.Part.from_bytes(data=img, mime_type="image/png" if img[:4] == b"\x89PNG" else "image/jpeg")
                            for img in doc.get("images", [])[:4]]
-    raw = llm.generate(contents, max_tokens=1800)
+
+    live = None
+    try:
+        import brain
+        if config.STREAM_REPLIES:
+            live = brain.get_live()
+    except Exception:
+        live = None
+
+    if live is not None:
+        st = {"buf": "", "in_spoken": False, "done_spoken": False, "voiced": False, "prefixed": False}
+        _HOLD = 12  # hold back tail bytes so "LENGKAP:" marker is never spoken aloud
+
+        def _feed_clean(chunk_txt: str):
+            cleaned = re.sub(r"[*#_`>]+", "", chunk_txt)
+            if not cleaned:
+                return
+            if prefix and not st["prefixed"]:
+                live.feed(prefix.rstrip() + " ")
+                st["prefixed"] = True
+                st["voiced"] = True
+            live.feed(cleaned)
+            st["voiced"] = True
+
+        def on_chunk(delta: str):
+            if st["done_spoken"] or not delta:
+                return
+            st["buf"] += delta
+            if not st["in_spoken"]:
+                m_start = re.search(r"LISAN:\s*", st["buf"])
+                if m_start:
+                    st["buf"] = st["buf"][m_start.end():]
+                    st["in_spoken"] = True
+                elif len(st["buf"]) >= 48 and "LISAN" not in st["buf"]:
+                    st["in_spoken"] = True
+                else:
+                    return
+            m_end = re.search(r"\n?\s*LENGKAP:", st["buf"])
+            if m_end:
+                _feed_clean(st["buf"][:m_end.start()])
+                st["buf"] = ""
+                st["done_spoken"] = True
+                if st["voiced"]:
+                    live.flush()
+                    live.covered = True
+                return
+            if len(st["buf"]) > _HOLD:
+                emit, st["buf"] = st["buf"][:-_HOLD], st["buf"][-_HOLD:]
+                _feed_clean(emit)
+
+        raw = llm.generate_stream(contents, max_tokens=1800, on_chunk=on_chunk)
+        if not st["done_spoken"]:
+            tail = st["buf"]
+            if not st["in_spoken"]:
+                m_s = re.search(r"LISAN:\s*", tail)
+                tail = tail[m_s.end():] if m_s else tail
+            m_e = re.search(r"\n?\s*LENGKAP:", tail)
+            if m_e:
+                tail = tail[:m_e.start()]
+            if tail.strip():
+                _feed_clean(tail)
+            if st["voiced"]:
+                live.flush()
+                live.covered = True
+    else:
+        raw = llm.generate(contents, max_tokens=1800)
+
     spoken = re.search(r"LISAN:\s*(.+?)(?:\n\s*LENGKAP:|$)", raw, re.S)
     full = re.search(r"LENGKAP:\s*(.+)$", raw, re.S)
     spoken_text = (spoken.group(1) if spoken else raw).strip()
@@ -367,12 +434,7 @@ def analisis_dokumen(pertanyaan: str = "", path: str = "") -> str:
 
     if not doc["text"].strip() and not doc.get("images"):
         return f"{label} kosong atau isinya tidak bisa dibaca sebagai teks, {T}."
-    try:
-        spoken, full = _ask(question or "file apa ini", label, kind, doc, info_mode)
-    except Exception as e:
-        return f"Maaf {T}, analisis {label} gagal: {e}"
-    _last.update(file=file_path, label=label, question=question or "file apa ini", full=full, when=time.time())
-
+    head = ""
     if info_mode:
         meta = doc["meta"]
         facts = [kind]
@@ -386,6 +448,13 @@ def analisis_dokumen(pertanyaan: str = "", path: str = "") -> str:
             facts.append(_size(int(meta["size"])))
         author = meta.get("author") or meta.get("creator")
         head = f"Ini {label}, {', '.join(facts)}" + (f", dibuat oleh {author}" if author else "") + "."
+    try:
+        spoken, full = _ask(question or "file apa ini", label, kind, doc, info_mode, prefix=head)
+    except Exception as e:
+        return f"Maaf {T}, analisis {label} gagal: {e}"
+    _last.update(file=file_path, label=label, question=question or "file apa ini", full=full, when=time.time())
+
+    if info_mode:
         return f"{head} {spoken}"
     return spoken
 

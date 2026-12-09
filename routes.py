@@ -134,6 +134,12 @@ SITE_SEARCH = [
      lambda m: ("gesture_mode", {"on": False})),
     (r"(?:ganti |ubah )?(?:mode )?(?:gestur(?:e)?|mouse tangan|mouse kamera) (?:ke |jadi )?(absolut|absolute|relatif|relative|trackpad)",
      lambda m: ("gesture_mode", {"on": True, "mode": m[1]})),
+    (r"(?:profil|profile) (?:mode )?(?:gestur(?:e)?|mouse tangan) (?:ke |jadi )?(otomatis|auto|adaptif|desktop|standar|presentasi|presentation|slide|pdf|media|video|musik|browser|web)",
+     lambda m: ("gesture_profile", {"profile": m[1]})),
+    (r"(?:ganti |ubah |atur |pakai )?profil (?:mode )?(?:gestur(?:e)?|mouse tangan)(?: (?:ke |jadi )?(otomatis|auto|adaptif|desktop|standar|presentasi|presentation|slide|pdf|media|video|musik|browser|web))?",
+     lambda m: ("gesture_profile", {"profile": m[1] or ""})),
+    (r"(?:mode )?(?:gestur(?:e)?|mouse tangan) (?:untuk |mode )?(presentasi|presentation|slide|media|browser)",
+     lambda m: ("gesture_profile", {"profile": m[1]})),
     (r"(?:reset|kembalikan) kalibrasi (?:mode )?(?:gestur(?:e)?|mouse tangan|kamera)",
      lambda m: ("gesture_calibrate", {"reset": True})),
     (r"(?:kalibrasi|pusatkan|sesuaikan posisi) (?:kotak |posisi |mode |kamera )?(?:gestur(?:e)?|mouse tangan|tangan)",
@@ -212,6 +218,14 @@ ASSISTANT = [
     (r"(?:ketik|ketikkan|kirim|kirimkan)(?: instruksi| perintah| pesan)? ke (?:terminal |agen )?(antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini cli|codex|aider|opencode|agen) "
      r"(.+?)(?: (?:dan|lalu) (?:tekan |klik )?enter)?",
      lambda m: ("send_to_agent", {"agent": m[1], "instruction": m[2], "press_enter": bool(re.search(r" (?:dan|lalu) (?:tekan |klik )?enter$", m[0]))})),
+    (r"(?:setujui|izinkan|acc|approve)(?: langkah| perubahan| perintah)? (?:agen|agent|antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini(?: cli)?|codex|aider|opencode)",
+     lambda m: ("respond_to_agent", {"decision": "approve", "agent": "" if "agen" in m[0].split()[-1] or "agent" in m[0].split()[-1] else m[0].split()[-1]})),
+    (r"(?:tolak|batalkan|deny|reject)(?: langkah| perubahan| perintah)? (?:agen|agent|antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini(?: cli)?|codex|aider|opencode)",
+     lambda m: ("respond_to_agent", {"decision": "reject", "agent": "" if "agen" in m[0].split()[-1] or "agent" in m[0].split()[-1] else m[0].split()[-1]})),
+    (r"(?:jalankan|run) (?:test|tes|pytest|uji) (?:di |pada )?(?:terminal )?(?:(antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini(?: cli)?|codex|aider|opencode|agen|agent))",
+     lambda m: ("respond_to_agent", {"decision": "test", "agent": "" if m[1] in ("agen", "agent") else m[1]})),
+    (r"balas(?: ke)? (?:terminal )?(antigravity|anti gravity|antifravity|agy|claude(?: code)?|gemini(?: cli)?|codex|aider|opencode|agen|agent) (.+)",
+     lambda m: ("respond_to_agent", {"decision": "reply", "agent": "" if m[1] in ("agen", "agent") else m[1], "message": m[2]})),
     (r"(?:lanjutkan|buka)(?: lagi)? (?:ngoding |koding |coding )?(?:proyek|project) (?:koding )?(?:terakhir|kemarin|tadi|yang dikerjakan agen(?: tadi)?)",
      lambda m: ("open_last_coding_project", {})),
     # ── smart automation rules ("aturan otomatis") ──
@@ -388,6 +402,14 @@ SCREEN = [
     (r"(?:(?:pindah|beralih|balik|kembali) )?(?:(?:ke )?tab|ke tap|ketab|kedap) sebelumn+ya", lambda m: ("navigate", {"action": "previous_tab"})),
     (r"buka (?:lagi )?tab yang (?:tadi|baru) (?:di)?tutup", lambda m: ("navigate", {"action": "reopen_tab"})),
     (r"(?:ke )?paling (atas|bawah)(?: halaman)?", lambda m: ("navigate", {"action": "top" if m[1] == "atas" else "bottom"})),
+    # ── offline local semantic RAG ("indeks dokumen", "cari di dokumen saya tentang ...") ──
+    (r"(?:indeks|perbarui indeks|scan indeks|memindai indeks) (?:dokumen|berkas|file|catatan|materi|pengetahuan)(?: (?:saya|ku|lokal))?(?: (?:di |folder )?(.+))?",
+     lambda m: ("index_local_knowledge", {"folder": (m[1] or "").strip()})),
+    (r"(?:status|cek|lihat) indeks (?:dokumen|pengetahuan|catatan|lokal)(?: saya)?",
+     lambda m: ("knowledge_index_status", {})),
+    (r"(?:cari|carikan|cariin|cek|tanya)(?: di| ke)? (?:dokumen|catatan|materi|memori|catatan dan dokumen|dokumen dan catatan)(?: (?:saya|ku|lokal))?(?: tentang| soal| mengenai)? (.+)|"
+     r"di (?:dokumen|catatan|materi|memori)(?: (?:saya|ku))?(?: kemarin| minggu lalu)? (.+)",
+     lambda m: ("search_local_knowledge", {"query": (m[1] or m[2]).strip()})),
     # ── the document that is open ──
     (r"(?:(?:analisis|analisa|cek|lihat) )?(?:(?:ini )?(?:file|dokumen|berkas) apa(?: ini)?|ini (?:file|dokumen|berkas) apa|info file(?: ini)?)",
      lambda m: ("analisis_dokumen", {"pertanyaan": "file apa ini"})),

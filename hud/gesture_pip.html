@@ -96,6 +96,7 @@
   </div>
   <div class="bar">
     <button type="button" id="modeBtn" title="Ubah Absolut / Trackpad">Mode</button>
+    <button type="button" id="profBtn" title="Ganti profil per-aplikasi (Otomatis / Presentasi / Media / Browser / Desktop)">Profil</button>
     <button type="button" id="calBtn" title="Pusatkan kotak ke posisi tangan sekarang">Kalibrasi</button>
     <button type="button" class="danger" id="offBtn" title="Matikan mode gestur">Matikan</button>
   </div>
@@ -107,6 +108,14 @@
   const metaText = document.getElementById("metaText");
   const emptyMsg = document.getElementById("emptyMsg");
   const modeBtn = document.getElementById("modeBtn");
+  const profBtn = document.getElementById("profBtn");
+
+  const PROF_ID = {
+    desktop: "Desktop",
+    presentation: "Slide",
+    media: "Media",
+    browser: "Browser",
+  };
 
   const POSE_ID = {
     point: "MENUNJUK",
@@ -136,6 +145,7 @@
   }
 
   document.getElementById("modeBtn").addEventListener("click", () => act("gesture:mode"));
+  document.getElementById("profBtn").addEventListener("click", () => act("gesture:profile"));
   document.getElementById("calBtn").addEventListener("click", () => act("gesture:calibrate"));
   document.getElementById("offBtn").addEventListener("click", async () => {
     await act("gesture:stop");
@@ -151,9 +161,12 @@
     emptyMsg.hidden = true;
     const p = POSE_ID[g.pose] || (g.pose || "SIAGA").toUpperCase();
     poseText.textContent = g.last_action ? `${p} · ${g.last_action}` : p;
-    const light = g.low_light ? " · Auto-Cahaya" : "";
-    metaText.textContent = `${g.mode === "relative" ? "Trackpad" : "Absolut"} · ${g.fps || 0} fps${light}`;
+    const light = g.low_light ? " · Cahaya" : "";
+    const profName = PROF_ID[g.profile] || "Desktop";
+    const autoMark = (g.profile_override && g.profile_override !== "auto") ? "" : "Auto:";
+    metaText.textContent = `${g.mode === "relative" ? "Trackpad" : "Absolut"} · ${autoMark}${profName} · ${g.fps || 0} fps${light}`;
     modeBtn.textContent = g.mode === "relative" ? "Trackpad" : "Absolut";
+    profBtn.textContent = (g.profile_override && g.profile_override !== "auto") ? profName : `Auto (${profName})`;
   }
 
   const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);

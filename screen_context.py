@@ -221,9 +221,9 @@ def summarize_current_page(question: str = "") -> str:
             song_title = (snap.get("title") or "").strip()
             song_artist = (snap.get("artist") or "").strip()
             if song_title:
-                import llm
+                import brain
                 by = f" oleh {song_artist}" if song_artist and song_artist.lower() not in song_title.lower() else ""
-                ans = llm.generate(
+                ans = brain.stream_gemini(
                     f"Lagu yang sedang diputar: {song_title}{by}.\n"
                     f"Permintaan user: {question}\n"
                     f"Jelaskan secara singkat makna atau arti lagu tersebut dalam bahasa Indonesia yang enak didengar "
@@ -252,10 +252,10 @@ def summarize_current_page(question: str = "") -> str:
         _focus(w)
         return ai_skills.analyze_screen(
             (question or "Ringkas isi halaman web yang sedang dibuka") + f" (halaman: {title}). Jawab singkat, bahasa Indonesia.")
-    import llm
+    import brain
     ask = question or "Ringkas isi halaman ini dalam 3-5 kalimat, sebut poin terpentingnya."
     try:
-        answer = llm.generate(
+        answer = brain.stream_gemini(
             f"Judul: {title}\nURL: {url}\n\nIsi halaman:\n{text[:12000]}\n\n"
             f"Permintaan user: {ask}\nJawab dalam bahasa Indonesia yang enak didengar (akan dibacakan), tanpa markdown, "
             f"maksimal 90 kata.", max_tokens=600)

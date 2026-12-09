@@ -119,6 +119,7 @@ _cpu_prev: dict[int, tuple[float, float]] = {}   # pid -> (cpu_time_sum, wall_ts
 _done_hooks: list = []               # fn(session_dict) called whenever an agent finishes a task
 _started = False
 _last_announce_at = 0.0
+_pending_approval: dict = {}         # latest agent session awaiting confirmation/reply
 
 
 def _under_test() -> bool:
@@ -738,6 +739,208 @@ def _scan_long_builds(now: float, term_by_pid: dict[int, dict]):
                 ANNOUNCE(msg, "info", push=False)
 
 
+def _detect_test_command(cwd: str) -> str:
+    """Pick the most appropriate test command for a project directory."""
+    if not cwd or not os.path.isdir(cwd):
+        return "pytest"
+    p = Path(cwd)
+    if (p / "tests" / "run_all.sh").is_file():
+        return "SDL_AUDIODRIVER=dummy bash tests/run_all.sh"
+    if (p / "pytest.ini").is_file() or (p / "pyproject.toml").is_file() or (p / "tests").is_dir():
+        return "pytest -q"
+    if (p / "Cargo.toml").is_file():
+        return "cargo test"
+    if (p / "go.mod").is_file():
+        return "go test ./..."
+    if (p / "package.json").is_file():
+        return "npm test"
+    return "pytest"
+
+
+def _deliver_to_terminal(sess: dict, text: str = "", *, press_enter: bool = True, keys: list[str] | None = None) -> bool:
+    """Paste text (if any) and/or press keys inside an agent's terminal without permanently clobbering the clipboard."""
+    import linux_desktop as ld
+    hwnd = sess.get("hwnd") or ""
+    if not hwnd:
+        return False
+    ws = str(sess.get("workspace") or "")
+    if ws.isdigit():
+        ld.switch_workspace(ws)
+    ld.focus(hwnd)
+    time.sleep(0.15)
+    old_clip = ld.clipboard_get() if text else ""
+    if text:
+        ld.clipboard_set(text)
+        ld.send_keys(["ctrl", "shift", "v"], address=hwnd)
+    if keys:
+        if text:
+            time.sleep(0.08)
+        ld.send_keys(keys, address=hwnd)
+    if press_enter:
+        time.sleep(0.10)
+        ld.send_keys(["enter"], address=hwnd)
+    if text and old_clip:
+        threading.Timer(1.0, lambda: ld.clipboard_set(old_clip)).start()
+    return True
+
+
+def _fire_waiting(sess: dict):
+    """Announce an agent waiting for approval/input and arm one-word confirmation or voice reply."""
+    global _last_announce_at
+    info = dict(sess)
+    brand = info["brand"]
+    proj = info["project"]
+    ws = info.get("workspace") or ""
+    where = _where_phrase(proj, ws)
+    prompt = (info.get("pending_prompt") or info.get("summary") or "").strip()
+    snippet = f": {prompt[:110]}" if prompt else ""
+    approve_payload = str(info.get("approve_text") if info.get("approve_text") is not None else "y")
+
+    with _lock:
+        _pending_approval.clear()
+        _pending_approval.update({
+            "key": info.get("key", ""),
+            "slug": info.get("slug", ""),
+            "brand": brand,
+            "project": proj,
+            "cwd": info.get("cwd", ""),
+            "workspace": ws,
+            "hwnd": info.get("hwnd", ""),
+            "prompt": prompt,
+            "approve_text": approve_payload,
+            "at": time.time(),
+        })
+
+    try:
+        import presence
+        away = presence.is_away()
+    except Exception:
+        away = False
+
+    if away:
+        if not _quiet_voice_blocked():
+            events.emit(
+                "alert",
+                text=f"{brand}{where} menunggu persetujuan{snippet}. Balas lewat HUD HP: setujui atau tolak.",
+                level="warning",
+                push=True,
+            )
+        return
+
+    if _quiet_voice_blocked() or ANNOUNCE is None:
+        return
+    if not _wait_until_turn_quiet(timeout=18.0):
+        return
+    if _quiet_voice_blocked():
+        return
+
+    now = time.time()
+    if now - _last_announce_at < 5.0:
+        return
+    _last_announce_at = now
+
+    if info.get("hwnd"):
+        import persona
+        import safety
+        rp = _real_project(proj)
+        target_desc = f"menyetujui langkah {brand}" + (f" ({rp})" if rp else "")
+        asking = persona._pronouns(
+            f"{T}, {brand}{where} menunggu konfirmasi{snippet}. Bilang setujui atau tolak."
+        )
+        safety.guard(
+            target_desc,
+            lambda s=dict(info), ap=approve_payload: _apply_agent_decision("approve", s, message=ap),
+            always=True,
+            asking=asking,
+            on_cancel=lambda s=dict(info): _apply_agent_decision("reject", s),
+        )
+        ANNOUNCE(asking, "info", listen=config.FOLLOWUP_SECONDS, push=False)
+    else:
+        ANNOUNCE(f"{T}, {brand}{where} menunggu konfirmasi{snippet}.", "info", push=False)
+
+
+def _apply_agent_decision(decision: str, sess: dict, *, message: str = "") -> str:
+    """Execute approve / reject / test / custom reply against a coding agent terminal."""
+    dec = (decision or "approve").strip().lower()
+    brand = sess.get("brand") or "Agen"
+    rp = _real_project(sess.get("project", ""))
+    proj_part = f" ({rp})" if rp else ""
+
+    if not sess.get("hwnd"):
+        return f"Jendela terminal {brand} tidak terdeteksi untuk menerima jawaban, {T}."
+
+    with _lock:
+        if sess.get("key") in _sessions:
+            _sessions[sess["key"]]["state"] = "working" if dec != "reject" else "idle"
+            _sessions[sess["key"]]["pending_prompt"] = ""
+        if _pending_approval.get("key") == sess.get("key"):
+            _pending_approval.clear()
+
+    if dec == "approve":
+        payload = message if message else str(sess.get("approve_text") if sess.get("approve_text") is not None else "y")
+        ok = _deliver_to_terminal(sess, payload, press_enter=True)
+        _publish()
+        return f"Persetujuan dikirim ke {brand}{proj_part}, {T}." if ok else f"Gagal mengirim ke {brand}, {T}."
+
+    if dec == "reject":
+        ok = _deliver_to_terminal(sess, message or "n", press_enter=True)
+        _publish()
+        return f"Penolakan dikirim ke {brand}{proj_part}, {T}." if ok else f"Gagal mengirim ke {brand}, {T}."
+
+    if dec == "test":
+        cmd = message.strip() or _detect_test_command(sess.get("cwd", ""))
+        ok = _deliver_to_terminal(sess, cmd, press_enter=True)
+        _publish()
+        return f"Menjalankan tes '{cmd}' di terminal {brand}{proj_part}, {T}." if ok else f"Gagal mengirim tes ke {brand}, {T}."
+
+    # Custom spoken reply
+    if not message.strip():
+        return f"Pesan balasan untuk {brand} belum disebutkan, {T}."
+    ok = _deliver_to_terminal(sess, message.strip(), press_enter=True)
+    _publish()
+    return f"Balasan dikirim ke {brand}{proj_part}, {T}."
+
+
+def respond_to_agent(decision: str = "approve", agent: str = "", message: str = "") -> str:
+    """Approve, reject, run project tests, or reply directly to a terminal coding agent by voice
+    ('setujui Antigravity', 'tolak Claude', 'setujui langkah agen', 'jalankan test di Antigravity', 'balas ke agen lanjutkan')."""
+    dec = (decision or "approve").strip().lower()
+    if dec in ("setujui", "setuju", "izinkan", "ok", "ya", "lanjut", "lanjutkan", "acc", "approve"):
+        dec = "approve"
+    elif dec in ("tolak", "batalkan", "batal", "tidak", "jangan", "reject", "deny"):
+        dec = "reject"
+    elif dec in ("test", "tes", "uji", "pytest", "jalankan test", "jalankan tes"):
+        dec = "test"
+    else:
+        dec = "reply"
+
+    # Drop any queued safety prompt for agent decision quietly without firing on_cancel ('n')
+    try:
+        import safety
+        if safety.has_pending() and safety.pending_description().lower().startswith("menyetujui langkah"):
+            safety._pending = None
+    except Exception:
+        pass
+
+    if not _sessions:
+        try:
+            scan_once()
+        except Exception:
+            pass
+
+    sess = None
+    if not agent and _pending_approval.get("key"):
+        with _lock:
+            sess = _sessions.get(_pending_approval["key"]) or dict(_pending_approval)
+    if sess is None:
+        sess = _pick_session(agent)
+    if not sess:
+        return f"Belum ada sesi agen koding yang terdeteksi untuk dibalas, {T}."
+    if sess.get("hwnd") and dec == "approve" and not message and _pending_approval.get("key") == sess.get("key"):
+        message = str(_pending_approval.get("approve_text") or "y")
+    return _apply_agent_decision(dec, dict(sess), message=message)
+
+
 def on_external_event(data: dict) -> dict:
     """Receive instant lifecycle event from POST /api/agent-event or scripts/digidaw_agent_event.py."""
     now = time.time()
@@ -747,7 +950,7 @@ def on_external_event(data: dict) -> dict:
     cwd = str(data.get("cwd") or "").strip()
     proj = str(data.get("project") or "").strip() or _project_info(cwd)[0]
     status = str(data.get("status") or data.get("event") or "done").lower()
-    summary = str(data.get("summary") or "").strip()[:160]
+    summary = str(data.get("summary") or data.get("prompt") or data.get("question") or "").strip()[:160]
     key = f"ext:{slug}:{proj}"
 
     with _lock:
@@ -756,19 +959,32 @@ def on_external_event(data: dict) -> dict:
             "project": proj, "cwd": cwd, "hwnd": "", "workspace": str(data.get("workspace") or ""),
             "started_at": now, "work_started": now, "idle_since": 0.0,
             "last_done_at": 0.0, "last_duration": float(data.get("duration") or 15.0),
-            "changed_files": 0, "tool_children": 0,
+            "changed_files": 0, "tool_children": 0, "pending_prompt": "",
         }
         sess.update(summary=summary, updated_at=now, external=True)
+        if data.get("hwnd"):
+            sess["hwnd"] = str(data["hwnd"])
+        if data.get("approve_text") is not None:
+            sess["approve_text"] = str(data["approve_text"])
         if cwd:
             sess["cwd"] = cwd
             remember_project(cwd, brand)
         if status in ("working", "start", "running"):
             sess["state"] = "working"
+            sess["pending_prompt"] = ""
             sess["work_started"] = now
             _sessions[key] = sess
             _publish()
             return {"ok": True, "state": "working"}
+        if status in ("waiting", "approval", "question", "confirm", "needs_input", "blocked", "prompt"):
+            sess["state"] = "waiting"
+            sess["pending_prompt"] = summary
+            _sessions[key] = sess
+            _publish()
+            threading.Thread(target=_fire_waiting, args=(dict(sess),), daemon=True, name="agent-webhook-wait").start()
+            return {"ok": True, "state": "waiting", "agent": brand, "project": proj}
         sess["state"] = "done"
+        sess["pending_prompt"] = ""
         sess["last_done_at"] = now
         sess["last_duration"] = float(data.get("duration") or max(15.0, now - sess.get("work_started", now - 15.0)))
         _sessions[key] = sess
@@ -790,8 +1006,9 @@ def snapshot() -> list[dict]:
                 "workspace": s.get("workspace", ""), "hwnd": s.get("hwnd", ""),
                 "state": s["state"], "duration": dur, "last_done_at": float(s.get("last_done_at") or 0.0),
                 "changed_files": s.get("changed_files", 0), "summary": s.get("summary", ""),
+                "pending_prompt": s.get("pending_prompt", ""),
             })
-        return sorted(rows, key=lambda r: (r["state"] != "working", -r["last_done_at"], r["brand"]))
+        return sorted(rows, key=lambda r: (r["state"] not in ("waiting", "working"), -r["last_done_at"], r["brand"]))
 
 
 _WS_EXTRACT_RE = re.compile(r"\b(?:di\s+)?(?:workspace|work space|ws)\s*(\d+)\b", re.I)
@@ -851,7 +1068,10 @@ def agent_status(agent: str = "") -> str:
     parts = []
     for i in items[:4]:
         where = _where_phrase(i["project"], i.get("workspace", ""))
-        if i["state"] == "working":
+        if i["state"] == "waiting":
+            pr = f": {i['pending_prompt'][:70]}" if i.get("pending_prompt") else ""
+            parts.append(f"{i['brand']} menunggu konfirmasi{where}{pr}")
+        elif i["state"] == "working":
             mins, secs = divmod(max(1, i["duration"]), 60)
             span = f"{mins} menit {secs} detik" if mins else f"{secs} detik"
             parts.append(f"{i['brand']} sedang bekerja{where} ({span})")
@@ -982,4 +1202,4 @@ def start(announce=None):
     scheduler.every("agent-monitor", CHECK_INTERVAL, scan_once, initial_delay=CHECK_INTERVAL)
 
 
-AI_TOOLS = [agent_status, focus_agent, agent_changes, send_to_agent, open_last_coding_project]
+AI_TOOLS = [agent_status, focus_agent, agent_changes, send_to_agent, respond_to_agent, open_last_coding_project]

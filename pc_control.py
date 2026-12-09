@@ -84,6 +84,7 @@ def capture(max_width: int = CAPTURE_WIDTH, hide_own: bool = False) -> tuple[byt
     """(JPEG of the focused monitor, that monitor). Only this monitor: the fewer other things it shows, the better."""
     image, monitor = focused_picture(hide_own)
     _latest["picture"] = image
+    _latest["monitor"] = monitor
     _latest["hide_own"] = hide_own
     if image.width > max_width:
         image = image.resize((max_width, round(image.height * max_width / image.width)))

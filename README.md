@@ -15,6 +15,14 @@ dan mengingat kebiasaan Anda.
 - 🧩 Belajar sendiri: mengingat fakta tentang Anda, aplikasi favorit, dan koreksi salah dengar
   (*"bukan itu, maksud saya …"*).
 - 🛠️ Buat project, gambar & dokumen dengan suara, analisis keamanan sistem, HUD holografik.
+- ⚡ **Klik instan** (*"klik tombol login"*) lewat pohon aksesibilitas AT-SPI2 + OCR lokal, tanpa menunggu AI Vision.
+- 🖐️ **Mouse gestur kamera** dengan profil otomatis per-aplikasi (presentasi, media, browser, desktop).
+- 🩺 **Kesehatan diri**: Digidaw memeriksa organ internalnya sendiri, memulihkan gangguan ringan, dan bisa meminta Antigravity menganalisis log error.
+- 🌈 **Keyboard RGB Studio** (Acer Nitro 4 zona, 8 efek) dengan menu pengaturan lengkap.
+- 📚 **Pencarian dokumen & catatan offline** (SQLite FTS5 + embedding Ollama lokal) lengkap dengan sitasi file/halaman.
+- 🤝 **Persetujuan agen koding lewat suara**: *"setujui Antigravity"*, *"jalankan test di Antigravity"*.
+
+Saat ini ada **306 skill** suara dan **56 suite uji** otomatis.
 
 ---
 
@@ -62,6 +70,21 @@ Buka **Digidaw** dari menu aplikasi, atau lewat terminal:
 - `./start_digidaw_console.sh` (log langsung di terminal)
 - `./start_digidaw_text.sh` (mode ketik, mikrofon mati)
 - Atau via systemd user service: `systemctl --user start digidaw.service`
+- Atau lewat skrip kontrol di bawah (`~/myskrip/digidaw.sh`).
+
+#### Skrip kontrol hidup / mati (`digidaw.sh`)
+
+Skrip pribadi `~/myskrip/digidaw.sh` (juga muncul di launcher `atur.sh`, Super+S) adalah satu tombol untuk Digidaw:
+
+| Perintah | Fungsi |
+| :--- | :--- |
+| `digidaw.sh` | Digidaw mati: langsung dihidupkan. Hidup: menu *matikan total / mulai ulang / status / autostart* |
+| `digidaw.sh hidup` | Hidupkan Ollama lalu Digidaw, kembalikan autostart seperti sebelum dimatikan |
+| `digidaw.sh mati` | **Mati total**: service systemd, proses utama, worker (`atspi_bridge`, `hud_server`, `mobile_server`), semua jendela panel Digidaw (HUD, Agenda, Catatan, Daftar Perintah, Keyboard, Gestur), pemutar musik, dan model Ollama. Port `8765` dan `8766` diperiksa benar-benar tertutup |
+| `digidaw.sh restart` | Mulai ulang Digidaw saja |
+| `digidaw.sh status` | Status Digidaw, worker, HUD, HUD HP, pemutar musik, Ollama, VRAM, dan autostart |
+
+Karena `digidaw.service` memakai `KillMode=process` (agar aplikasi yang dibuka Digidaw tidak ikut tertutup), skrip ini membersihkan worker anak secara eksplisit. Menghentikan service Ollama butuh `sudo`; tanpa terminal, modelnya tetap dilepas dari VRAM.
 
 Lalu ucapkan: ***"Digidaw, jam berapa sekarang?"*** HUD tampil di browser; tutup HUD tidak mematikan Digidaw.
 **Tampilkan HUD lagi**: Ctrl+Alt+H atau *"Digidaw, tampilkan HUD"* · **Matikan**: tombol ⏻ di HUD atau
@@ -171,8 +194,10 @@ Tombol ⚙ di HUD (atau ucapkan *"Digidaw, buka setup cepat"* / *"atur API key"*
 - **Satu panggilan AI**: untuk perintah aksi lain, Gemini hanya dipanggil sekali.
 - **Suara streaming**: suara mulai diputar begitu potongan audio pertama tiba; frasa yang sering dipakai disimpan di cache.
 - **Jawaban diucapkan sambil ditulis**: untuk pertanyaan yang dijawab Gemini, kalimat pertama sudah terdengar
-  sementara sisa jawaban masih ditulis (Control Panel → Suara). Jawaban otak lokal tetap utuh dulu, karena Digidaw
-  baru tahu jawaban lokal itu ragu (dan perlu Gemini) setelah selesai.
+  sementara sisa jawaban masih ditulis (Control Panel → Suara). Ini juga berlaku untuk analisis layar, ringkasan halaman web,
+  makna lagu, analisis dokumen (bagian *lisan* dialirkan, rincian lengkapnya menyusul sebagai catatan), penjelasan error,
+  dan pencarian dokumen offline. Kalimat berikutnya diunduh paralel (maksimal dua di depan) agar jeda antarkalimat kecil.
+  Jawaban otak lokal yang ragu tetap dibatalkan dan diteruskan ke Gemini bila perlu.
 - **Bisa disela**: saat Digidaw bicara, ucapkan *"cukup"*, *"stop"*, atau langsung *"Digidaw, putar musik"* dengan suara jelas
   (`aec.py`, Control Panel → Pendengaran). Digidaw menahan suaranya begitu mendengar suara orang di atas gema suaranya sendiri,
   lalu membaca kata itu: kata henti atau namanya menghentikan ucapan, kata lain membuatnya melanjutkan dari titik tertahan, dan
@@ -354,7 +379,7 @@ Pilihan otak lokal hanya dijalankan kalau cocok dengan kalimatnya: kata yang sal
   akurat. Obrolan orang di sekitar Anda **tidak pernah keluar dari laptop**.
 - **Tanpa internet**: perintah suara tetap jalan, dikenali di laptop dengan Whisper *base*. Contohnya jam, buka aplikasi,
   volume, dan timer. Digidaw memberi tahu saat internet putus dan saat tersambung lagi.
-- Model tersimpan di `models\` (±220 MB) dan diunduh otomatis bila belum ada. Atur di Control Panel → Pendengaran.
+- Model tersimpan di `models/` (±220 MB) dan diunduh otomatis bila belum ada. Atur di Control Panel → Pendengaran.
 
 ## 🌅 Ringkasan Pagi & Perintah Setengah
 
@@ -439,7 +464,7 @@ Atur semuanya di **Control Panel → Asisten Proaktif** (dan **Rumah** untuk lam
 - **File**: *"buatkan file Excel anggaran bulanan"*, *"bikin presentasi tentang AI 5 slide"*, *"buat surat lamaran
   kerja dalam Word"*, *"buat PDF jadwal belajar"*. Hasilnya berupa file .docx / .xlsx / .pptx / .pdf sungguhan.
 - Hasil disimpan di **Control Panel → Folder & Project → Folder hasil generate** (default
-  `Documents\Digidaw Generated`), dipisah ke subfolder `Gambar` dan `File`. File kerja sementara agen tidak ikut.
+  `~/Documents/Digidaw Generated`), dipisah ke subfolder `Gambar` dan `File`. File kerja sementara agen tidak ikut.
 - *"buka gambar tadi"*, *"buka folder generate"*, *"status pembuatan gambar"*, *"batalkan pembuatan gambar"*.
 - Di HUD: tab **Generate** menampilkan progres serta galeri hasil. Klik untuk membuka; klik kanan untuk menampilkan di folder.
 
@@ -457,13 +482,13 @@ Atur semuanya di **Control Panel → Asisten Proaktif** (dan **Rumah** untuk lam
 4. Digidaw merangkum project-nya lalu bertanya *"Mulai sekarang?"*, jawab **ya**.
 5. Project dibuat di latar belakang oleh **Antigravity CLI** (default) atau **Claude Code**
    (sebut *"… pakai Claude Code"*, atau ubah default di Control Panel → Project Builder), di folder baru
-   `Projects\<nama-project>`. Progresnya tampil di panel **Pembuatan Project** di HUD; Digidaw tetap bisa dipakai.
+   `~/Projects/<nama-project>`. Progresnya tampil di panel **Pembuatan Project** di HUD; Digidaw tetap bisa dipakai.
 6. Setelah selesai, Digidaw menjalankan project di jendela terminal, mengecek bahwa aplikasinya merespons,
    membuka browser, dan mengumumkan *"… sudah selesai dan berjalan"*. **Screenshot tampilannya** muncul di panel
    Pembuatan Project (klik untuk memperbesar).
 
 **Riwayat versi (backup lokal, tanpa git)**: setiap kali project selesai dibuat atau diubah, Digidaw menyimpan
-versinya di `<folder project>\.digidaw\versions` (file yang sama hanya disimpan sekali; `node_modules`, `venv`,
+versinya di `<folder project>/.digidaw/versions` (file yang sama hanya disimpan sekali; `node_modules`, `venv`,
 `dist` dll. tidak ikut, dan diinstall ulang otomatis saat perlu). Edit manual Anda juga tersimpan sebelum agen
 mengubah project.
 - *"riwayat versi project kalkulator"*: daftar versi
@@ -482,8 +507,8 @@ yang sama (jadi ingat konteks project-nya), lalu Digidaw menjalankan ulang dan m
 
 Perintah lain: *"status project"* (atau *"status project kalkulator"*), *"batalkan pembuatan project todo"*, *"buka project kalkulator"* (membuka editor
 dan menjalankannya; kalau sudah berjalan tidak dijalankan dua kali), *"hentikan project"*, *"project apa saja"*.
-Semua project diingat walau Digidaw di-restart (`<folder project>\.digidaw\project.json`).
-Log agen ada di `<folder project>\.digidaw\build.log`; brief lengkap di `BRIEF.md`.
+Semua project diingat walau Digidaw di-restart (`<folder project>/.digidaw/project.json`).
+Log agen ada di `<folder project>/.digidaw/build.log`; brief lengkap di `BRIEF.md`.
 
 > Agen berjalan dengan izin otomatis (bisa menginstall paket dan menjalankan perintah tanpa bertanya)
 > agar project bisa selesai tanpa ditunggui. Itu bisa dimatikan di Control Panel, tetapi agen lalu bisa berhenti
@@ -582,7 +607,7 @@ Kalau AI gagal, jawaban suaranya menyebut penyebab yang sebenarnya.
   "lagi dong"…). Ucapan yang diabaikan muncul di log HUD dengan tombol **+ "…" = Digidaw**; klik
   sekali agar lain kali dikenali. Daftarnya bisa diatur di Control Panel → Pendengaran.
 - **Tidak pernah macet total**: setiap perintah dibatasi 40 detik dan setiap permintaan AI 20 detik.
-- **Diagnosis**: `logs\digidaw.log` mencatat waktu setiap perintah (⏱) dan laporan kesehatan tiap
+- **Diagnosis**: `logs/digidaw.log` mencatat waktu setiap perintah (⏱) dan laporan kesehatan tiap
   10 menit (♥: thread, RAM, antrean suara, pemakaian AI per model).
 
 ---
@@ -592,7 +617,8 @@ Kalau AI gagal, jawaban suaranya menyebut penyebab yang sebenarnya.
 | Kemampuan | Contoh |
 | :--- | :--- |
 | **Mengerjakan tugas di layar** | *"Buka Firefox, cari harga RTX 4060, buka hasil pertama"*, *"Ubah tema VS Code jadi gelap"* |
-| **Klik** | *"Klik tombol Download"*, *"Klik dua kali ikon Steam"*, *"Klik kanan folder ini"*, *"Klik"* (di posisi penunjuk) |
+| **Klik instan** | *"Klik tombol Download"*, *"Klik dua kali ikon Steam"*, *"Klik kanan folder ini"*, *"Klik"* (di posisi penunjuk). Lihat [Klik Instan](#-klik-instan-at-spi2--ocr-lokal) |
+| **Mouse gestur** | *"Mode gestur"*, *"profil gestur presentasi"*, *"kalibrasi gestur"*. Lihat [Mouse Gestur](#️-mouse-gestur-kamera) |
 | **Pengaturan** | *"Matikan wifi"*, *"Sambungkan wifi ke Kantor"*, *"Sambungkan bluetooth ke Sony"*, *"Mode hemat baterai"*, *"Jangan ganggu"*, *"Suara ke HDMI"*, *"Matikan layar"* |
 | **File** | *"Isi folder Unduhan"*, *"Baca file catatan.txt di Dokumen"*, *"Pindahkan foto.jpg ke Dokumen"*, *"Salin ..."*, *"Ganti nama ..."* |
 
@@ -614,7 +640,103 @@ diperbarui.
 
 ---
 
-### Skrip buatan sendiri & kipas (Arch Linux)
+## ⚡ Klik Instan (AT-SPI2 + OCR Lokal)
+
+*"Klik tombol login"*, *"klik tombol mulai"*, *"klik kanan tombol mulai"*, *"klik dua kali tombol skip iklan"* diselesaikan secara lokal
+dalam ±0,01–0,4 detik lewat beberapa lapis berurutan (`fast_click.py`, `atspi_bridge.py`):
+
+| Lapis | Cara | Kecepatan |
+| :--- | :--- | :--- |
+| 0 | Pintasan semantik (layar penuh, pause, play, mute, skip iklan) | ±20 ms |
+| 0.5 | **Pohon aksesibilitas AT-SPI2** (nama, peran, dan posisi tombol/ikon/tab dari GTK, Qt, Firefox, Chromium/Electron, Waybar); ikon tanpa teks tetap bisa diklik lewat label ARIA | ±8–25 ms |
+| 1 | Cache piksel: posisi tombol yang pernah ditemukan, diverifikasi sidik pikselnya | ±35 ms |
+| 2 | RapidOCR dwibahasa (Indonesia/Inggris), cadangan Tesseract | ±250–600 ms |
+| 3 | AI Vision (Gemini), hanya untuk ikon tanpa teks yang tidak ketemu lokal | detik |
+
+AT-SPI2 dibaca oleh worker kecil di Python sistem (`/usr/bin/python3` + `gi.repository.Atspi`), jadi venv Digidaw tidak perlu dependensi baru. Bila
+AT-SPI2 tidak tersedia, Digidaw otomatis turun ke lapis berikutnya. Klik yang destruktif (hapus, bayar, keluar akun …) tetap menunggu *"ya"*,
+dan sebelum dieksekusi jendela depan serta piksel di sekitar target diperiksa ulang. Agen layar (`screen_agent.py`) juga memakai hasil lokal ini untuk
+memverifikasi bidikan sehingga tidak perlu panggilan AI Vision kedua.
+
+> Sebagian aplikasi baru mengekspos pohon aksesibilitasnya setelah dinyalakan: `gsettings set org.gnome.desktop.interface toolkit-accessibility true`.
+
+## 🖐️ Mouse Gestur Kamera
+
+*"Nyalakan mode gestur"* (atau **Ctrl+Alt+G**) mengendalikan kursor lewat kamera (`gesture_mouse.py`, MediaPipe + `/dev/uinput`). Kamera **mati secara
+bawaan**, berhenti otomatis saat layar terkunci, ada panggilan, kamera dipakai aplikasi lain, atau tidak ada tangan 5 menit, dan turun ke ±2,5 FPS bila
+tangan tidak terlihat lebih dari 45 detik untuk menghemat baterai.
+
+| Gestur | Aksi |
+| :--- | :--- |
+| Telunjuk / tangan rileks | Gerakkan kursor (jangkar buku jari: menekuk jari tidak menggeser bidikan) |
+| Cubit telunjuk + jempol | Klik kiri · cubit 2× cepat = klik dua kali · tahan = seret (drag) |
+| Cubit tengah + jempol | Klik kanan |
+| Dua jari rapat | Gulir |
+| Peace (V) ditahan | Play/Pause, atau layar penuh slide pada profil presentasi |
+| Tiga jari menggeser | Pindah menurut profil (lihat bawah) |
+| Shaka | Volume |
+| Kepal / lima jari | Istirahat |
+
+**Profil per-aplikasi** (otomatis mengikuti jendela aktif Hyprland, atau paksa lewat *"profil gestur presentasi / media / browser / desktop / otomatis"*):
+
+| Profil | Terdeteksi dari | Geser tiga jari |
+| :--- | :--- | :--- |
+| Presentasi | LibreOffice Impress, Okular, Evince, Google Slides, PDF | Slide berikutnya / sebelumnya |
+| Media | mpv, VLC, Spotify, YouTube, Netflix | Maju/mundur video, atau lagu berikutnya/sebelumnya di Spotify |
+| Browser | Firefox, Chromium, Chrome, Brave, … | Tab berikutnya / sebelumnya |
+| Desktop | lainnya | Workspace Hyprland berikutnya / sebelumnya |
+
+Perintah lain: *"mode gestur trackpad / absolut"*, *"kalibrasi gestur"*, *"reset kalibrasi gestur"*, *"status gestur"*, *"buka / tutup pratinjau gestur"*
+(jendela PiP kecil dengan kerangka tangan, tombol Mode, Profil, Kalibrasi, Matikan). Pengaturan ada di Control Panel (`GESTURE_*` di `config.py`).
+Klik kecil berbunyi lewat `pw-play`/`paplay`, bukan `pygame.mixer`, supaya tidak mengganggu suara Digidaw.
+
+## 🩺 Kesehatan Diri Digidaw
+
+`self_health.py` memeriksa organ internal Digidaw setiap beberapa menit: Gemini, Ollama, suara (TTS), pendengaran (STT), notifikasi D-Bus, lampu keyboard,
+desktop Hyprland, mode gestur, dan server HUD. Hasilnya tampil di tab **Kesehatan** pada HUD (skor 0–100) dan `GET /api/self-health`.
+
+- **Tingkat 1 – senyap**: gangguan ringan (misalnya D-Bus notifikasi terputus) dipulihkan otomatis tanpa bicara.
+- **Tingkat 2 – sopan**: temuan yang mengganggu disampaikan sekali, dengan jeda, dan tidak saat Anda sedang bicara, mode senyap, atau menunggu "ya".
+- **Tingkat 3 – suara**: *"cek kesehatan digidaw"*, *"kamu baik-baik aja?"*, *"kenapa tadi error"*, *"pulihkan digidaw"*, dan *"analisis masalah digidaw"*
+  (mengirim log yang sudah disamarkan dari kunci/token/PIN ke Antigravity di folder sementara terisolasi; laporan HTML dibuka di browser).
+
+Insiden tercatat terstruktur di `logs/health_incidents.json`, riwayat hidup/mati di `logs/lifecycle.json`, termasuk deteksi crash (mis. *segmentation fault*)
+dari `logs/digidaw.log`.
+
+## 🌈 Keyboard RGB Studio
+
+Untuk Acer Nitro (driver `acer-wmi`): *"buka menu keyboard"* membuka jendela pengaturan lengkap (juga lewat tombol Keyboard di HUD): pratinjau animasi
+4 zona, kecerahan 0–100%, warna tiap zona (atau disinkronkan), 8 efek perangkat keras (kecepatan 0–9, arah, warna efek), dan 8 preset sekali klik.
+Perintah cepat: *"ubah lampu keyboard ke warna merah"*, *"lampu keyboard mode pelangi"*, *"kecerahan lampu keyboard 50 persen"*, *"matikan lampu keyboard"*,
+*"tutup menu keyboard"*. Mode RGB terakhir diingat saat lampu dimatikan lalu dinyalakan lagi (`logs/keyboard_light_pref.json`). Izin tulis ke
+`acer-wmi` disiapkan oleh `scripts/keyboard-light-permission.sh`.
+
+## 📚 Pencarian Dokumen & Catatan Offline
+
+`local_rag.py` mengindeks memori jangka panjang, catatan Digidaw, dan dokumen di folder Dokumen (PDF, Word, PowerPoint, Excel, Markdown, TXT, CSV) ke
+SQLite FTS5 (BM25) dengan peringkat n-gram bahasa Indonesia, plus vektor lokal bila model embedding Ollama terpasang (`nomic-embed-text`,
+`mxbai-embed-large`, `all-minilm`, atau `bge-*`). Semuanya berjalan di laptop Anda (`knowledge_index.db`), tanpa internet.
+
+- *"Indeks dokumen saya"* (atau *"indeks folder kuliah"*), *"status indeks dokumen"*
+- *"Cari di dokumen saya tentang TCP dan UDP"*, *"di catatan saya kapan jadwal bimbingan"*
+- Jawaban memakai Qwen lokal bila ada (cadangan Gemini, lalu kutipan langsung), menyebut nama file dan halaman/bagian sumbernya, dan bisa disimpan lewat *"simpan hasil analisis"*.
+
+## 🤝 Agen Koding Terminal & Persetujuan Suara
+
+Digidaw memantau Antigravity (`agy`), Claude Code, Gemini CLI, Codex, Aider, OpenCode, dan Goose di terminal (`agent_monitor.py`): *"status agen"*,
+*"pindah ke terminal Antigravity"*, *"ringkas perubahan agen"*, *"ketik ke Antigravity jalankan pytest"*, dan kabar saat agen atau build panjang selesai.
+Agen atau skrip dapat mengirim kejadian lewat `scripts/digidaw_agent_event.py` atau `POST /api/agent-event`. Status `waiting` / `approval` / `question`
+membuat Digidaw menyampaikan pertanyaan agen (atau Web Push ke HP bila Anda pergi), lalu Anda menjawab:
+
+- *"setujui Antigravity"* / *"tolak Claude"* — mengirim jawaban ke terminal agen itu
+- *"jalankan test di Antigravity"* — mengirim perintah tes proyek (`tests/run_all.sh`, `pytest`, `cargo test`, `go test`, atau `npm test`, sesuai proyek)
+- *"balas ke agen lanjutkan ke tahap 2"* — mengirim balasan bebas
+
+Clipboard Anda dipulihkan setelah menempel, dan langkah yang butuh *"ya"* tetap lewat konfirmasi keamanan.
+
+---
+
+## 🧰 Skrip buatan sendiri & kipas (Arch Linux)
 - *"Buka skrip"*: membuka pengelola skrip yang sama dengan Super+S (`~/myskrip/atur.sh`, fzf).
 - *"Jalankan skrip cek cpu"*, *"jalankan backup"*: menjalankan skrip di `~/myskrip` menurut namanya, di jendela terminal
   yang terlihat, sehingga menu, pertanyaan, dan kata sandi sudo tetap Anda yang menjawab. Skrip baru langsung dikenal.
@@ -708,7 +830,11 @@ DIGIDAW berjalan dalam **Agent Mode**: Gemini AI memahami maksud Anda lalu menja
 | **File & Folder** | *"Buka folder Downloads"*, *"Cari file skripsi"*, *"Buat folder Proyek di desktop"*, *"Hapus file X"* (masuk Tempat Sampah) |
 | **Pembersihan** | *"Kosongkan tempat sampah"*, *"Bersihkan file temp"* |
 | **Volume & Layar** | *"Volume 40"*, *"Keraskan suara"*, *"Mute"*, *"Kecerahan 70"*, *"Screenshot"* (tersimpan + disalin ke clipboard) |
-| **Keyboard & Clipboard** | *"Ketik halo semuanya"*, *"Tekan ctrl+s"*, *"Ringkas teks yang saya copy"*, *"Salin hasilnya ke clipboard"* |
+| **Keyboard & Clipboard** | *"Ketik halo semuanya"* (selalu huruf kecil), *"ketik enter"*, *"tekan enter 3 kali"*, *"Tekan ctrl+s"*, *"Ringkas teks yang saya copy"*, *"Salin hasilnya ke clipboard"* |
+| **Lampu Keyboard** | *"Buka menu keyboard"*, *"lampu keyboard mode pelangi"*, *"kecerahan lampu keyboard 50 persen"* |
+| **Kesehatan Digidaw** | *"Cek kesehatan digidaw"*, *"pulihkan digidaw"*, *"analisis masalah digidaw"* |
+| **Dokumen Lokal** | *"Indeks dokumen saya"*, *"cari di dokumen saya tentang jaringan komputer"* |
+| **Agen Koding** | *"Status agen"*, *"setujui Antigravity"*, *"jalankan test di Antigravity"* |
 | **Timer & Pengingat** | *"Ingatkan saya 10 menit lagi angkat jemuran"*, *"Ingatkan jam 15:30 meeting"*, *"Batalkan semua timer"* |
 | **Sistem** | *"Status sistem"*, *"Cuaca hari ini"*, *"Cek jaringan"*, *"Kunci komputer"*, *"Matikan komputer"*, *"Batalkan shutdown"* |
 | **Memori** | *"Ingat bahwa nama panggilan saya King"*, *"Apa yang kamu ingat tentang saya?"* |
@@ -754,6 +880,8 @@ untuk perintah-perintah dasar di atas.
 | `HUD_ENABLED`, `HUD_AUTO_OPEN`, `HUD_PORT` | HUD holografik |
 | `PROACTIVE_ALERTS` | Peringatan baterai/CPU/RAM/disk |
 | `USER_TITLE` | Sapaan untuk Anda (default "Sir") |
+| `GESTURE_*` | Mode gestur kamera: hotkey, gaya kursor, kehalusan, sensitivitas, batas diam, bunyi umpan balik |
+| `STREAM_REPLIES` | Ucapkan jawaban AI kalimat demi kalimat sambil ditulis |
 | `BRAIN_MODE`, `LOCAL_MODEL`, `ADDRESS_STYLE` | Otak hybrid, model Ollama, gaya bicara saya/Anda atau aku/kamu |
 
 Pengaturan dari Control Panel tersimpan di `settings.json` dan menimpa nilai di `config.py`.
@@ -790,6 +918,13 @@ catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
 | `smarthome.py` · `home_auto.py` | Lampu Bardi/Tuya (koneksi tetap, suasana, kedip, fajar) · lampu otomatis ikut matahari & Anda |
 | `watchers.py` · `daily.py` · `whatsapp.py` | "Kabari saya kalau …" · waktu layar & rangkuman hari · balas WhatsApp (Whatsie) |
 | `aec.py` | Peredam gema sendiri: Digidaw bisa disela saat bicara |
+| `fast_click.py` · `atspi_bridge.py` | Klik instan (semantik, AT-SPI2, cache piksel, OCR lokal) · jembatan pohon aksesibilitas |
+| `gesture_mouse.py` · `hud/gesture_pip.html` | Mouse gestur kamera dengan profil per-aplikasi · pratinjau PiP |
+| `self_health.py` · `diag.py` · `antigravity_analysis.py` | Kesehatan diri & pemulihan · insiden & crash · analisis ke Antigravity |
+| `keyboard_light.py` · `hud/keyboard.html` | Lampu keyboard RGB Acer Nitro · jendela Keyboard RGB Studio |
+| `local_rag.py` · `rag_skills.py` · `memory.py` | Pencarian dokumen & catatan offline · analisis dokumen terbuka · memori semantik |
+| `agent_monitor.py` | Pantau agen koding terminal, persetujuan & balasan lewat suara |
+| `tests/` · `scripts/pre-commit` | 56 suite uji offline (`tests/run_all.sh`) · hook yang menjalankannya sebelum commit |
 | `sysadmin.py` · `quick_facts.py` | Perintah sudo dan update Arch · harga kripto, emas, kurs, jam di kota lain |
 | `hud_server.py` · `hud/index.html` | Server & tampilan HUD |
 | `project_builder.py` · `generator.py` | Buat project · gambar & dokumen dengan suara |
@@ -797,6 +932,17 @@ catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
 | `tts.py` · `stt.py` · `local_stt.py` | Suara keluar (Edge neural, cache) · pengenalan suara (Google + Whisper lokal) |
 | `dnscache.py` | Cache DNS di dalam Digidaw (jaringan yang sering kehilangan paket tidak lagi membuat jeda 5 detik) |
 | `check_setup.py` · `setup_digidaw.sh` | Pemeriksaan & instalasi |
+
+### 🧪 Pengujian
+
+```bash
+SDL_AUDIODRIVER=dummy bash tests/run_all.sh        # semua suite, paralel, offline, tanpa suara
+DIGIDAW_TEST_JOBS=1 SDL_AUDIODRIVER=dummy bash tests/run_all.sh   # berurutan
+scripts/install-hooks.sh                             # jalankan semua tes otomatis sebelum git commit
+```
+
+Setiap suite memakai folder runtime dan `TMPDIR` terisolasi sehingga tidak menyentuh data asli Anda. Hasil lulus ditandai `semua lulus`; ada
+suite yang mengukur kecepatan, jadi bila satu suite gagal hanya karena waktu, jalankan ulang suite itu sendiri.
 
 Menambah skill: tulis fungsi Python (dengan type hint + docstring yang jelas) di modul yang sesuai,
 lalu masukkan ke daftar `AI_TOOLS` modul itu. Gemini otomatis bisa memakainya, dan skill itu juga

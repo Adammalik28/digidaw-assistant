@@ -43,17 +43,19 @@ def _capture_screen(max_side: int = 1600) -> bytes:
 def analyze_screen(question: str = "Apa yang ada di layar saya?") -> str:
     """Look at the user's screen and answer a question about it: describe what's visible, read
     text or error messages, explain code, translate on-screen text, summarize an article, etc."""
+    import brain
     from google.genai import types
     image = _capture_screen()
     prompt = (f"Ini tangkapan layar komputer user saat ini. Pertanyaan user: {question}\n"
               "Jawab akurat berdasarkan isi gambar, ringkas (maksimal 4 kalimat), dalam bahasa yang "
               "dipakai user, tanpa markdown. Abaikan jendela DIGIDAW sendiri kecuali ditanya.")
-    return llm.generate([types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], max_tokens=700)
+    return brain.stream_gemini([types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], max_tokens=700)
 
 
 def debug_screen(question: str = "") -> str:
     """Analyze the user's screen or active terminal/window to detect and explain programming errors,
     compiler bugs, traceback exceptions, or system faults, and provide exact actionable fixes or terminal commands."""
+    import brain
     from google.genai import types
     image = _capture_screen()
     q = question.strip() if question else "Cari dan analisis error atau masalah yang tampak di layar ini."
@@ -66,7 +68,7 @@ def debug_screen(question: str = "") -> str:
         "3. Berikan solusi konkret: baris kode perbaikan atau perintah terminal yang harus dijalankan.\n"
         "Format: langsung padat to the point, tanpa basa-basi salam berulang, tanpa markdown tebal/bintang berlebihan agar enak didengar oleh TTS."
     )
-    return llm.generate([types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], max_tokens=700)
+    return brain.stream_gemini([types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], max_tokens=700)
 
 
 AGENDA_SCREEN_SCHEMA = {

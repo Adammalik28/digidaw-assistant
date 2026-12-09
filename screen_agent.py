@@ -51,8 +51,8 @@ ONE_SHOT_RISKY_RE = re.compile(
 SECRET_WORDS_RE = re.compile(r"\b(?:password|kata sandi|sandi|pin|otp|cvv|kartu kredit)\b", re.IGNORECASE)
 # skills it may use besides the mouse and the keyboard (others: dangerous ones ask "yakin?" through safety as usual)
 SKILLS = ("open_application", "open_website", "focus_window", "window_action", "switch_workspace", "close_application",
-          "find_files", "list_folder", "read_text_file", "open_folder", "open_file", "move_file", "copy_file", "rename_file",
-          "run_command", "get_clipboard", "set_clipboard", "write_note", "take_screenshot")
+          "click_on_screen", "find_files", "list_folder", "read_text_file", "open_folder", "open_file", "move_file",
+          "copy_file", "rename_file", "run_command", "get_clipboard", "set_clipboard", "write_note", "take_screenshot")
 ACTIONS = ["klik", "klik_dobel", "klik_kanan", "ketik", "tekan", "gulir", "tunggu", "alat", "tanya", "selesai", "gagal"]
 SCHEMA = {"type": "OBJECT", "required": ["langkah", "aksi", "berisiko"], "properties": {
     "langkah": {"type": "STRING", "description": "apa yang terlihat dan apa yang akan dilakukan, satu kalimat"},
@@ -241,11 +241,49 @@ def _decide(task: str, history: list[str], image: bytes) -> dict:
     return json.loads(answer)
 
 
+def _aim_local(step: dict) -> bool:
+    """Hybrid local aim verification via AT-SPI2 + warm local OCR (fast_click.locate_target).
+    When a high-confidence local UI element agrees with Vision's initial guess, refine (x, y) and populate
+    `tulisan` for RISKY_RE without spending a second cloud Vision call."""
+    import pc_control
+    target = str(step.get("sasaran") or "").strip()
+    if not target or step.get("x") is None or step.get("y") is None:
+        return False
+    try:
+        import fast_click
+        latest = getattr(pc_control, "_latest", {}) or {}
+        hit = fast_click.locate_target(
+            target,
+            full_img=latest.get("picture"),
+            monitor=latest.get("monitor"),
+            hide_own=True,
+            allow_ocr=bool(latest.get("picture") is not None and latest.get("monitor") is not None),
+        )
+    except Exception:
+        return False
+    if not hit or hit.get("nx") is None or hit.get("ny") is None:
+        return False
+    if float(hit.get("score") or 0.0) < 0.88:
+        return False
+    dx = abs(float(hit["nx"]) - float(step["x"]))
+    dy = abs(float(hit["ny"]) - float(step["y"]))
+    if dx > 240.0 or dy > 240.0:
+        return False
+    step["x"], step["y"] = float(hit["nx"]), float(hit["ny"])
+    step["tulisan"] = str(hit.get("text") or "")
+    step["aim_source"] = str(hit.get("source") or "local")
+    metrics.count("aim_lokal")
+    return True
+
+
 def _aim(step: dict) -> None:
-    """A close look at where a click is about to land: corrects x and y, or marks the target as not there ("tidak_ada")."""
+    """A close look at where a click is about to land: tries local AT-SPI2/OCR verification first to skip a
+    second cloud Vision call, then falls back to cloud closer_look crop if needed."""
     from google.genai import types
     import pc_control
     if step.get("x") is None or step.get("y") is None:
+        return
+    if _aim_local(step):
         return
     picture, back = pc_control.closer_look(float(step["x"]), float(step["y"]))
     target = str(step.get("sasaran") or step.get("langkah") or "")
