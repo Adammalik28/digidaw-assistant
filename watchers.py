@@ -90,12 +90,12 @@ _PATTERNS = [
 ]
 _PATTERNS = [(re.compile(p), f) for p, f in _PATTERNS]
 ASK_RE = re.compile(r"^(?:tolong |coba |bisa |bisakah |mohon )?(?:kabari|kabarin|kabarkan|kabar|"
-                    r"gambar(?=\s+(?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika)\b)|"
+                    r"gambar(?=\s+(?:kalau|kalo|jika|ichika|ijika|cika|bila|apabila|begitu|saat|ketika)\b)|"
                     r"beri ?tahu|beritahu|kasih ?tahu|"
                     r"kasih ?tau|bilang(?:in)?|ingatkan|ingetin|panggil|info(?:kan|in)?)(?: (?:saya|aku|ku|gue|gw|tuan))?"
                     r"(?: ya)?(?: (?:untuk )?(?:mengecas|ngecas|cas|charge|charging|colok|nyolok|cabut|lepas|istirahat|berhenti)"
                     r"(?: (?:laptop|hp|charger|casan|daya|baterai|batre|sebentar|dulu))?)?"
-                    r" (?:kalau|kalo|jika|bila|apabila|begitu|saat|ketika|pas|waktu|kapan|setelah|sesudah|"
+                    r" (?:kalau|kalo|jika|ichika|ijika|cika|bila|apabila|begitu|saat|ketika|pas|waktu|kapan|setelah|sesudah|"
                     r"di(?=\s+(?:antigravity|anti gravity|antifravity|agy|claude|gemini|codex|aider|agen)\b)) (.+)$")
 STOP_WORDS = {"saya", "aku", "dia", "ada", "yang", "itu", "ini", "sudah", "udah", "lagi", "semua", "nya"}
 

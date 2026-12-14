@@ -69,6 +69,9 @@ def _said_key(text: str) -> str:
     """One key for a wording however it came out: without the title, in one way of speaking, numbers as # ("volume 40 persen" and
     "volume 60 persen" are the same words)."""
     t = strip_title(text or "").lower()
+    # Changing only the polite lead-in isn't a new reply. Keep standalone
+    # acknowledgments and phrases like "siap membantu" distinct.
+    t = re.sub(r"^(?:oke|baik|siap),\s+(?=\w)", "", t)
     t = re.sub(r"\b(?:saya|aku)\b", "aku", t)
     t = re.sub(r"\b(?:anda|kamu)\b", "kamu", t)
     t = re.sub(r"\d+(?:[.,:]\d+)*", "#", t)
@@ -1579,6 +1582,11 @@ def warm_phrases() -> list[str]:
                 f"Semua teks disalin, {T}.", f"Disalin, {T}.", f"Ditempel, {T}.", f"Disimpan, {T}.",
                 f"Sudah diklik, {T}.", "Oke, saya klik.", "Oke, saya klik yang itu.", f"Layar penuh diubah, {T}.",
                 f"Mode gestur tangan aktif (absolut), {T}.", f"Mode gestur tangan aktif (relatif), {T}.", f"Mode gestur dimatikan, {T}.",
+                f"Membuka menu perintah gestur, {T}.", f"Menampilkan menu perintah gestur, {T}.", f"Menu perintah gestur saya tutup, {T}.",
+                f"Membuka pengaturan lampu keyboard, {T}.", f"Menampilkan pengaturan lampu keyboard, {T}.", f"Menu pengaturan keyboard saya tutup, {T}.",
+                f"Pratinjau kamera gestur saya tampilkan di pojok layar, {T}.", f"Pratinjau kamera gestur ditutup, {T}.",
+                f"Pusat kotak gestur sudah disesuaikan ke posisi tangan Anda sekarang, {T}.", f"Kalibrasi posisi gestur dikembalikan ke tengah, {T}.",
+                "Ini Menu perintah gestur.", "Siap, mode gestur absolut nyala.", "Oke, mode gestur mati.",
                 f"Buka apa, {T}?", f"Cari apa, {T}?", f"Putar lagu apa, {T}?", f"Pindah ke mana, {T}?", f"Acaranya apa, {T}?", f"Klik tombol apa, {T}?"]
     replies += [f"Kipas saya atur ke {n} persen, {T}." for n in (0, 5, 10, 20, 30, 40, 50, 60, 80, 100)]
     try:                                 # the lamp: the colours and moods said most (half of them weren't cached)

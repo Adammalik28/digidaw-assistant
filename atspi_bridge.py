@@ -58,6 +58,7 @@ MIN_ATSPI_SCORE = 0.78
 QUERY_TIMEOUT = 0.35
 MAX_NODES = 650
 WALK_BUDGET_SEC = 0.18
+WORKER_IDLE_EXIT_SEC = 600.0   # exit worker cleanly after 10 min unused; respawns automatically in ~40 ms on next call
 
 _NORM_RE = re.compile(r"[^\w\s]", re.UNICODE)
 _CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -538,7 +539,13 @@ def _run_worker() -> int:
         except Exception:
             return False
 
-    for line in sys.stdin:
+    while True:
+        ready, _, _ = select.select([sys.stdin], [], [], WORKER_IDLE_EXIT_SEC)
+        if not ready:
+            return 0
+        line = sys.stdin.readline()
+        if not line:
+            return 0
         line = line.strip()
         if not line:
             continue

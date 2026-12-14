@@ -11,7 +11,7 @@ Deliberately small and dependency-free: config.py uses it too.
 import atexit
 import json
 import os
-import shutil
+
 import sqlite3
 import threading
 import time
@@ -209,12 +209,11 @@ def write_atomic(path, text: str, backup: bool = False, mode: int | None = None)
                 os.chmod(tmp, mode)
             if backup and path.exists():
                 try:
-                    if _readable_json(path):                   # never replace a good .bak with a damaged file
-                        bak = path.with_name(path.name + ".bak")
-                        shutil.copy2(path, bak)
-                        if mode is not None:
-                            os.chmod(bak, mode)
-                except OSError:
+                    previous = path.read_text(encoding="utf-8")
+                    json.loads(previous)  # validate the same snapshot that will be published
+                    write_atomic(path.with_name(path.name + ".bak"), previous, mode=mode)
+                except (OSError, ValueError):
+                    # The backup is best-effort: leave the last good one in place.
                     pass
             os.replace(tmp, path)
         finally:
@@ -231,9 +230,9 @@ def save_json(path, data, backup: bool = False, mode: int | None = None, **dumps
     dumps.setdefault("ensure_ascii", False)
     rendered = json.dumps(data, **dumps)
     with _lock_for(path):
+        write_atomic(path, rendered, backup=backup, mode=mode)
         if _is_root_entity(path):
             db_set(path.stem, data)
-        write_atomic(path, rendered, backup=backup, mode=mode)
 
 
 def load_json(path, default=None):
@@ -250,11 +249,3 @@ def load_json(path, default=None):
             if val is not None:
                 return val
         return default
-
-
-def _readable_json(path: Path) -> bool:
-    try:
-        json.loads(path.read_text(encoding="utf-8"))
-        return True
-    except (OSError, ValueError):
-        return False

@@ -78,7 +78,7 @@ BRIEF_FIRST_WAIT_SECONDS = 30   # time to start describing after Digidaw asks
 BRIEF_CANCEL_RE = re.compile(r"(?:batal|batalkan|tidak jadi|gak jadi|nggak jadi|ga jadi)(?: saja| aja| deh)?"
                              r"(?: digidaw)?", re.IGNORECASE)
 # a command verb said on its own: Digidaw asks what, and the answer completes the command
-_WS_WORD = r"(?:workspace|work space|workspes|wordpress|word press|words? ?ps|works? ?ps|world ?ps|ruang kerja|space|spes)"
+_WS_WORD = r"(?:workspace|work space|workspes|wordpress|word press|words? ?ps|works? ?ps|world ?ps|wars? ?ps|wors? ?ps|ruang kerja|space|spes)"
 BARE_VERB_RE = re.compile(rf"(lebih|agak|buka|bukain|bukakan|buka aplikasi|tutup aplikasi|tutup|tutupin|pindah ke|beralih ke|fokus ke|putar|putarkan|setel|mainkan|"
                           rf"pindah ke {_WS_WORD}|(?:pindahkan|pindahin|tindakan|tindakkan|indahkan|bindahkan|pindakan|pendakan|mindahkan) .{{2,30}}? ke {_WS_WORD}|"
                           r"klik tombol|klik ikon|klik menu|klik link|"
@@ -155,6 +155,16 @@ ARMED_COMMAND_RE = re.compile(
     re.IGNORECASE)
 # "ubah lampu kamera" ("kamar merah" misheard), "ganti lampu": the lamp, but not what it should become — Digidaw asks
 LAMP_BARE_RE = re.compile(r"(?:(?:tolong|coba) )?(?:\w+ )?(?:warna )?lampu(?:nya)?(?: \w+)?")
+KB_LAMP_BARE_RE = re.compile(
+    r"(?:(?:tolong|coba) )?(?:(?:ubah|ganti|atur|set|setel|warna|efek|mode) )?"
+    r"(?:(?:lampu|rgb|cahaya|backlight) (?:rgb )?(?:keyboard|papan ketik)(?:nya)?(?: laptop)?|"
+    r"(?:rgb|lampu rgb|backlight) (?:keyboard|papan ketik)(?:nya)?(?: laptop)?)",
+    re.IGNORECASE,
+)
+KB_LAMP_MENU_RE = re.compile(
+    r"(?:(?:buka|tampilkan) )?(?:menu|pengaturan|setting|panel)(?: (?:lampu )?keyboard(?:nya)?)?",
+    re.IGNORECASE,
+)
 # "layarnya" alone (not right after "terlalu terang", when it means the other one): the local brain switched the screen off (20 Nov, every command tried)
 SCREEN_BARE_RE = re.compile(r"(?:(?:tolong|coba) )?(?:layar|layarnya|monitor|monitornya)(?: (?:laptop|laptopnya|ini|itu))?")
 SCREEN_VERB_FIRST_RE = re.compile(r"(?:matikan|nyalakan|hidupkan|redupkan|terangkan|redupin|terangin|gelapkan|turunkan|naikkan|kecilkan|besarkan)\b")
@@ -685,6 +695,7 @@ class DigidawCore:
         self._armed_loose = False     # armed by an alias ("digital"), not by "Digidaw" itself
         self._pending_verb = None     # ("buka", asked_at): "Buka apa?" was asked
         self._pending_lamp = 0.0      # "Lampunya mau diubah jadi apa?" was asked at
+        self._pending_kb_lamp = 0.0   # "Lampu keyboardnya mau diapakan?" was asked at
         self._pending_screen = 0.0    # "Layarnya mau diapakan?" was asked at
         self._summary_held_since = 0.0  # a welcome back with messages was kept, not said: the absence it began at
         self._ting_undone = False     # Google didn't hear the name in the last chime's phrase (a chime "taken back" if
@@ -1521,6 +1532,7 @@ class DigidawCore:
         now = time.time()
         if (self._pending_verb and now - self._pending_verb[1] < QUESTION_OPEN_SECONDS) \
                 or (self._pending_lamp and now - self._pending_lamp < QUESTION_OPEN_SECONDS) \
+                or (getattr(self, "_pending_kb_lamp", 0.0) and now - getattr(self, "_pending_kb_lamp", 0.0) < QUESTION_OPEN_SECONDS) \
                 or (self._pending_screen and now - self._pending_screen < QUESTION_OPEN_SECONDS) or notifications.offered() is not None:
             return True
         try:
@@ -1837,10 +1849,22 @@ class DigidawCore:
             return False
 
     @staticmethod
+    def _kb_lamp_unfinished(clean: str) -> bool:
+        """"lampu keyboard" / "rgb keyboard": keyboard backlight named without saying what to do with it."""
+        low = clean.lower()
+        if not KB_LAMP_BARE_RE.fullmatch(low):
+            return False
+        try:
+            import habits
+            return brain._route(habits.apply_aliases(low)) is None
+        except Exception:
+            return False
+
+    @staticmethod
     def _lamp_unfinished(clean: str) -> bool:
         """"ubah lampu kamera" / "ganti lampu": the lamp is named but nothing says what it should become."""
         low = clean.lower()
-        if not LAMP_BARE_RE.fullmatch(low):
+        if KB_LAMP_BARE_RE.fullmatch(low) or not LAMP_BARE_RE.fullmatch(low):
             return False
         try:
             import habits
@@ -1931,6 +1955,17 @@ class DigidawCore:
                 return
             self._say_back(text, source, persona.exclaimed(clean, just_answered=time.time() - persona._state["last_at"] < 30))
             return
+        answered_kb_lamp = False
+        if getattr(self, "_pending_kb_lamp", 0.0):
+            asked_at, self._pending_kb_lamp = self._pending_kb_lamp, 0.0
+            if time.time() - asked_at < 25 and not CLOSING_RE.fullmatch(clean) and not BRIEF_CANCEL_RE.fullmatch(clean):
+                low = clean.lower()
+                if KB_LAMP_MENU_RE.fullmatch(low):
+                    text = clean = "buka menu keyboard"
+                elif "keyboard" not in low.split():
+                    text = clean = f"{clean} lampu keyboard" if LAMP_VERB_FIRST_RE.match(low) else f"lampu keyboard {clean}"
+                answered_kb_lamp = True
+                self._pending_verb = None
         answered_lamp = False
         if self._pending_lamp:
             asked_at, self._pending_lamp = self._pending_lamp, 0.0
@@ -1979,7 +2014,9 @@ class DigidawCore:
                 tts.speak(reply)
             self.open_conversation(config.FOLLOWUP_SECONDS + 5)
             return
-        if self._pending_verb and not answered_lamp and LAMP_BARE_RE.fullmatch(clean.lower()) and time.time() - self._pending_verb[1] < 25 \
+        if self._pending_verb and not answered_lamp and not answered_kb_lamp \
+                and (LAMP_BARE_RE.fullmatch(clean.lower()) or KB_LAMP_BARE_RE.fullmatch(clean.lower())) \
+                and time.time() - self._pending_verb[1] < 25 \
                 and self._sounds_like_known_command(f"{self._pending_verb[0]} {clean}"):
             text = clean = f"{self._pending_verb[0]} {clean}"      # "Nyalakan" … "lampu": that is the whole command (it asked what the lamp should become)
             self._pending_verb = None
@@ -1988,6 +2025,18 @@ class DigidawCore:
             self._say_back(text, source, persona._pick([f"Layarnya mau diapakan, {T}? Lebih terang, lebih redup, atau dimatikan?",
                                                         f"Layar mau diatur apanya, {T}? Terang, redup, atau dimatikan?",
                                                         f"Layarnya dibuat bagaimana, {T}? Terang, redup, atau mati?"]))
+            return
+        if self._kb_lamp_unfinished(clean):
+            if answered_kb_lamp:
+                self._say_back(text, source, f"Belum saya tangkap, {T}. Misalnya lampu keyboard merah, mode pelangi, matikan, atau buka menu keyboard.", follow=False)
+                return
+            self._pending_kb_lamp = time.time()
+            reply = persona._pick([
+                f"Lampu keyboardnya mau diapakan, {T}? Nyalakan, matikan, ganti warna, ubah efek, atau buka menu keyboard?",
+                f"Mau diatur bagaimana lampu keyboardnya, {T}? Warna, efek RGB, kecerahan, atau buka pengaturannya?",
+                f"Lampu keyboard mau dibuat bagaimana, {T}? Matikan, ganti warna, efek pelangi, atau buka menu keyboard?",
+            ])
+            self._say_back(text, source, reply, follow=True)
             return
         if self._lamp_unfinished(clean):
             if answered_lamp:                # ("lahan", "keterangan": the same question three times on 6 Nov)

@@ -75,11 +75,17 @@ SHOW_HUD_HOTKEY = "ctrl+alt+h"   # bring the HUD window back from anywhere
 GESTURE_HOTKEY = "ctrl+alt+g"          # global hotkey: toggle camera hand-gesture mouse on/off
 GESTURE_CURSOR_MODE = "absolute"       # absolute (active box -> full screen) | relative (trackpad style)
 GESTURE_SMOOTHING = 5                  # 1 (snappy) .. 10 (very smooth One-Euro Filter)
-GESTURE_SENSITIVITY = 10               # 5 .. 25 (x0.1 scale for relative cursor & scroll speed)
+GESTURE_SENSITIVITY = 22               # 5 .. 40 (x0.1 scale for absolute/relative pointer & scroll speed)
 GESTURE_ACTIVE_MARGIN = 16             # % horizontal margin of camera frame mapped to full screen width
 GESTURE_IDLE_OFF_MINUTES = 5           # auto-stop camera after this many minutes with no hand seen (0 = never)
-GESTURE_MEDIA_SHORTCUTS = True         # Peace/V hold = Play/Pause, 3-finger swipe = workspace, Shaka = volume
+GESTURE_MEDIA_SHORTCUTS = True         # Peace/V hold = Play/Pause, 3-finger swipe = workspace/slide/fullscreen, Shaka = volume
+GESTURE_VOICE_TRIGGER = False          # 4-finger steady hold (thumb tucked) -> push-to-talk (OFF by default to prevent accidental wakes)
 GESTURE_FEEDBACK_SOUND = True          # subtle short tactile tick on pinch click / right-click / gesture action
+GESTURE_AUTO_YIELD = True              # pause gesture pointer briefly while user uses physical mouse/keyboard
+GESTURE_MAGNETIC_SNAP = True           # subtle AT-SPI2 snap (~20px) onto nearby clickable buttons during aim-lock
+GESTURE_TWO_HAND_ZOOM = True           # track up to 2 hands for two-hand pinch-to-zoom (Ctrl+Scroll)
+GESTURE_DEPTH_COMPENSATION = True      # adapt pointer gain subtly when leaning closer/further from webcam
+GESTURE_DOMINANT_HAND = "auto"         # auto (largest/closest hand) | right | left
 GESTURE_CAMERA_INDEX = 0               # /dev/video0
 
 # ── Folders ─────────────────────────────────────────────────────────

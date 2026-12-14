@@ -906,6 +906,143 @@ def test_dec9_usage_fixes():
     assert 3.0 <= tts.EDGE_HEDGE_AFTER <= 3.5 and tts.EDGE_HEDGE_AFTER < tts.EDGE_FIRST_AUDIO_DEADLINE / 2
 
 
+def test_dec14_usage_and_system_fixes():
+    """Dec 14 usage & system audit fixes:
+    1. 'tutup semua aplikasi di Word PS1' / 'langsung tutup semua aplikasi di workspace 1' close only that workspace.
+    2. 'semua aplikasi di Wars PS1' normalizes Wars PS1 -> workspace 1 and lists only that workspace locally.
+    3. 'tanggal 20 hari apa' / 'hari apa tanggal 1 januari 2027' / '17 agustus 1945 hari apa' compute exact weekdays.
+    4. Trailing dangling conjunction ('Matikan mode gesture dan', 'lampu mode santai dan') still hits fast routes safely.
+    5. Chrome HUD subpages ('chrome-127.0.0.1__gesture-digidaw') are detected as Digidaw in _is_digidaw & daily.py.
+    6. gesture_mouse._reclaim_memory() runs cleanly on stop.
+    7. experience.py blocks verbless sleep/leave learning ('saya ingin' -> go_to_sleep) and empty required-arg replay.
+    """
+    import datetime
+    import json
+    import brain
+    import daily
+    import experience
+    import gesture_mouse
+    import safety
+    import system_control as sc
+    import test_router
+    import window_manager_linux as wm
+    test_router.setup_module()
+
+    # 1 & 2. Workspace close-all, workspace list, and STT 'Wars PS1' normalization
+    assert brain._route("tutup semua aplikasi di Word PS1") == ("close_all_apps", {"workspace": "1"})
+    assert brain._route("langsung tutup semua aplikasi di workspace 1") == ("close_all_apps", {"workspace": "1", "immediate": True})
+    assert brain._route("tutup semua aplikasi di Wars PS2 langsung") == ("close_all_apps", {"workspace": "2", "immediate": True})
+    assert brain._route("semua aplikasi di Wars PS1") == ("list_windows", {"workspace": "1"})
+    assert brain._route("aplikasi apa saja di workspace 3") == ("list_windows", {"workspace": "3"})
+    assert brain._route("tutup semua aplikasi") == ("close_all_apps", {})
+
+    fake_wins = [
+        {"hwnd": "0x1", "title": "WhatsApp — Whatsie", "pid": 1001, "process": "whatsie", "class": "com.ktechpit.whatsie", "workspace": "1"},
+        {"hwnd": "0x2", "title": "terminal", "pid": 1002, "process": "kitty", "class": "kitty", "workspace": "1"},
+        {"hwnd": "0x3", "title": "Mozilla Firefox", "pid": 1003, "process": "firefox", "class": "firefox", "workspace": "2"},
+        {"hwnd": "0x4", "title": "Menu Perintah Gestur Digidaw", "pid": 1004, "process": "chrome", "class": "chrome-127.0.0.1__gesture-digidaw", "workspace": "1"},
+    ]
+    closed_hwnds = []
+    with replaced(wm, _windows=lambda: [w for w in fake_wins if w["hwnd"] not in closed_hwnds]), \
+         replaced(wm.ld, close=lambda h: closed_hwnds.append(h) or True), \
+         replaced(wm.time, sleep=lambda s: None):
+        # Digidaw subpage is excluded from closable_windows and list_windows
+        assert [w["hwnd"] for w in wm.closable_windows(workspace="1")] == ["0x1", "0x2"]
+        listed = wm.list_windows(workspace="1")
+        assert "workspace 1" in listed and "WhatsApp" in listed and "Terminal" in listed and "Firefox" not in listed, listed
+        # Closing workspace 1 immediately closes only 0x1 and 0x2, leaving Firefox (ws 2) and Gesture menu (Digidaw)
+        res = sc.close_all_apps(immediate=True, workspace="1")
+        assert closed_hwnds == ["0x1", "0x2"] and "workspace 1" in res, (closed_hwnds, res)
+
+    # Defensive delegation if close_application ever receives "semua aplikasi di workspace 2"
+    safety.cancel()
+    with replaced(wm, _windows=lambda: [fake_wins[2]]):
+        res_guard = sc.close_application("semua aplikasi di workspace 2")
+        assert "workspace 2" in res_guard and "Firefox" in res_guard, res_guard
+    safety.cancel()
+
+    # 3. Specific date weekday lookup
+    assert brain._route("tanggal 20 hari apa") == ("get_date", {"when": "tanggal 20"})
+    assert brain._route("tanggal 25 desember hari apa") == ("get_date", {"when": "tanggal 25 desember"})
+    assert brain._route("hari apa tanggal 1 januari 2027") == ("get_date", {"when": "tanggal 1 januari 2027"})
+    assert brain._route("17 agustus 1945 hari apa") == ("get_date", {"when": "17 agustus 1945"})
+    assert brain._route("hari ini tanggal berapa") == ("get_date", {})
+
+    assert "Jumat" in sc.get_date("17 agustus 1945") and "1945" in sc.get_date("17 agustus 1945")
+    assert "Jumat" in sc.get_date("tanggal 1 januari 2027")
+    ans_20 = sc.get_date("tanggal 20")
+    assert "Tanggal 20 " in ans_20 and "jatuh pada hari " in ans_20 or "itu hari ini" in ans_20, ans_20
+
+    # 4. Trailing dangling conjunction fallback (only >=2-word prefix, never bare 1-word routes like 'pindah'/'jam')
+    assert brain._route("Matikan mode gesture dan") == ("gesture_mode", {"on": False})
+    assert brain._route("lampu mode santai dan") == ("lamp_scene", {"scene": "santai", "name": "lampu"})
+    assert brain._route("pindah dan") is None
+    assert brain._route("jam dan") is None
+    assert brain._route("ketik halo dan") == ("type_text", {"text": "halo dan", "press_enter": False})
+
+    # 5. Digidaw Chrome HUD subpage recognition in _is_digidaw & daily.py
+    for cls in (
+        "chrome-127.0.0.1__gesture-digidaw",
+        "chrome-127.0.0.1__agenda-digidaw",
+        "chrome-127.0.0.1__commands-digidaw",
+        "chrome-127.0.0.1__keyboard-digidaw",
+        "chrome-127.0.0.1__notes-digidaw",
+    ):
+        w = {"pid": 999999, "title": "Pengaturan Digidaw", "class": cls, "process": "chrome"}
+        assert wm._is_digidaw(w) is True, cls
+        assert daily.app_name(w) == "Digidaw", cls
+    # Unrelated editor window working on digidaw repo is NOT marked as Digidaw HUD
+    code_w = {"pid": 999999, "title": "routes.py — digidaw — VS Code", "class": "code", "process": "code"}
+    assert wm._is_digidaw(code_w) is False
+    merged = daily._clean_app_totals({"Digidaw": 600, "1__gesture-digidaw": 300, "1__agenda-digidaw": 120, "Firefox": 900})
+    assert merged == {"Digidaw": 1020, "Firefox": 900}, merged
+
+    # 6. Gesture memory reclamation helper runs cleanly
+    assert isinstance(gesture_mouse._reclaim_memory(), bool)
+
+    # 7. Experience safety guards: block bare 'saya ingin' -> go_to_sleep and empty required-arg fast_route
+    with tempfile.TemporaryDirectory() as td:
+        ef = Path(td) / "exp.json"
+        ef.write_text(json.dumps([
+            {"text": "30 detik", "tool": "media_control", "args": {}, "seen": 2},
+            {"text": "cek pemakaian memori", "tool": "get_ram", "args": {}, "seen": 2},
+        ]), encoding="utf-8")
+        with replaced(experience, FILE=ef, _items=None, _under_test=lambda: False):
+            assert experience.note_correction("saya ingin", "saya ingin tidur", "go_to_sleep", {}) is False
+            assert experience.note_correction("kabarnya jika sudah selesai", "kabari jika update sudah selesai", "watch_for", {}) is True
+            assert experience.fast_route("30 detik") is None
+            assert experience.fast_route("kabarnya jika sudah selesai") is None
+            assert experience.fast_route("cek pemakaian memori") == ("get_ram", {})
+
+    # 8. Compound open-and-type commands ("Buka terminal dan ketik DG [dan enter]") run both steps in order
+    ran_steps = []
+    with replaced(brain, _run_steps=lambda steps: ran_steps.append(list(steps)) or "ok"):
+        assert brain._compound("Buka terminal dan ketik DG") == "ok"
+        assert brain._compound("Buka terminal dan ketik DG dan enter") == "ok"
+    assert ran_steps[0] == [("open_application", {"name": "terminal"}), ("type_text", {"text": "dg", "press_enter": False})], ran_steps[0]
+    assert ran_steps[1] == [("open_application", {"name": "terminal"}), ("type_text", {"text": "dg", "press_enter": True})], ran_steps[1]
+
+    # 9. Bare "lampu keyboard" / "rgb keyboard" asks keyboard-specific prompt and resolves follow-ups cleanly
+    import core
+    assert core.DigidawCore._kb_lamp_unfinished("lampu keyboard") is True
+    assert core.DigidawCore._kb_lamp_unfinished("rgb keyboard") is True
+    assert core.DigidawCore._lamp_unfinished("lampu keyboard") is False
+    c = core.DigidawCore(voice_enabled=False)
+    said_kb = []
+    routed_kb = []
+    c._pc_speaks = lambda source: False
+    c._say_back = lambda text, source, reply, follow=True: said_kb.append(reply)
+    c._run_with_deadline = lambda text: (routed_kb.append(text) or "ok", False)
+    c._handle("lampu keyboard", "text")
+    assert c._pending_kb_lamp > 0 and c._pending_lamp == 0.0 and said_kb and "keyboard" in said_kb[-1].lower(), (c._pending_kb_lamp, said_kb)
+    c._handle("matikan", "text")
+    c._pending_kb_lamp = time.time()
+    c._handle("buka menu", "text")
+    c._pending_kb_lamp = time.time()
+    c._handle("merah", "text")
+    assert routed_kb == ["matikan lampu keyboard", "buka menu keyboard", "lampu keyboard merah"], routed_kb
+
+
 if __name__ == "__main__":
     tests = [
         test_installer_requirements_and_lf,
@@ -925,6 +1062,7 @@ if __name__ == "__main__":
         test_dec7_morning_log_fixes,
         test_dec7_midday_usage_fixes,
         test_dec9_usage_fixes,
+        test_dec14_usage_and_system_fixes,
     ]
     for fn in tests:
         fn()

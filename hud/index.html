@@ -600,7 +600,7 @@
       <span class="badge" id="updateBadge"></span>
     </div>
     <div class="top-right">
-      <button class="top-btn" id="gestureBtn" title="Mode Gestur Tangan (Ctrl+Alt+G) — kendalikan mouse dengan kamera" aria-label="Mode Gestur Tangan">
+      <button class="top-btn" id="gestureBtn" title="Mode Gestur Tangan (Ctrl+Alt+G) · Klik kanan: Menu Perintah Gestur" aria-label="Mode Gestur Tangan">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.3L3.3 16.9a2 2 0 0 1 2.8-2.8L8 16"/></svg>
       </button>
       <button class="top-btn" id="kbdBtn" title="Pengaturan Lampu RGB Keyboard (4 Zona &amp; Efek)" aria-label="Pengaturan Lampu Keyboard">
@@ -845,6 +845,7 @@
   <div class="gesture-preview-btns">
     <button type="button" id="gestureModeBtn" title="Ganti gaya gerak kursor">Mode: Absolut</button>
     <button type="button" id="gestureCalBtn" title="Pusatkan kotak aktif ke posisi tangan sekarang">Kalibrasi</button>
+    <button type="button" id="gestureMenuBtn" title="Buka Menu Perintah &amp; Pengaturan Gestur lengkap">Menu</button>
     <button type="button" id="gesturePipBtn" title="Tampilkan jendela kecil melayang di pojok semua ruang kerja">PiP Pojok</button>
     <button type="button" id="gestureStopBtn" title="Matikan kamera gestur">Matikan</button>
   </div>
@@ -982,11 +983,13 @@
   $("micBtn").addEventListener("click", () => sendAction("talk"));
   $("stopBtn").addEventListener("click", () => sendAction("stop_speaking"));
   $("gestureBtn")?.addEventListener("click", () => sendAction("toggle_gesture"));
+  $("gestureBtn")?.addEventListener("contextmenu", (e) => { e.preventDefault(); sendAction("open_gesture_menu"); });
   $("kbdBtn")?.addEventListener("click", () => sendAction("open_keyboard"));
   $("gestureBadge")?.addEventListener("click", () => { if (gesturePreviewOpen) stopGesturePreview(true); else startGesturePreview(); });
   $("gesturePreviewClose")?.addEventListener("click", () => stopGesturePreview(true));
   $("gestureModeBtn")?.addEventListener("click", () => sendAction("gesture:mode"));
   $("gestureCalBtn")?.addEventListener("click", () => sendAction("gesture:calibrate"));
+  $("gestureMenuBtn")?.addEventListener("click", () => sendAction("open_gesture_menu"));
   $("gesturePipBtn")?.addEventListener("click", () => sendAction("gesture:pip"));
   $("gestureStopBtn")?.addEventListener("click", () => sendAction("toggle_gesture"));
   document.querySelectorAll("[data-cmd]").forEach((b) => b.addEventListener("click", () => sendCommand(b.dataset.cmd)));

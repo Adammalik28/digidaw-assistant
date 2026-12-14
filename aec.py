@@ -497,10 +497,18 @@ def _listen(heard: queue.Queue):
                     last_loop_at = now
                     speaking_now = tts.is_speaking()
                     paused_now = bool(events.state.get("paused")) and not speaking_now
-                    if not speaking_now and (paused_now or spk_batch == zero_batch):
+                    away_now = False
+                    if not speaking_now:
+                        try:
+                            import presence as _pres
+                            away_now = bool(_pres.is_away())
+                        except Exception:
+                            away_now = False
+                    if not speaking_now and (paused_now or away_now or spk_batch == zero_batch):
                         quiet_blocks += IDLE_BATCH_BLOCKS
                         was_paused = paused_now
-                        if now - checked_at > WATCH_DEVICES_EVERY * 2:
+                        dev_gap = WATCH_DEVICES_EVERY * (6 if away_now else 2)
+                        if now - checked_at > dev_gap:
                             checked_at = now
                             try:
                                 if _devices() != devices:
@@ -508,21 +516,22 @@ def _listen(heard: queue.Queue):
                                     break
                             except Exception:
                                 pass
-                        frame_bytes = bytes_per_block * FRAME_BLOCKS
-                        for off in range(0, batch_bytes, frame_bytes):
-                            sl = mic_batch[off:off + frame_bytes]
-                            if _audioop is not None:
-                                lvl = float(_audioop.rms(sl, 2))
-                                e = lvl * lvl * FRAME_SAMPLES
-                            else:
-                                mf = np.frombuffer(sl, dtype=np.int16).astype(np.float32)
-                                e = float(np.dot(mf, mf))
-                                lvl = (e / FRAME_SAMPLES) ** 0.5
-                            _recent.append((now, e, e, 0.0, 0.0))
-                            if not paused_now:
-                                listener.note_room(lvl)
+                        if not away_now:
+                            frame_bytes = bytes_per_block * FRAME_BLOCKS
+                            for off in range(0, batch_bytes, frame_bytes):
+                                sl = mic_batch[off:off + frame_bytes]
+                                if _audioop is not None:
+                                    lvl = float(_audioop.rms(sl, 2))
+                                    e = lvl * lvl * FRAME_SAMPLES
+                                else:
+                                    mf = np.frombuffer(sl, dtype=np.int16).astype(np.float32)
+                                    e = float(np.dot(mf, mf))
+                                    lvl = (e / FRAME_SAMPLES) ** 0.5
+                                _recent.append((now, e, e, 0.0, 0.0))
+                                if not paused_now:
+                                    listener.note_room(lvl)
                         idle_ticks += IDLE_BATCH_BLOCKS // FRAME_BLOCKS
-                        if idle_ticks >= 12:
+                        if idle_ticks >= (24 if away_now else 12):
                             idle_ticks = 0
                             _sync_streams(mic_stream, speaker_stream, bytes_per_block)
                         continue

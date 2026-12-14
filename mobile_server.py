@@ -310,6 +310,7 @@ def _state() -> dict:
         "coding_agents": __import__("agent_monitor").snapshot(),
         "automations": __import__("automations").snapshot(),
         "workspace_sessions": __import__("workspace_sessions").snapshot(),
+        "gesture": __import__("gesture_mouse").status(),
         "update": events.state.get("update") or None,
     }
 
@@ -739,6 +740,25 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 res = ""
             return self._json(200, {"result": res, "items": workspace_sessions.snapshot()})
+        if path == "/api/gesture":
+            import gesture_mouse
+            act = str(data.get("action") or "")
+            if act == "toggle":
+                res = gesture_mouse.toggle()
+            elif act == "mode":
+                res = gesture_mouse.switch_cursor_mode()
+            elif act == "calibrate":
+                res = gesture_mouse.calibrate(reset=bool(data.get("reset")))
+            elif act == "profile":
+                res = gesture_mouse.set_profile(str(data.get("profile") or ""))
+            elif act == "sens":
+                res = gesture_mouse.gesture_sensitivity(delta=int(data.get("delta") or 0))
+            elif act == "menu":
+                ok = hud_server.open_gesture_menu()
+                res = "Menu perintah gestur dibuka di PC." if ok else "Menu gestur belum bisa dibuka."
+            else:
+                res = ""
+            return self._json(200, {"ok": True, "result": res, "gesture": gesture_mouse.status()})
         if path == "/api/agent":
             import agent_monitor
             act = str(data.get("action") or "")

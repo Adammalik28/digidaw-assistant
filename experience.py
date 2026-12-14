@@ -9,6 +9,7 @@ learned at all ("atur power" became power mode "seimbang"). A correction ("bukan
 Messages are never kept. Stays on this PC, for this user only (logs/experience.json, MAX_ITEMS newest).
 """
 import atexit
+import inspect
 import os
 import re
 import threading
@@ -130,6 +131,28 @@ _SELF_CORRECTION_PREFIX_RE = re.compile(r"^(?:(?:eh|oh)\s+)?(?:maksud(?:nya| say
 _TARGET_ARGS = ("name", "app", "site", "query", "target", "device", "folder", "path", "project")
 _DESTRUCTIVE_VERBLESS_TOOLS = {"close_all_apps", "shutdown_pc", "restart_pc", "delete_file", "empty_recycle_bin", "delete_last_note"}
 _DESTRUCTIVE_VERBS_RE = re.compile(r"\b(?:tutup|close|matikan|shutdown|restart|reboot|hapus|buang|delete|kosongkan|bersihkan)\b")
+_SLEEP_LEAVE_TOOLS = {"go_to_sleep", "sleep_pc", "leaving"}
+_SLEEP_LEAVE_VERBS_RE = re.compile(r"\b(?:tidur|istirahat|ngantuk|mengantuk|sleep|pergi|berangkat|keluar|pamit)\b")
+
+
+def _missing_required_args(tool: str, args: dict) -> bool:
+    """True when `tool` requires arguments that are absent/empty in `args` (unsafe for Tier-0 fast_route replay)."""
+    try:
+        import brain
+        fn = brain.TOOL_MAP.get(tool)
+        if not fn:
+            return False
+        for pname, param in inspect.signature(fn).parameters.items():
+            if param.default is inspect.Parameter.empty and param.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
+                if pname not in args or args[pname] in (None, ""):
+                    return True
+    except Exception:
+        pass
+    return False
 
 
 def note_correction(text: str, means: str, tool: str, args: dict | None = None) -> bool:
@@ -150,7 +173,11 @@ def note_correction(text: str, means: str, tool: str, args: dict | None = None) 
             return False                  # "munculkan lagi" -> "munculkan lagi firefox": added an app name, not a phonetic fix
     if tool in _DESTRUCTIVE_VERBLESS_TOOLS and not _DESTRUCTIVE_VERBS_RE.search(key):
         return False                      # bare "semua aplikasi" must never permanently mean "tutup semua aplikasi"
+    if tool in _SLEEP_LEAVE_TOOLS and not _SLEEP_LEAVE_VERBS_RE.search(key):
+        return False                      # bare "saya ingin" must never permanently trigger go_to_sleep / leaving
     pick_only = any(name in SAID_ARGS and str(value).lower() not in key for name, value in (args or {}).items())
+    if not pick_only and _missing_required_args(tool, args or {}):
+        pick_only = True
     with _lock:
         items = _load()
         old = next((i for i in items if i["text"] == key), None)
@@ -232,7 +259,7 @@ def fast_route(text: str) -> tuple[str, dict] | None:
         local_router = None
 
     def _ok(tool: str, args: dict) -> tuple[str, dict] | None:
-        if tool in NEVER:
+        if tool in NEVER or _missing_required_args(tool, args):
             return None
         if local_router is not None and not local_router.believable(tool, text):
             return None

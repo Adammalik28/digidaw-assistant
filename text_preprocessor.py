@@ -13,7 +13,7 @@ COMPOUND_JOINED = (
     r"(?=(?:buka|tutup|putar|putarkan|mainkan|setel|cari|carikan|search|atur|set|naikkan|turunkan|"
     r"kecilkan|besarkan|keraskan|pelankan|matikan|nyalakan|hidupkan|aktifkan|nonaktifkan|redupkan|"
     r"terangkan|gelapkan|ubah|ganti|jalankan|jalanin|bisukan|rapikan|susun|sambungkan|hubungkan|"
-    r"putuskan|ambil|tangkap|tulis|catat|kunci|pindah|pindahkan|pindahin|minimize|"
+    r"putuskan|ambil|tangkap|ketik|ketikkan|ketikin|tulis|catat|kunci|pindah|pindahkan|pindahin|minimize|"
     r"maximize|screenshot|jeda|pause|lanjutkan|stop|hentikan|kirim|mute|unmute|simpan|salin|"
     r"pasang|ingatkan|ingetin|kabari|kabarin|tempel|paste|(?:mode )?jangan ganggu|"
     r"(?:volume|suara|kecerahan|brightness|kipas)(?: layar)? (?:ke |jadi |di )?\d+|"

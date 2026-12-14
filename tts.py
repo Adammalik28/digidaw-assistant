@@ -164,7 +164,7 @@ EDGE_MAX_ATTEMPTS = 2       # avoid burst reconnect storms that trigger Edge's 5
 # own voice (from the cache) when nothing is heard yet, and the local voice only when Edge gives no sound at all (no internet).
 EDGE_FIRST_AUDIO_DEADLINE = 9.5   # ArdiNeural currently needs 4.6-6.5 s uncached; "Sebentar." covers wait at 2.0 s, offline fails in <0.5 s
 # nothing from the primary connection after this long: ask over one fresh connection (must stay < EDGE_FIRST_AUDIO_DEADLINE / 2)
-EDGE_HEDGE_AFTER = 3.2
+EDGE_HEDGE_AFTER = 3.0
 STREAM_IDLE_GIVE_UP = 4.5         # only give up on a missing turn.end after 4.5 s of total silence (0.6 s cut off mid-sentence pauses!)
 STREAM_GROUP_CHARS = 280          # coalesce adjacent uncached sentences in speak()/speak_live() so multi-sentence replies stream in one breath
 IPV6_DEAD_COOLDOWN = 21600        # 6 hours: skip broken IPv6 globally across EdgeLink and _race_stream (survives idle & sleep)

@@ -852,6 +852,18 @@ def _music_on() -> bool:
         return False
 
 
+_COMPANION_REPLIES = {
+    "belajar": ["Saya temani belajarnya. Mau mulai dari bab mana?", "Silakan lanjut belajar, saya di sini.",
+                "Kalau ada materi yang bikin bingung, kita bahas bareng.", "Belajar apa hari ini?"],
+    "ngoding": ["Lanjut ngoding saja. Kalau ada bug yang susah dilacak, kita bahas.", "Saya temani. Lagi menulis kode apa?",
+               "Silakan lanjut dengan kodenya. Saya di sini.", "Ada bagian kode yang mau dipikirkan bareng?"],
+    "nugas": ["Tugas yang mana dulu?", "Saya temani. Kalau ada bagian tugas yang buntu, cerita saja.",
+              "Silakan lanjut nugas. Saya di sini.", "Mau mulai dari baca soalnya, atau tugasnya sudah separuh jalan?"],
+    "kerja": ["Saya temani kerjanya.", "Kerjaan mana yang mau didahulukan?", "Silakan lanjut kerja. Panggil kalau perlu teman diskusi.",
+              "Mau cerita soal pekerjaannya, atau saya temani saja dulu?"],
+}
+
+
 def small_talk(kind: str, said: str = "") -> str:
     """A greeting answered right away, and right for the time of day. kind: hello, part (said: pagi, siang, sore, malam), how, thanks,
     praise, doing, apology, presence, accompany, encourage, laugh, joke."""
@@ -894,17 +906,17 @@ def small_talk(kind: str, said: str = "") -> str:
         ])
     if kind == "how":
         rainy = persona._weather_is_rainy()
-        extra = ([f"Baik, {T}, walau sudah larut malam. Anda sendiri belum mengantuk?"] if late
+        extra = ([f"Kabar baik, {T}. Masih terjaga juga malam ini?"] if late
                  else [f"Segar dan siap, {T}. Harinya lancar sejauh ini?"])
         if rainy:
-            extra.append(f"Baik dan hangat di sini, {T}, sambil dengar hujan di luar. Anda sendiri gimana?")
+            extra.append(f"Kabar baik, {T}. Katanya lagi hujan. Di tempat Anda juga?")
         return persona._pick([
-            f"Baik, {T}. Kamu sendiri gimana?",
-            f"Baik-baik saja, {T}. Harinya bagaimana sejauh ini?",
-            f"Aman dan siap mendampingi, {T}. Kamu sendiri lagi gimana?",
+            f"Kabar saya baik, {T}. Kamu sendiri gimana?",
+            "Baik-baik saja. Senang disapa.",
+            "Kabar saya baik. Terima kasih sudah tanya.",
             "Kabar baik. Hari ini lagi santai atau lumayan padat?",
-            f"Prima seperti biasa, {T}. Bagaimana kabar Anda hari ini?",
-            f"Baik, terima kasih sudah menyapa. Kamu sendiri bagaimana, {T}?",
+            "Lagi santai. Enak juga bisa ngobrol sebentar.",
+            f"Baik-baik saja, {T}. Ada cerita hari ini?",
         ] + extra)
     if kind == "thanks":
         return persona._pick([            # ("sama-sama" in each: the answer to a thank-you, and only to that, 18-20 Nov)
@@ -969,6 +981,10 @@ def small_talk(kind: str, said: str = "") -> str:
             f"Masih nyambung terus kok, {T}. Ada yang mau dijalankan?",
         ])
     if kind == "accompany":
+        activity = (said or "").strip().lower()
+        options = _COMPANION_REPLIES.get("ngoding" if activity == "koding" else activity)
+        if options:
+            return persona._pick(options)
         if late:
             return persona._pick([
                 f"Siap menemani begadang malam ini, {T}. Jangan lupa sedia air minum di dekat meja ya.",

@@ -463,8 +463,8 @@ _GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
     (re.compile(r"\b(?:buka|tutup|close|keluar|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
                 r"aturan|otomasi|protokol|protocol|rutinitas|mode senyap|senyap|diam|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
                 r"kipas|fan|daya|power|audio|speaker|mikrofon|mic|skrip|script|dnd|jangan ganggu|notif|"
-                r"terminal|perintah|command|bagi layar|berdampingan|rapikan|susun|gelap|terang|dark)\b", re.I),
-     {"window_manager_linux", "workspace_sessions", "pc_control", "hud_server", "protocols", "automations",
+                r"terminal|perintah|command|bagi layar|berdampingan|rapikan|susun|gelap|terang|dark|gestur|gesture)\b", re.I),
+     {"window_manager_linux", "workspace_sessions", "pc_control", "hud_server", "gesture_mouse", "protocols", "automations",
       "setup_manager", "mobile_server"},
      {"open_many", "close_many", "close_all_apps", "list_running_apps", "apps_open", "heavy_apps",
       "close_heaviest", "dark_mode", "edit_action", "show_commands", "hide_commands", "pause_listening",
@@ -2291,7 +2291,7 @@ def _answer_pick(cmd: str) -> str | None:
 
 
 # WORKSPACE & WS_NUM are imported from route_constants.py (single source of truth shared with routes.py)
-WS_GLUED = re.compile(r"\b(word'?s?|world|works?|work|keywords?|quotes|chords?|towers?|powers?|for|kurs|kursus|course|kers) ?(?:ps|p(?= ?\d)) ?(\d{1,2})\b", re.IGNORECASE)   # "word's PS2" / "word P1" -> "word's ps 2"
+WS_GLUED = re.compile(r"\b(word'?s?|world|works?|work|wars?|wors?|keywords?|quotes|chords?|towers?|powers?|for|kurs|kursus|course|kers) ?(?:ps|p(?= ?\d)) ?(\d{1,2})\b", re.IGNORECASE)   # "word's PS2" / "Wars PS1" -> "word's ps 2"
 
 
 def _ws(words: str) -> str:
@@ -2432,6 +2432,10 @@ def _route(text: str):
     if bare:
         return bare
     action = intent_router.match_fast_route(cmd, FAST_ROUTES, getattr(routes, "DOMAIN_GROUPS", None))
+    if not action:
+        trimmed = _TRAILING_FILLER_RE.sub("", cmd).strip()
+        if trimmed != cmd and len(trimmed.split()) >= 2 and not _TRAILING_KEEP_RE.match(trimmed):
+            action = intent_router.match_fast_route(trimmed, FAST_ROUTES, getattr(routes, "DOMAIN_GROUPS", None))
     if action:
         if action[0] == "close_all_apps" and re.search(r"\b(?:langsung|tanpa konfirmasi|tanpa tanya|paksa)\b", text.lower()):
             action = ("close_all_apps", {**action[1], "immediate": True})
@@ -2455,6 +2459,8 @@ def _route(text: str):
     return None
 
 
+_TRAILING_FILLER_RE = re.compile(r"\s+(?:dan|terus|trus|lalu|tapi|atau|nih|sih|kok|kan)$")
+_TRAILING_KEEP_RE = re.compile(r"^(?:ketik|ketikkan|ketikin|tulis|tuliskan|catat|catatkan|katakan|ucapkan|bilang|cari|carikan|search|telusuri|kirim|balas|ingat|ingatkan)\b")
 OWNED_QUESTION_RE = re.compile(r"(\w{3,}?)nya (berapa|berapa persen|apa)")
 NOT_OWNED = {"apa", "sia", "ber", "dia"}           # (no word of their own: "apanya", "siapanya")
 
@@ -2545,7 +2551,7 @@ def _run_steps(steps: list) -> str:
             if steps[i + 1:]:
                 safety.then(_run_steps, steps=steps[i + 1:])
             break
-        if i < len(steps) - 1 and name in ("open_application", "open_website", "focus_window", "open_many"):
+        if i < len(steps) - 1 and name in ("open_application", "open_on_workspace", "open_website", "focus_window", "open_many"):
             time.sleep(1.0)
     return _combine(results)
 

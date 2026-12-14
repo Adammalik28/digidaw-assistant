@@ -2,6 +2,7 @@
 No sound, no network, nothing opened; files are temporary."""
 import contextlib
 import datetime
+import json
 import os
 import queue
 import sys
@@ -9,6 +10,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -123,38 +126,51 @@ def test_the_title_on_a_long_silence_still_comes():
             assert T in persona.speak(raw), "the first words after a while name the user, even if that voice has to be made"
 
 
-def test_the_voice_cache_keeps_filling():
-    with tempfile.TemporaryDirectory() as folder:
-        folder = Path(folder)
-        made = []
+def _warm_batches(folder, phrases, max_batches):
+    """Run the real cache loop inline; advance only the waits between batches."""
+    batches = [[]]
 
-        def synth(chunk, path, timeout=10, use_link=False):
-            path.write_bytes(b"x")
-            made.append(chunk)
-        with replaced(tts, CACHE_DIR=folder, WARM_STATE=folder / "state.json", WARM_PER_RUN=2, WARM_PER_DAY=100, WARM_EVERY_SECONDS=0.01), \
-                replaced(tts.tts_engine, _synth_edge=synth, edge_ok=lambda: True), replaced(config, TTS_ENGINE="edge"):
-            tts.tts_engine.speaking = False
-            tts.warm_cache([f"Kalimat nomor {i}." for i in range(5)], pause=0)
-            deadline = time.time() + 3
-            while len(made) < 5 and time.time() < deadline:
-                time.sleep(0.01)
-            assert len(made) == 5, made
+    class InlineThread(threading.Thread):
+        start = threading.Thread.run
+
+    class EndOfWindow(Exception):
+        pass
+
+    def sleep(seconds):
+        if seconds == 0:  # pause between recordings
+            return
+        assert seconds == tts.WARM_EVERY_SECONDS, seconds
+        if len(batches) == max_batches:
+            raise EndOfWindow  # a full daily quota normally keeps scheduling batches until tomorrow
+        batches.append([])
+
+    def synth(chunk, path, **kwargs):
+        path.write_bytes(b"x")
+        batches[-1].append(chunk)
+
+    with replaced(tts, CACHE_DIR=folder, WARM_STATE=folder / "state.json", _protected_cache=set(),
+                  threading=SimpleNamespace(Thread=InlineThread), time=SimpleNamespace(sleep=sleep)), \
+            replaced(tts.tts_engine, _synth_edge=synth, edge_ok=lambda: True, speaking=False, _stop=threading.Event()), \
+            replaced(config, TTS_ENGINE="edge"), contextlib.suppress(EndOfWindow):
+        tts.warm_cache(phrases, pause=0)
+    return batches
+
+
+def test_the_voice_cache_keeps_filling():
+    phrases = [f"Kalimat nomor {i}." for i in range(5)]
+    with tempfile.TemporaryDirectory() as folder, replaced(tts, WARM_PER_RUN=2, WARM_PER_DAY=100):
+        folder = Path(folder)
+        assert _warm_batches(folder, phrases, max_batches=4) == [phrases[:2], phrases[2:4], phrases[4:]]
+        assert json.loads((folder / "state.json").read_text())["count"] == len(phrases)
 
 
 def test_the_day_limit_is_kept():
+    phrases = [f"Kalimat nomor {i}." for i in range(5)]
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        made = []
         (folder / "state.json").write_text('{"day": "%s", "count": %d}' % (datetime.date.today().isoformat(), tts.WARM_PER_DAY - 1))
-
-        def synth(chunk, path, timeout=10, use_link=False):
-            path.write_bytes(b"x")
-            made.append(chunk)
-        with replaced(tts, CACHE_DIR=folder, WARM_STATE=folder / "state.json", WARM_EVERY_SECONDS=30), \
-                replaced(tts.tts_engine, _synth_edge=synth, edge_ok=lambda: True), replaced(config, TTS_ENGINE="edge"):
-            tts.warm_cache([f"Kalimat nomor {i}." for i in range(5)], pause=0)
-            time.sleep(0.3)
-        assert len(made) == 1, made
+        assert _warm_batches(folder, phrases, max_batches=2) == [phrases[:1], []]
+        assert json.loads((folder / "state.json").read_text())["count"] == tts.WARM_PER_DAY
 
 
 # ── not held in the first seconds ──
@@ -890,8 +906,8 @@ def test_five_deep_improvements():
 def test_seven_speed_upgrades():
     """Verify all 7 latency & responsiveness upgrades across Hyprland IPC, chimes, AEC, VAD/STT, router, TTS, and Brain."""
     import socket
-    import tempfile
     import wave
+    from concurrent.futures import ThreadPoolExecutor
     import aec
     import brain
     import config
@@ -903,41 +919,35 @@ def test_seven_speed_upgrades():
     import persona
 
     # 1. Direct Hyprland UNIX socket IPC in linux_desktop._hypr_json (zero subprocess fork)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+        # Keep the socket in TMPDIR, but don't pass the runner's long prefix to bind/connect.
+        fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, fd)
+        root = f"/proc/self/fd/{fd}"
         sig = "test_sig_7nov"
-        hypr_dir = os.path.join(tmp, "hypr", sig)
+        hypr_dir = os.path.join(root, "hypr", sig)
         os.makedirs(hypr_dir, exist_ok=True)
         sock_path = os.path.join(hypr_dir, ".socket.sock")
-        got_cmd = []
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
         srv.bind(sock_path)
         srv.listen(1)
+        srv.settimeout(3)  # let cleanup finish even if the client never connects
 
         def _serve():
             conn, _ = srv.accept()
             with conn:
-                got_cmd.append(conn.recv(64).decode())
+                conn.settimeout(3)
+                cmd = conn.recv(64).decode()
                 conn.sendall(b'{"class":"firefox","title":"Test"}')
+                return cmd
 
-        th = threading.Thread(target=_serve, daemon=True)
-        th.start()
-        old_sig, old_xdg = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"), os.environ.get("XDG_RUNTIME_DIR")
-        os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = sig
-        os.environ["XDG_RUNTIME_DIR"] = tmp
-        try:
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig, XDG_RUNTIME_DIR=root), \
+                patch.object(linux_desktop, "run", side_effect=AssertionError("unexpected hyprctl fallback")):
+            command = pool.submit(_serve)
             res = linux_desktop._hypr_json("activewindow")
-        finally:
-            if old_sig is None:
-                os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
-            else:
-                os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = old_sig
-            if old_xdg is None:
-                os.environ.pop("XDG_RUNTIME_DIR", None)
-            else:
-                os.environ["XDG_RUNTIME_DIR"] = old_xdg
-            srv.close()
-            th.join(timeout=1.0)
-        assert got_cmd == ["j/activewindow"] and res == {"class": "firefox", "title": "Test"}, (got_cmd, res)
+            assert command.result() == "j/activewindow"
+        assert res == {"class": "firefox", "title": "Test"}, res
 
     # Tone WAV generated at native 48 kHz
     tone_wav = linux_desktop._tone_file(((880, 0.05),))

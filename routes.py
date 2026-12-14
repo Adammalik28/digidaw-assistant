@@ -127,6 +127,11 @@ SITE_SEARCH = [
      lambda m: _play(m[1])),
     (r"(?:skip|lewati|lewatin|lompati) (?:iklan|ads|ad)(?:nya)?(?: youtube)?", lambda m: ("media_control", {"action": "skip_ad"})),
     # ── camera hand-gesture mouse ──
+    (r"(?:buka|tampilkan|lihat|munculkan|open|show) (?:menu|daftar|panduan|pengaturan|setelan|setting|settings|halaman|panel|kontrol)(?: perintah)? (?:mode )?(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera))|"
+     r"(?:menu|daftar|panduan|pengaturan|setelan) (?:perintah )?(?:mode )?(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera))",
+     lambda m: ("open_gesture_settings", {})),
+    (r"(?:tutup|sembunyikan|close) (?:menu|daftar|panduan|pengaturan|setelan|halaman|panel) (?:perintah )?(?:mode )?(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera))",
+     lambda m: ("close_gesture_settings", {})),
     (r"(?:(?:nyalakan|aktifkan|hidupkan|buka|mulai|pakai|gunakan) )?(?:mode )+(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera|gestur(?:e)?)|kursor (?:tangan|kamera|gestur(?:e)?))(?: (absolut|absolute|relatif|relative|trackpad))?|"
      r"(?:nyalakan|aktifkan|hidupkan|buka|mulai|pakai|gunakan) (?:(?:mode|kontrol|kendali) )*(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera|gestur(?:e)?)|kursor (?:tangan|kamera|gestur(?:e)?))(?: (absolut|absolute|relatif|relative|trackpad))?",
      lambda m: ("gesture_mode", {"on": True, "mode": m[1] or m[2] or ""})),
@@ -140,6 +145,14 @@ SITE_SEARCH = [
      lambda m: ("gesture_profile", {"profile": m[1] or ""})),
     (r"(?:mode )?(?:gestur(?:e)?|mouse tangan) (?:untuk |mode )?(presentasi|presentation|slide|media|browser)",
      lambda m: ("gesture_profile", {"profile": m[1]})),
+    (r"(?:atur |ubah |set |setel )?(?:sensitivitas|kecepatan) (?:pointer |kursor )?(?:mode )?(?:gestur(?:e)?|mouse tangan)(?: (?:ke |jadi )?(\d{1,2}))",
+     lambda m: ("gesture_sensitivity", {"level": int(m[1])})),
+    (r"(?:naikkan|tingkatkan|tambah|besarkan|percepat) (?:sensitivitas|kecepatan) (?:pointer |kursor )?(?:mode )?(?:gestur(?:e)?|mouse tangan)|"
+     r"(?:pointer |kursor )?(?:mode )?(?:gestur(?:e)?|mouse tangan) (?:lebih |agak )?(?:sensitif|cepat|kencang)",
+     lambda m: ("gesture_sensitivity", {"delta": 4})),
+    (r"(?:turunkan|kurangi|kecilkan|pelankan) (?:sensitivitas|kecepatan) (?:pointer |kursor )?(?:mode )?(?:gestur(?:e)?|mouse tangan)|"
+     r"(?:pointer |kursor )?(?:mode )?(?:gestur(?:e)?|mouse tangan) (?:lebih |agak )?(?:pelan|lambat)",
+     lambda m: ("gesture_sensitivity", {"delta": -4})),
     (r"(?:reset|kembalikan) kalibrasi (?:mode )?(?:gestur(?:e)?|mouse tangan|kamera)",
      lambda m: ("gesture_calibrate", {"reset": True})),
     (r"(?:kalibrasi|pusatkan|sesuaikan posisi) (?:kotak |posisi |mode |kamera )?(?:gestur(?:e)?|mouse tangan|tangan)",
@@ -607,9 +620,9 @@ EVERYDAY = [
      r"(?:tes(?:\s+tes)?|cek\s+suara|cek\s+mikrofon|halo\s+tes)(?:\s+(?:satu\s+dua(?:\s+tiga)?|1\s*2(?:\s*3)?|digidaw))?|"
      r"(?:kamu|digidaw)\s+(?:nggak|gak|tidak)\s+(?:mati|tidur)(?:\s+kan)?",
      lambda m: ("small_talk", {"kind": "presence"})),
-    (r"(?:tolong\s+)?(?:temani|temenin)\s+(?:saya|aku|gue)(?:\s+(?:kerja|ngoding|koding|belajar|begadang|lembur|nugas|malam\s+ini|dulu|sebentar|ya))*|"
+    (r"(?:tolong\s+)?(?:temani|temenin)\s+(?:saya|aku|gue)(?:\s+(?:(kerja|ngoding|koding|belajar|nugas)|begadang|lembur|malam\s+ini|dulu|sebentar|ya))*|"
      r"jangan\s+tidur\s+dulu(?:\s+ya)?(?:\s+digidaw)?",
-     lambda m: ("small_talk", {"kind": "accompany"})),
+     lambda m: ("small_talk", {"kind": "accompany", "said": m[1]} if m[1] else {"kind": "accompany"})),
     (r"(?:tolong\s+)?(?:semangati|kasih\s+semangat(?:\s+buat)?|beri\s+semangat|doakan|doain)\s+(?:saya|aku|gue)(?:\s+(?:dong|ya|biar\s+lancar|lancar|berhasil))*|"
      r"kasih\s+(?:saya|aku)\s+semangat(?:\s+dong)?|wish\s+me\s+luck",
      lambda m: ("small_talk", {"kind": "encourage"})),
@@ -807,6 +820,14 @@ EVERYDAY = [
     (r"(?:stop|setop|hentikan|matikan) stopwatch", lambda m: ("stopwatch", {"action": "stop"})),
     (r"stopwatch(?:nya)? (?:berapa|sudah berapa)|berapa stopwatch(?:nya)?|cek stopwatch", lambda m: ("stopwatch", {"action": "read"})),
     (r"(?:hari apa|tanggal berapa|hari|tanggal) (besok|lusa|kemarin)|(besok|lusa|kemarin) (?:hari apa|tanggal berapa)", lambda m: ("get_date", {"when": m[1] or m[2]})),
+    (r"(?:tanggal|tgl) (?!berapa\b)(.{1,30}?) (?:itu |jatuh (?:pada |di )?)?hari apa(?: ya| sih)?|"
+     r"hari apa(?: ya| sih)? (?:tanggal|tgl) (?!berapa\b)(.{1,30})",
+     lambda m: ("get_date", {"when": f"tanggal {(m[1] or m[2]).strip()}"})
+     if agenda.parse_date(f"tanggal {(m[1] or m[2]).strip()}")[0] else None),
+    (r"(\d{1,2} [a-z]{3,12}(?: \d{4})?|\d{1,2}[/\-.]\d{1,2}(?:[/\-.]\d{2,4})?) (?:itu |jatuh (?:pada |di )?)?hari apa(?: ya| sih)?|"
+     r"hari apa(?: ya| sih)? (\d{1,2} [a-z]{3,12}(?: \d{4})?|\d{1,2}[/\-.]\d{1,2}(?:[/\-.]\d{2,4})?)",
+     lambda m: ("get_date", {"when": (m[1] or m[2]).strip()})
+     if agenda.parse_date((m[1] or m[2]).strip())[0] else None),
     (r"(?:sekarang )?bulan (?:apa|berapa)(?: (?:sekarang|ini))?", lambda m: ("get_date", {"when": "bulan"})),
     (r"(?:sekarang )?tahun (?:berapa|apa)(?: (?:sekarang|ini))?", lambda m: ("get_date", {"when": "tahun"})),
     (r"berapa hari lagi(?: (?:ke|sampai|menuju))? (.{3,40})", lambda m: ("days_until", {"when": m[1]}) if agenda.parse_date(m[1])[0] else None),
@@ -1084,6 +1105,16 @@ SYSTEM = [
     (r"(?:pencet|tekan) (tombol|button|ikon|icon|link|tautan|tulisan) "
      r"(?!enter\b|tab\b|escape\b|esc\b|spasi\b|space\b|backspace\b|delete\b|home\b|end\b|f\d{1,2}\b|page ?up\b|page ?down\b|atas\b|bawah\b|kiri\b|kanan\b)(.{2,50})",
      lambda m: ("click_on_screen", {"target": f"{m[1]} {m[2]}"})),
+    # ── close everything on a specific workspace: immediate vs asks first ──
+    (rf"(?:tolong |coba )?(?:"
+     rf"langsung tutup semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:ada |sedang )?(?:terbuka|ada|berjalan|jalan))? (?:di|pada) {WORKSPACE} ({WS_NUM})|"
+     rf"tutup (?:langsung|paksa) semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:ada |sedang )?(?:terbuka|ada|berjalan|jalan))? (?:di|pada) {WORKSPACE} ({WS_NUM})|"
+     rf"tutup semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:ada |sedang )?(?:terbuka|ada|berjalan|jalan))? (?:di|pada) {WORKSPACE} ({WS_NUM}) "
+     rf"(?:langsung|sekarang langsung|tanpa konfirmasi|tanpa tanya(?: dulu)?|paksa)"
+     rf")",
+     lambda m: _ws_route("close_all_apps", {"workspace": _ws(m[1] or m[2] or m[3]), "immediate": True})),
+    (rf"(?:tutup|close) semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:ada |sedang )?(?:terbuka|ada|berjalan|jalan))? (?:di|pada) {WORKSPACE} ({WS_NUM})",
+     lambda m: _ws_route("close_all_apps", {"workspace": _ws(m[1])})),
     # ── close everything: immediate ("langsung tutup semua aplikasi") vs asks first ("tutup semua aplikasi") ──
     (r"(?:tolong |coba )?(?:"
      r"langsung tutup semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))?(?: yang (?:sedang )?(?:terbuka|ada|berjalan|jalan))?(?: sekarang)?|"
@@ -1160,6 +1191,9 @@ SYSTEM = [
     (r"(?:ada )?agenda apa (?:saja )?(?:hari ini|besok|nanti)|(?:cek|baca|bacakan|sebutkan) agenda(?: (?:hari ini|besok|lusa|minggu ini|bulan ini|saya))?|"
      r"(?:lihat|tampilkan|daftar) agenda (?:hari ini|besok|lusa|minggu ini|bulan ini)",
      lambda m: ("list_events", {})),
+    (rf"(?:cek |lihat |tampilkan |sebutkan |coba cek |daftar |list )?(?:ada )?(?:semua )?(?:jendela|aplikasi|window|program)(?: apa(?: saja| aja)?)?(?: yang)?(?: (?:sedang )?(?:terbuka|dibuka|berjalan|jalan|ada))? (?:di|pada) {WORKSPACE} ({WS_NUM})|"
+     rf"(?:ada )?apa(?: saja| aja)?(?: yang (?:sedang )?(?:terbuka|dibuka|jalan|berjalan|ada))? (?:di|pada) {WORKSPACE} ({WS_NUM})",
+     lambda m: _ws_route("list_windows", {"workspace": _ws(m[1] or m[2])})),
     (r"(?:cek |lihat |tampilkan |sebutkan |coba cek )?(?:ada )?(?:jendela|aplikasi|window) apa saja(?: yang)? (?:terbuka|sedang terbuka|dibuka|berjalan|jalan)(?: sekarang)?|"
      r"(?:daftar|list) (?:jendela|window)(?: yang terbuka)?", lambda m: ("list_windows", {})),
     (r"(?:buka|open|tampilkan|lihat) folder (?:project|proyek|projek)(?:nya| saya| ku)?", lambda m: ("open_project", {"app": "explorer"})),   # "folder": the files, not the editor (18 Nov: asked three times, VS Code didn't come)
@@ -1383,7 +1417,7 @@ UNDERSTAND = [
 ]
 
 _WS_NOUN = r"(?:ruang kerja|sesi ruang kerja|sesi kerja|sesi workspace|sesi|layout workspace|snapshot workspace|snapshot ruang kerja|profil workspace|setup workspace)"
-_WS_OPEN_VERB = r"(?:buka|pulihkan|muat|aktifkan|aktifin|jalankan|jalanin|eksekusi|run|mulai|pindah ke|pakai)"
+_WS_OPEN_VERB = r"(?:buka|pulihkan|muat|nyalakan|nyalain|hidupkan|hidupin|aktifkan|aktifin|jalankan|jalanin|eksekusi|run|mulai|pindah ke|pakai)"
 
 WORKSPACE_SESSIONS = [
     (rf"(?:kembalikan|balikin|pulihkan|balik ke|kembali ke) (?:{_WS_NOUN}|ruang(?:an)?)(?: yang)? (?:sebelumnya|tadi)",
@@ -1416,7 +1450,7 @@ WORKSPACE_SESSIONS = [
     (rf"(?:{_WS_NOUN}) (.{{1,40}})",
      lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})
      if workspace_sessions.is_saved_session(m[1]) else None),
-    (r"(?:jalankan|jalanin|pulihkan|aktifkan|aktifin) (.{1,40})",
+    (r"(?:jalankan|jalanin|pulihkan|nyalakan|nyalain|hidupkan|hidupin|aktifkan|aktifin) (.{1,40})",
      lambda m: ("restore_workspace_session", {"name": m[1].strip(), "replace": False})
      if workspace_sessions.is_saved_session(m[1]) and not pc_control.is_my_script(m[1]) else None),
 ]

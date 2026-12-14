@@ -103,6 +103,8 @@ def app_name(w: dict | None) -> str:
         return ""
     if key in NICE:
         return NICE[key]
+    if ("127.0.0.1__" in key or "localhost__" in key) and ("digidaw" in key or "8765" in key):
+        return "Digidaw"
     try:
         import window_manager
         if window_manager._is_digidaw(w):
@@ -110,6 +112,8 @@ def app_name(w: dict | None) -> str:
     except Exception:
         pass
     name = key.split(".")[-1] if key else ""
+    if re.fullmatch(r"1__[a-z0-9_-]*digidaw", name):
+        return "Digidaw"
     return name[:1].upper() + name[1:] if name else ""
 
 
@@ -196,9 +200,19 @@ def _join(items: list[str]) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " dan " + items[-1]
 
 
-TOOL_TOPICS = [("lampu", ("lamp_",)), ("musik", ("play_", "media_control", "now_playing")), ("aplikasi",
-               ("open_", "close_", "focus_window")), ("pengingat", ("set_timer", "set_alarm", "set_reminder")),
+TOOL_TOPICS = [("gestur", ("gesture_", "open_gesture", "close_gesture")), ("lampu", ("lamp_",)),
+               ("keyboard", ("keyboard_", "open_keyboard", "close_keyboard")),
+               ("musik", ("play_", "media_control", "now_playing")), ("aplikasi", ("open_", "close_", "focus_window")),
+               ("pengingat", ("set_timer", "set_alarm", "set_reminder")),
                ("pencarian", ("web_search", "google_search", "get_news")), ("gambar", ("generate_image",))]
+
+
+def _clean_app_totals(apps: dict) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for raw_name, sec in (apps or {}).items():
+        name = "Digidaw" if re.fullmatch(r"1__[a-z0-9_-]*digidaw", str(raw_name).lower()) else str(raw_name)
+        merged[name] = merged.get(name, 0) + int(sec)
+    return merged
 
 
 def screen_time() -> str:
@@ -207,7 +221,7 @@ def screen_time() -> str:
         day = json.loads(json.dumps(_current()))
     if day["active"] < 60:
         return f"Hari ini {T} belum lama memakai laptop."
-    top = sorted(day["apps"].items(), key=lambda kv: -kv[1])
+    top = sorted(_clean_app_totals(day["apps"]).items(), key=lambda kv: -kv[1])
     top = [f"{name} {_span(sec)}" for name, sec in top[:3] if sec >= 120]
     text = f"Hari ini {T} aktif di depan laptop sekitar {_span(day['active'])}"
     since = datetime.datetime.fromtimestamp(day["since"]) if day.get("since") else None

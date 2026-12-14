@@ -41,6 +41,8 @@ COMMANDS_FILE = HUD_FILE.parent / "commands.html"
 COMMANDS_TITLE = "Daftar Perintah Digidaw"
 KEYBOARD_FILE = HUD_FILE.parent / "keyboard.html"
 KEYBOARD_TITLE = "Pengaturan Keyboard Digidaw"
+GESTURE_MENU_FILE = HUD_FILE.parent / "gesture.html"
+GESTURE_MENU_TITLE = "Menu Perintah Gestur Digidaw"
 GESTURE_PIP_FILE = HUD_FILE.parent / "gesture_pip.html"
 GESTURE_PIP_TITLE = "DIGIDAW Gestur"
 HUD_PROFILE_DIR = Path(config.STATE_DIR) / "data" / "hud_browser"
@@ -344,6 +346,34 @@ def waybar_snapshot() -> dict:
     if local_info.get("state") == "ok":
         details.append(f"<span color='#52e5a6'>◆</span>  Otak Lokal: {_html.escape(str(local_info.get('model', '')))}")
 
+    # Live Gesture Mode badge & tooltip status
+    gesture_on = False
+    try:
+        import gesture_mouse as gm
+        if gm.is_active():
+            g = gm.status()
+            gesture_on = True
+            pose_key = str(g.get("pose") or "ready")
+            pose_lbl = gm.POSE_LABELS_ID.get(pose_key, pose_key.upper())
+            pose_col = (
+                "#34d399" if pose_key in ("pinch", "click", "double_click", "drag", "right_click", "middle_click")
+                else "#fbbf24" if pose_key in ("scroll", "volume")
+                else "#a78bfa" if pose_key in ("zoom", "swipe", "peace", "voice")
+                else "#8e8e93" if pose_key in ("pause", "yield", "idle")
+                else "#4ad4ff"
+            )
+            mode_lbl = "Trackpad" if g.get("mode") == "relative" else "Absolut"
+            prof_lbl = gm.PROFILE_LABELS_ID.get(str(g.get("profile") or "desktop"), "DESKTOP").title()
+            sens_val = int(g.get("sensitivity") or getattr(config, "GESTURE_SENSITIVITY", 22) or 22)
+            hand_lbl = {"Right": " · Kanan", "Left": " · Kiri"}.get(str(g.get("hand") or ""), "")
+            details.append(
+                f"<span color='{pose_col}'>✋</span>  Gestur: <span color='{pose_col}'><b>{_html.escape(pose_lbl)}</b></span>"
+                f" · {mode_lbl} · {prof_lbl} (S:{sens_val}){hand_lbl}"
+            )
+            gesture_icon = "✋⏸" if pose_key in ("pause", "yield") else "✋"
+    except Exception:
+        gesture_icon = "✋"
+
     footer = "<span color='#8e8e93'><small>Klik Kiri: Bicara  ·  Tengah: HUD  ·  Kanan: Mode Senyap</small></span>"
     lines = [head]
     if details:
@@ -351,6 +381,8 @@ def waybar_snapshot() -> dict:
     lines.append(footer)
 
     text = short_text if short_text else "\u00a0"
+    if gesture_on:
+        text = f"{gesture_icon} {short_text}" if short_text else gesture_icon
     return {"text": text, "tooltip": "\n\n".join(lines), "class": status, "alt": status}
 
 
@@ -443,6 +475,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if parsed.path == "/keyboard":
             page = KEYBOARD_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if parsed.path == "/gesture":
+            page = GESTURE_MENU_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if parsed.path == "/gesture-pip":
             page = GESTURE_PIP_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
@@ -573,6 +608,8 @@ class _Handler(BaseHTTPRequestHandler):
                 open_window()
             elif action == "open_keyboard":
                 return self._json(200, {"ok": open_keyboard_menu()})
+            elif action in ("open_gesture_menu", "gesture:menu"):
+                return self._json(200, {"ok": open_gesture_menu()})
             elif action.startswith("open_setup_link:"):
                 import setup_manager
                 url_target = setup_manager.SETUP_LINKS.get(action.split(":", 1)[1])
@@ -598,6 +635,10 @@ class _Handler(BaseHTTPRequestHandler):
                 import gesture_mouse
                 msg = gesture_mouse.calibrate(reset=True)
                 return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action in ("gesture:cal_tl", "gesture:cal_br"):
+                import gesture_mouse
+                res = gesture_mouse.calibrate_corner("tl" if action.endswith("_tl") else "br")
+                return self._json(200, {**res, "gesture": gesture_mouse.status()})
             elif action == "gesture:mode":
                 import gesture_mouse
                 msg = gesture_mouse.switch_cursor_mode()
@@ -606,6 +647,14 @@ class _Handler(BaseHTTPRequestHandler):
                 import gesture_mouse
                 prof = action.split(":", 2)[2] if action.count(":") >= 2 else ""
                 msg = gesture_mouse.set_profile(prof)
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:sens_up":
+                import gesture_mouse
+                msg = gesture_mouse.gesture_sensitivity(delta=2)
+                return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
+            elif action == "gesture:sens_down":
+                import gesture_mouse
+                msg = gesture_mouse.gesture_sensitivity(delta=-2)
                 return self._json(200, {"ok": True, "message": msg, "gesture": gesture_mouse.status()})
             elif action == "gesture:pip":
                 import gesture_mouse
@@ -638,7 +687,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             import settings
             try:
-                result = settings.save(data.get("values") or {})
+                vals = data.get("values") if isinstance(data.get("values"), dict) else data
+                result = settings.save(vals or {})
             except (ValueError, TypeError) as e:
                 return self._json(400, {"error": str(e)})
             events.emit("settings", changed=result["changed"])
@@ -1398,6 +1448,74 @@ def close_keyboard_settings() -> str:
     return persona._pronouns(f"Menu pengaturan keyboard sedang tidak terbuka, {T}.")
 
 
+def _gesture_menu_window():
+    import window_manager
+    return next(
+        (w for w in window_manager._windows()
+         if not _has_app_class(w, "gesture-pip")
+         and (w["title"].startswith(GESTURE_MENU_TITLE)
+              or "menu perintah gestur" in w["title"].lower()
+              or _has_app_class(w, "gesture"))),
+        None,
+    )
+
+
+def _float_gesture_menu(target_ws: str = ""):
+    _float_panel(_gesture_menu_window, max_w=1180, max_h=840, ratio=0.90, target_ws=target_ws)
+
+
+def open_gesture_menu() -> bool:
+    """Open the floating Gesture Commands & Studio window on the current workspace (or bring it forward)."""
+    import linux_desktop as ld
+    import media
+    target_ws = _current_workspace()
+    existing = _gesture_menu_window()
+    if existing:
+        _bring_existing_panel(existing, target_ws, _gesture_menu_window, max_w=1180, max_h=840, ratio=0.90,
+                              floating=True, thread_name="gesture-menu-window")
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = f"{url()}gesture"
+    exe = media.browser_exe()
+    if exe:
+        w, h = ld.floating_size(1180, 840, 0.90)
+        _launch_panel(exe, page, w, h, target_ws=target_ws, floating=True)
+        threading.Thread(target=_float_gesture_menu, args=(target_ws,), daemon=True, name="gesture-menu-window").start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def close_gesture_menu() -> bool:
+    import linux_desktop as ld
+    window = _gesture_menu_window()
+    if window:
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+    return bool(window)
+
+
+def open_gesture_settings() -> str:
+    """Open the floating Gesture Commands & Live Settings studio ('buka menu gestur', 'menu perintah gestur', 'panduan gestur')."""
+    import persona
+    T = config.USER_TITLE
+    if not _server and not running_elsewhere():
+        return persona._pronouns(f"HUD sedang nonaktif, {T}, jadi menu perintah gestur belum bisa dibuka.")
+    existed = _gesture_menu_window() is not None
+    open_gesture_menu()
+    return persona._pronouns(f"{'Menampilkan' if existed else 'Membuka'} menu perintah gestur, {T}.")
+
+
+def close_gesture_settings() -> str:
+    """Close the floating Gesture Commands & Live Settings window ('tutup menu gestur', 'tutup menu perintah gestur')."""
+    import persona
+    T = config.USER_TITLE
+    closed = close_gesture_menu()
+    if closed:
+        return persona._pronouns(f"Menu perintah gestur saya tutup, {T}.")
+    return persona._pronouns(f"Menu perintah gestur sedang tidak terbuka, {T}.")
+
+
 def _gesture_pip_window():
     import window_manager
     return next(
@@ -1423,7 +1541,7 @@ def _pin_gesture_pip(prev_active: str = ""):
     client = next((c for c in clients if isinstance(c, dict) and c.get("address") == window["hwnd"]), {})
     if not client.get("floating"):
         ld.dispatch("togglefloating", addr)
-    ld.dispatch("resizewindowpixel", f"exact 368 268,{addr}")
+    ld.dispatch("resizewindowpixel", f"exact 404 274,{addr}")
     mon = next((m for m in (ld._hypr_json("monitors") or []) if isinstance(m, dict) and m.get("focused")), None)
     if mon:
         scale = float(mon.get("scale") or 1.0) or 1.0
@@ -1431,9 +1549,9 @@ def _pin_gesture_pip(prev_active: str = ""):
         my = int(mon.get("y", 0))
         mw = int(round(float(mon.get("width", 1920)) / scale))
         mh = int(round(float(mon.get("height", 1080)) / scale))
-        ld.dispatch("movewindowpixel", f"exact {mx + max(0, mw - 384)} {my + max(0, mh - 284)},{addr}")
+        ld.dispatch("movewindowpixel", f"exact {mx + max(0, mw - 420)} {my + max(0, mh - 290)},{addr}")
     else:
-        ld.dispatch("movewindowpixel", f"exact 100%-384 100%-284,{addr}")
+        ld.dispatch("movewindowpixel", f"exact 100%-420 100%-290,{addr}")
     if not client.get("pinned"):
         ld.dispatch("pin", addr)
     if prev_active and prev_active != window["hwnd"]:
@@ -1460,9 +1578,9 @@ def open_gesture_pip() -> bool:
                 prev_active = str(aw.get("address") or "")
         except Exception:
             prev_active = ""
-        cmd = _panel_cmd(exe, page, 368, 268)
+        cmd = _panel_cmd(exe, page, 404, 274)
         if ld.hyprland():
-            rules = "float;pin;noinitialfocus;size 368 268;move 100%-384 100%-284"
+            rules = "float;pin;noinitialfocus;size 404 274;move 100%-420 100%-290"
             if ld.dispatch("exec", f"[{rules}] {' '.join(shlex.quote(a) for a in cmd)}"):
                 threading.Thread(target=_pin_gesture_pip, args=(prev_active,), daemon=True, name="gesture-pip").start()
                 return True
@@ -1523,7 +1641,11 @@ def open_window_blocking(wait_server: float = 15.0) -> bool:
     return True
 
 
-AI_TOOLS = [show_hud, hide_hud, open_notes, open_commands, open_keyboard_settings, close_keyboard_settings]
+AI_TOOLS = [
+    show_hud, hide_hud, open_notes, open_commands,
+    open_keyboard_settings, close_keyboard_settings,
+    open_gesture_settings, close_gesture_settings,
+]
 
 
 if __name__ == "__main__":

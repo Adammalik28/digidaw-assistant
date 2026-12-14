@@ -523,26 +523,32 @@ def close_many(names: list[str]) -> str:
     return " ".join(results) or f"Tidak ada yang ditutup, {T}."
 
 
-def close_all_apps(immediate: bool = False) -> str:
-    """Close every open app window ('tutup semua aplikasi'); Digidaw itself and its music player stay.
+def close_all_apps(immediate: bool = False, workspace: str = "") -> str:
+    """Close every open app window ('tutup semua aplikasi' or 'tutup semua aplikasi di workspace 1'); Digidaw itself and its music player stay.
     immediate: True when the user says 'langsung tutup semua aplikasi' / 'tanpa konfirmasi' (closes right away);
-    False asks for confirmation first."""
+    False asks for confirmation first. workspace: optional workspace number to close only apps on that workspace."""
     import window_manager
-    wins = window_manager.closable_windows()
+    ws = ""
+    if str(workspace or "").strip():
+        ws = (window_manager._workspace_arg(workspace) if hasattr(window_manager, "_workspace_arg") else None) or str(workspace).strip()
+    wins = window_manager.closable_windows(workspace=ws) if ws else window_manager.closable_windows()
+    place = f" di workspace {ws}" if ws else ""
     if not wins:
-        return f"Tidak ada aplikasi yang terbuka, {T}."
+        return f"Tidak ada aplikasi yang terbuka{place}, {T}."
     if immediate:
-        return window_manager.close_all_windows()
+        return window_manager.close_all_windows(workspace=ws) if ws else window_manager.close_all_windows()
     import persona
     apps = sorted({persona.brand((w.get("class") or w["process"]).split(".")[-1]) for w in wins})     # ("com.ktechpit.whatsie" was read out)
     apps = [a for a in apps if a.lower() != "desktop"] or apps                                          # (a desktop layer is no app to name)
-    apps = [{"Google-chrome": "Google Chrome", "Org.telegram.desktop": "Telegram"}.get(a, a) for a in apps]
+    apps = [{"Google-chrome": "Google Chrome", "Org.telegram.desktop": "Telegram",
+             "Whatsie": "WhatsApp", "Wasistlos": "WhatsApp Bisnis", "Kitty": "Terminal"}.get(a, a) for a in apps]
     named = apps[:5]
     listed = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " dan " + named[-1]
     more = f" dan {len(apps) - 5} lainnya" if len(apps) > 5 else ""
     # ("Yakin menutup semua aplikasi (5 jendela: Desktop, Discord, Google-chrome, ...), Tuan?" read like a log line, 21 Nov)
-    return safety.guard(f"menutup semua aplikasi ({len(wins)} jendela: {', '.join(apps[:5])})", window_manager.close_all_windows,
-                        asking=f"Yakin semua aplikasi ditutup, {T}? Yang terbuka: {listed}{more}.")
+    do_close = (lambda: window_manager.close_all_windows(workspace=ws)) if ws else window_manager.close_all_windows
+    return safety.guard(f"menutup semua aplikasi{place} ({len(wins)} jendela: {', '.join(apps[:5])})", do_close,
+                        asking=f"Yakin semua aplikasi{place} ditutup, {T}? Yang terbuka: {listed}{more}.")
 
 
 def open_many(names: list[str]) -> str:
@@ -751,7 +757,11 @@ def close_application(name: str, force: bool = False) -> str:
     questions: the app gets no chance to ask "save changes?" or "close all tabs?"; if it doesn't quit within
     a few seconds it is stopped forcibly. force=True kills it immediately (frozen apps, 'paksa tutup')."""
     import window_manager
-    if (name or "").lower().strip() in ("catatan", "pengelola catatan", "daftar catatan", "jendela catatan"):
+    low_name = (name or "").lower().strip()
+    m_all_ws = re.fullmatch(r"semua(?:nya)?(?: (?:aplikasi|jendela|program|app|window))? (?:di|pada) workspace (\d{1,2})", low_name)
+    if m_all_ws:
+        return close_all_apps(immediate=force, workspace=m_all_ws[1])
+    if low_name in ("catatan", "pengelola catatan", "daftar catatan", "jendela catatan"):
         import hud_server
         if hud_server.close_notes():
             return f"Pengelola catatan sudah ditutup, {T}."
@@ -1884,14 +1894,34 @@ def get_time() -> str:
 
 
 def get_date(when: str = "") -> str:
-    """Current day and date. when: 'besok', 'lusa', 'kemarin' for that day; 'bulan' or 'tahun' for only that."""
+    """Current day and date, or the weekday of a specific date ('tanggal 20 hari apa', '25 desember 2026').
+    when: 'besok', 'lusa', 'kemarin' for that day; 'bulan' or 'tahun' for only that; or a calendar date string."""
     now = datetime.datetime.now()
-    when = when.lower().strip()
+    when = (when or "").lower().strip()
     if when == "bulan":
         return f"Sekarang bulan {BULAN[now.month - 1]} {now.year}, {T}."
     if when == "tahun":
         return f"Sekarang tahun {now.year}, {T}."
     import agenda
+    if when and when not in ("hari ini", "sekarang", "besok", "lusa", "kemarin"):
+        probe = f"tanggal {when}" if re.fullmatch(r"\d{1,2}", when) else when
+        target, _ = agenda.parse_date(probe)
+        if target is not None:
+            today = now.date()
+            delta = (target - today).days
+            day_name = HARI[target.weekday()]
+            date_label = f"{target.day} {BULAN[target.month - 1]} {target.year}"
+            if delta == 0:
+                return f"Tanggal {date_label} itu hari ini, {day_name}, {T}."
+            if delta == 1:
+                return f"Tanggal {date_label} jatuh pada hari {day_name}, besok, {T}."
+            if delta == 2:
+                return f"Tanggal {date_label} jatuh pada hari {day_name}, lusa, {T}."
+            if delta == -1:
+                return f"Tanggal {date_label} kemarin, hari {day_name}, {T}."
+            if 2 < delta <= 365:
+                return f"Tanggal {date_label} jatuh pada hari {day_name}, {delta} hari lagi, {T}."
+            return f"Tanggal {date_label} jatuh pada hari {day_name}, {T}."
     tomorrow = agenda.tomorrow_offset()              # (after midnight "besok" is the day that has just begun)
     offset = {"besok": tomorrow, "lusa": tomorrow + 1, "kemarin": -1}.get(when, 0)
     day = now + datetime.timedelta(days=offset)

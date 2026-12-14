@@ -786,7 +786,7 @@
       </div>
       <div class="brand-text">
         <h1>Daftar Perintah Digidaw</h1>
-        <div class="brand-sub"><span class="dot-live"></span> 306 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
+        <div class="brand-sub"><span class="dot-live"></span> 309 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
       </div>
     </div>
 
@@ -1117,10 +1117,17 @@ const DATABASE = [
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "buka menu perintah gestur / panduan gestur", run: "buka menu perintah gestur",
+    desc: "Membuka jendela mengambang Menu Perintah & Pengaturan Gestur lengkap: panduan visual semua pose tangan dengan sorotan langsung saat pose terbaca di kamera, tabel profil aplikasi, pratinjau kamera, slider sensitivitas/filter/margin, dan sakelar fitur v3.",
+    variations: ["buka menu gestur", "daftar perintah gestur", "pengaturan gestur", "tutup menu gestur"],
+    badge: "fast", badgeLabel: "Menu Gestur"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "mode gesture / profil gestur [presentasi / media / browser]", run: "mode gesture",
-    desc: "Kendalikan kursor lewat kamera dengan profil otomatis per-aplikasi (Presentasi = ganti slide & layar penuh · Media = seek/next · Browser = pindah tab · Desktop = pindah workspace) + hemat baterai saat diam: Cubit = klik kiri · 2x = dobel klik · Tahan = drag · Tengah = klik kanan · 2 jari = scroll · Peace = play/fullscreen · 3 jari = geser kontekstual · Shaka = volume · Kepal/5 jari = istirahat.",
-    variations: ["mode gestur trackpad", "profil gestur presentasi", "profil gestur otomatis", "kalibrasi gestur", "buka pratinjau gestur", "matikan mode gestur"],
-    badge: "fast", badgeLabel: "Gestur Kamera"
+    desc: "Kendalikan kursor lewat kamera v3 (auto-mengalah saat mouse/keyboard fisik dipakai, magnet snap tombol AT-SPI2, kompensasi jarak tangan, deteksi tangan kanan/kiri, profil per-aplikasi otomatis): Cubit telunjuk = klik kiri / 2x / drag · Tengah = klik kanan · Manis = klik tengah · 2 jari = scroll vertikal/horizontal + inersia · Peace = play/fullscreen · 3 jari kiri/kanan/atas/bawah = tab/slide/maximize/kembali · Cubit 2 tangan = zoom · Shaka = volume · Telapak terbuka/kepal = istirahat.",
+    variations: ["mode gestur trackpad", "profil gestur presentasi", "profil gestur otomatis", "naikkan sensitivitas gestur", "sensitivitas gestur 20", "kalibrasi gestur", "buka pratinjau gestur", "matikan mode gestur"],
+    badge: "fast", badgeLabel: "Gestur Kamera v3"
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",

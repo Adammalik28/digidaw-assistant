@@ -608,6 +608,18 @@
         <button type="button" data-say="kipas maksimal">Maks</button>
       </div>
     </div>
+    <div class="card" id="gestureMobileCard">
+      <div class="sec">Mode Gestur Kamera <span id="mobGestMeta">Nonaktif</span></div>
+      <div class="chips" id="mobGestActs">
+        <button type="button" id="mobGestToggle">Nyalakan Gestur</button>
+        <button type="button" id="mobGestMode">Mode: Absolut</button>
+        <button type="button" id="mobGestProf">Profil: Auto</button>
+        <button type="button" id="mobGestCal">Kalibrasi</button>
+        <button type="button" id="mobGestDown">Sens −</button>
+        <button type="button" id="mobGestUp">Sens +</button>
+        <button type="button" id="mobGestMenu">Menu di PC</button>
+      </div>
+    </div>
     <div class="card" id="agentsCard" hidden>
       <div class="sec">Agen koding terminal <span id="agentCount"></span></div>
       <div id="agentsList"></div>
@@ -1899,8 +1911,38 @@
     renderAgenda(agendaNow); renderTimers(timersNow); renderNext();
     renderHistory(s.log || []);
     renderLamp(s.lamp);
+    renderMobGesture(s.gesture);
     handleAlerts(s);
   }
+  function renderMobGesture(g) {
+    if (!g || !$("mobGestMeta")) return;
+    const on = !!g.active;
+    const modeLbl = g.mode === "relative" ? "Trackpad" : "Absolut";
+    const profMap = { auto: "Auto", desktop: "Desktop", browser: "Browser", presentation: "Slide", media: "Media" };
+    const ov = g.profile_override && g.profile_override !== "auto" ? (profMap[g.profile_override] || g.profile_override) : `Auto (${profMap[g.profile] || "Desktop"})`;
+    const sens = typeof g.sensitivity === "number" ? g.sensitivity : 22;
+    $("mobGestMeta").textContent = on ? `Aktif · ${modeLbl} · S${sens}` : `Nonaktif · S${sens}`;
+    $("mobGestToggle").textContent = on ? "Matikan Gestur" : "Nyalakan Gestur";
+    $("mobGestToggle").style.borderColor = on ? "rgba(52,211,153,.55)" : "";
+    $("mobGestToggle").style.color = on ? "#6ee7b7" : "";
+    $("mobGestMode").textContent = `Mode: ${modeLbl}`;
+    $("mobGestProf").textContent = `Profil: ${ov}`;
+  }
+  async function mobGesture(action, extra = {}) {
+    buzz(12);
+    try {
+      const r = await api("/api/gesture", { action, ...extra });
+      if (r.gesture) renderMobGesture(r.gesture);
+      if (r.result) toast(r.result);
+    } catch (e) {}
+  }
+  $("mobGestToggle")?.addEventListener("click", () => mobGesture("toggle"));
+  $("mobGestMode")?.addEventListener("click", () => mobGesture("mode"));
+  $("mobGestProf")?.addEventListener("click", () => mobGesture("profile"));
+  $("mobGestCal")?.addEventListener("click", () => mobGesture("calibrate"));
+  $("mobGestDown")?.addEventListener("click", () => mobGesture("sens", { delta: -2 }));
+  $("mobGestUp")?.addEventListener("click", () => mobGesture("sens", { delta: 2 }));
+  $("mobGestMenu")?.addEventListener("click", () => mobGesture("menu"));
   let lampBusy = 0;
   function renderLamp(l) {
     const card = $("lampCard");

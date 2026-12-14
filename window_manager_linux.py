@@ -20,7 +20,12 @@ def _windows() -> list[dict]:
 
 
 def _is_digidaw(w: dict) -> bool:
-    return w["pid"] == os.getpid() or any(m in w["title"] for m in DIGIDAW_MARKERS)
+    if w.get("pid") == os.getpid() or any(m in (w.get("title") or "") for m in DIGIDAW_MARKERS):
+        return True
+    cls = (w.get("class") or "").lower()
+    # Chrome --app=http://127.0.0.1:8765/<page> --profile-directory=Digidaw generates
+    # class names like "chrome-127.0.0.1__gesture-digidaw" or "127.0.0.1__agenda-digidaw"
+    return bool(("127.0.0.1__" in cls or "localhost__" in cls) and ("digidaw" in cls or "8765" in cls))
 
 
 def _names(w: dict) -> tuple[str, str]:
@@ -572,9 +577,27 @@ def window_action(action: str, name: str = "") -> str:
     return f"Aksi jendela '{action}' tidak dikenal, {T}."
 
 
-def list_windows() -> str:
-    """List the currently open windows."""
+def list_windows(workspace: str = "") -> str:
+    """List the currently open windows, optionally filtered to a single workspace."""
+    ws = _workspace_arg(workspace) if str(workspace or "").strip() else ""
     wins = [w for w in _windows() if not _is_digidaw(w)]
+    if ws:
+        wins = [w for w in wins if str(w.get("workspace") or "") == ws]
+        if not wins:
+            return f"Tidak ada aplikasi yang terbuka di workspace {ws}, {T}."
+        labels = []
+        seen = set()
+        for w in wins:
+            lbl = _app_label(w)
+            lbl = {"Google-chrome": "Google Chrome", "Org.telegram.desktop": "Telegram",
+                   "Com.ktechpit.whatsie": "WhatsApp", "Whatsie": "WhatsApp", "Wasistlos": "WhatsApp Bisnis",
+                   "Kitty": "Terminal"}.get(lbl, lbl)
+            if lbl not in seen:
+                seen.add(lbl)
+                labels.append(lbl)
+        listed = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " dan " + labels[-1]
+        count_note = f" ({len(wins)} jendela)" if len(wins) > len(labels) else ""
+        return f"Di workspace {ws} ada {listed}{count_note}, {T}."
     if not wins:
         return f"Tidak ada jendela aplikasi yang terbuka, {T}."
     return "Jendela terbuka: " + "; ".join(f"{w['title'][:50]} ({w['process'] or w['class']})" for w in wins[:12])
@@ -588,22 +611,28 @@ def _app_label(w: dict) -> str:
     return name[:1].upper() + name[1:]
 
 
-def closable_windows() -> list[dict]:
+def closable_windows(workspace: str = "") -> list[dict]:
     """App windows 'tutup semua aplikasi' closes: not Digidaw's HUD/console, not its music player."""
+    ws = _workspace_arg(workspace) if str(workspace or "").strip() else ""
     return [w for w in _windows() if not _is_digidaw(w) and w.get("class") != "DigidawPlayer"
-            and not w["workspace"].startswith("special:")]
+            and not w["workspace"].startswith("special:")
+            and (not ws or str(w.get("workspace") or "") == ws)]
 
 
-def close_all_windows() -> str:
-    wins = closable_windows()
+def close_all_windows(workspace: str = "") -> str:
+    ws = _workspace_arg(workspace) if str(workspace or "").strip() else ""
+    wins = closable_windows(workspace=ws) if ws else closable_windows()
+    if not wins:
+        return f"Tidak ada aplikasi yang terbuka di workspace {ws}, {T}." if ws else f"Tidak ada aplikasi yang terbuka, {T}."
     for w in wins:
         ld.close(w["hwnd"])
     time.sleep(2.5)
-    left = [w for w in closable_windows() if w["hwnd"] in {x["hwnd"] for x in wins}]
+    left = [w for w in (closable_windows(workspace=ws) if ws else closable_windows()) if w["hwnd"] in {x["hwnd"] for x in wins}]
+    place = f" di workspace {ws}" if ws else ""
     if left:
-        return (f"{len(wins) - len(left)} jendela ditutup, {T}. Masih terbuka: "
+        return (f"{len(wins) - len(left)} jendela{place} ditutup, {T}. Masih terbuka: "
                 f"{', '.join(sorted({_app_label(w) for w in left}))} (mungkin menunggu konfirmasi simpan).")
-    return f"Semua aplikasi sudah ditutup, {T}."
+    return f"Semua aplikasi{place} sudah ditutup, {T}."
 
 
 _WS_WORDS = {

@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -41,6 +42,41 @@ def test_storage_survives_damage():
     assert json.loads((folder / "alarms.json.bak").read_text()) == [{"id": 1}]         # damage never becomes the .bak
     assert storage.load_json(folder / "nothing.json", {"x": 1}) == {"x": 1}
     assert not list(folder.glob(".*.tmp"))
+
+
+def test_backup_reader_keeps_a_complete_snapshot():
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "alarms.json"
+        for generation in (1, 2):
+            storage.save_json(path, {"generation": generation}, backup=True)
+        backup = path.with_suffix(".json.bak")
+        with backup.open(encoding="utf-8") as reader:
+            storage.save_json(path, {"generation": 3}, backup=True)
+            assert json.load(reader) == {"generation": 1}, "a published backup was overwritten in place"
+        assert storage.load_json(backup) == {"generation": 2}
+        assert backup.stat().st_mode & 0o777 == storage.PRIVATE
+
+
+def test_failed_json_save_does_not_change_recovery_value():
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(storage, "_RUNTIME_ENV", tmp), \
+            patch.object(storage, "DB_PATH", Path(tmp) / "data" / "test.db"), \
+            patch.object(storage, "_db_conn", None), patch.object(storage, "_db_open_path", None):
+        path = Path(tmp) / "agenda.json"
+        try:
+            storage.save_json(path, ["saved"])
+            with patch.object(storage.os, "replace", side_effect=OSError("disk full")):
+                try:
+                    storage.save_json(path, ["not saved"])
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("save must report a failed file replacement")
+            assert storage.load_json(path) == ["saved"]
+            path.unlink()                  # Force recovery from SQLite, not from the primary.
+            assert storage.load_json(path) == ["saved"], "a failed save resurfaced in recovery"
+        finally:
+            storage.close_db()
 
 
 def test_log_has_times_and_no_messages():
@@ -212,7 +248,9 @@ def test_metrics_report():
 
 if __name__ == "__main__":
     ok = True
-    for test in (test_storage_survives_damage, test_log_has_times_and_no_messages, test_alarm_keeps_laptop_awake,
+    for test in (test_storage_survives_damage, test_backup_reader_keeps_a_complete_snapshot,
+                 test_failed_json_save_does_not_change_recovery_value,
+                 test_log_has_times_and_no_messages, test_alarm_keeps_laptop_awake,
                  test_alarm_loud_enough_and_next_ring, test_service_and_heartbeat, test_core_alive,
                  test_router_fixes_from_the_log, test_repeat_and_corrections_keep_separate_memories,
                  test_metrics_report):

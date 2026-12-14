@@ -16,13 +16,13 @@ dan mengingat kebiasaan Anda.
   (*"bukan itu, maksud saya …"*).
 - 🛠️ Buat project, gambar & dokumen dengan suara, analisis keamanan sistem, HUD holografik.
 - ⚡ **Klik instan** (*"klik tombol login"*) lewat pohon aksesibilitas AT-SPI2 + OCR lokal, tanpa menunggu AI Vision.
-- 🖐️ **Mouse gestur kamera** dengan profil otomatis per-aplikasi (presentasi, media, browser, desktop).
+- 🖐️ **Mouse gestur kamera v3 & Studio Gestur (`/gesture`)** dengan kotak aktif elastis anti-lelah, *magnetic snap* AT-SPI2, auto-mengalah ke mouse/keyboard fisik, *zoom* cubit 2 tangan, kalibrasi 2-titik, area latihan interaktif, dan profil otomatis per-aplikasi.
 - 🩺 **Kesehatan diri**: Digidaw memeriksa organ internalnya sendiri, memulihkan gangguan ringan, dan bisa meminta Antigravity menganalisis log error.
 - 🌈 **Keyboard RGB Studio** (Acer Nitro 4 zona, 8 efek) dengan menu pengaturan lengkap.
 - 📚 **Pencarian dokumen & catatan offline** (SQLite FTS5 + embedding Ollama lokal) lengkap dengan sitasi file/halaman.
 - 🤝 **Persetujuan agen koding lewat suara**: *"setujui Antigravity"*, *"jalankan test di Antigravity"*.
 
-Saat ini ada **306 skill** suara dan **56 suite uji** otomatis.
+Saat ini ada **309 skill** suara dan **56 suite uji** otomatis.
 
 ---
 
@@ -618,7 +618,7 @@ Kalau AI gagal, jawaban suaranya menyebut penyebab yang sebenarnya.
 | :--- | :--- |
 | **Mengerjakan tugas di layar** | *"Buka Firefox, cari harga RTX 4060, buka hasil pertama"*, *"Ubah tema VS Code jadi gelap"* |
 | **Klik instan** | *"Klik tombol Download"*, *"Klik dua kali ikon Steam"*, *"Klik kanan folder ini"*, *"Klik"* (di posisi penunjuk). Lihat [Klik Instan](#-klik-instan-at-spi2--ocr-lokal) |
-| **Mouse gestur** | *"Mode gestur"*, *"profil gestur presentasi"*, *"kalibrasi gestur"*. Lihat [Mouse Gestur](#️-mouse-gestur-kamera) |
+| **Mouse gestur** | *"Mode gestur"*, *"buka menu perintah gestur"*, *"profil gestur presentasi"*, *"naikkan sensitivitas gestur"*, *"kalibrasi gestur"*. Lihat [Mouse Gestur](#️-mouse-gestur-kamera) |
 | **Pengaturan** | *"Matikan wifi"*, *"Sambungkan wifi ke Kantor"*, *"Sambungkan bluetooth ke Sony"*, *"Mode hemat baterai"*, *"Jangan ganggu"*, *"Suara ke HDMI"*, *"Matikan layar"* |
 | **File** | *"Isi folder Unduhan"*, *"Baca file catatan.txt di Dokumen"*, *"Pindahkan foto.jpg ke Dokumen"*, *"Salin ..."*, *"Ganti nama ..."* |
 
@@ -668,26 +668,29 @@ tangan tidak terlihat lebih dari 45 detik untuk menghemat baterai.
 
 | Gestur | Aksi |
 | :--- | :--- |
-| Telunjuk / tangan rileks | Gerakkan kursor (jangkar buku jari: menekuk jari tidak menggeser bidikan) |
-| Cubit telunjuk + jempol | Klik kiri · cubit 2× cepat = klik dua kali · tahan = seret (drag) |
-| Cubit tengah + jempol | Klik kanan |
-| Dua jari rapat | Gulir |
+| Telunjuk / tangan rileks | Gerakkan kursor (*floating ergonomic pad* — siku santai di meja, kotak elastis ikut menggeser) |
+| Cubit telunjuk + jempol | Klik kiri (*magnetic snap* AT-SPI2 + anti-recoil) · 2× cepat = klik dua kali · tahan = seret (drag) |
+| Buka tengah → cubit tengah + jempol | Klik kanan |
+| Buka manis → cubit manis + jempol | Klik tengah (`BTN_MIDDLE` — buka tautan di tab baru / tutup tab) |
+| Dua jari rapat | Scroll vertikal & horizontal + momentum inersia |
 | Peace (V) ditahan | Play/Pause, atau layar penuh slide pada profil presentasi |
-| Tiga jari menggeser | Pindah menurut profil (lihat bawah) |
-| Shaka | Volume |
-| Kepal / lima jari | Istirahat |
+| Tiga jari menggeser (4 arah) | Kiri/Kanan & Atas/Bawah sesuai profil aplikasi aktif (lihat bawah) |
+| Cubit 2 tangan bersamaan | *Pinch-to-Zoom* (`Ctrl+Scroll`) |
+| Shaka (jempol + kelingking) | Volume naik / turun |
+| Telapak terbuka (4–5 jari) / kepal | Jeda aman & *ratchet* (pindahkan tangan lalu lanjut tanpa lompatan kursor) · otomatis mengalah saat mouse/keyboard fisik dipakai |
 
 **Profil per-aplikasi** (otomatis mengikuti jendela aktif Hyprland, atau paksa lewat *"profil gestur presentasi / media / browser / desktop / otomatis"*):
 
-| Profil | Terdeteksi dari | Geser tiga jari |
-| :--- | :--- | :--- |
-| Presentasi | LibreOffice Impress, Okular, Evince, Google Slides, PDF | Slide berikutnya / sebelumnya |
-| Media | mpv, VLC, Spotify, YouTube, Netflix | Maju/mundur video, atau lagu berikutnya/sebelumnya di Spotify |
-| Browser | Firefox, Chromium, Chrome, Brave, … | Tab berikutnya / sebelumnya |
-| Desktop | lainnya | Workspace Hyprland berikutnya / sebelumnya |
+| Profil | Terdeteksi dari | 3 Jari Kiri / Kanan | 3 Jari Atas / Bawah |
+| :--- | :--- | :--- | :--- |
+| Presentasi | LibreOffice Impress, Okular, Evince, Google Slides, PDF | Slide berikutnya / sebelumnya | Layar penuh (`F5`/`F`) / `Esc` |
+| Media | mpv, VLC, Spotify, YouTube, Netflix | Maju/mundur video atau lagu | Layar penuh (`F`) / `Esc` |
+| Browser | Firefox, Chromium, Chrome, Brave, … | Tab berikutnya / sebelumnya | Maksimalkan / Kembali (`Alt+Left`) |
+| Desktop | lainnya | Workspace berikutnya / sebelumnya | Maksimalkan / Minimalkan |
 
-Perintah lain: *"mode gestur trackpad / absolut"*, *"kalibrasi gestur"*, *"reset kalibrasi gestur"*, *"status gestur"*, *"buka / tutup pratinjau gestur"*
-(jendela PiP kecil dengan kerangka tangan, tombol Mode, Profil, Kalibrasi, Matikan). Pengaturan ada di Control Panel (`GESTURE_*` di `config.py`).
+**Menu Perintah Gestur (`/gesture`)**: ucapkan *"buka menu perintah gestur"* (atau klik kanan ikon tangan di HUD / tombol **Menu** di PiP pojok) untuk membuka Studio Gestur lengkap berisi panduan pose dengan sorotan real-time, **Area Latihan Interaktif** (tes klik, drag, scroll, zoom), **visualisasi kotak aktif**, **4 preset kenyamanan** (*Santai Meja*, *Presisi Halus*, *Super Ringan*, *Trackpad*), **kalibrasi 2-titik**, dan semua sakelar fitur v3. Kontrol gestur juga tersedia langsung di **HUD HP** (`mobile.html`) dan lencana status di **Waybar**.
+
+Perintah lain: *"mode gestur trackpad / absolut"*, *"naikkan / turunkan sensitivitas gestur"*, *"sensitivitas gestur 24"*, *"kalibrasi gestur"*, *"reset kalibrasi gestur"*, *"status gestur"*, *"buka / tutup pratinjau gestur"*, *"tutup menu gestur"*. Pengaturan ada di Menu Gestur & Control Panel (`GESTURE_*` di `config.py`).
 Klik kecil berbunyi lewat `pw-play`/`paplay`, bukan `pygame.mixer`, supaya tidak mengganggu suara Digidaw.
 
 ## 🩺 Kesehatan Diri Digidaw
