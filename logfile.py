@@ -14,7 +14,7 @@ def overhearing() -> bool:
     if config.LOG_OVERHEARD:
         return True
     try:
-        with open(config.BASE_DIR / config.OVERHEARD_UNTIL_FILE, encoding="utf-8") as f:
+        with open(config.STATE_DIR / config.OVERHEARD_UNTIL_FILE, encoding="utf-8") as f:
             return time.time() < float(json.load(f).get("until", 0))
     except (OSError, ValueError, TypeError, AttributeError):
         return False

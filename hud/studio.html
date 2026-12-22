@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio · Digidaw</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1018;--panel:#101b28;--line:#233547;--text:#edf5ff;--muted:#a5b8cd;--accent:#6fe6d1;--blue:#86b4ff;--amber:#f6cd85}
+*{box-sizing:border-box}
+body{margin:auto;background:var(--bg);font:15px/1.55 system-ui,sans-serif;color:var(--text);max-width:1150px;padding:26px clamp(14px,4vw,48px) 50px}
+button,input,select,a{font:inherit;color:inherit;background:#18293a;border:1px solid #31475e;border-radius:9px;padding:8px 13px;transition:background .15s}
+button,a,select{cursor:pointer}a{text-decoration:none}
+button:hover,a:hover,button[aria-current=true]{background:#183b40;color:var(--accent);border-color:#38726e}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+header,.row,nav,.line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.line{justify-content:space-between}header{margin-bottom:18px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-1px}h2{font-size:17px;margin-bottom:9px}
+small,.sub,p{color:var(--muted);font-size:13px}
+nav{margin:16px 0;gap:6px}nav button{font-size:14px;border-color:transparent;background:transparent}
+.tag{font:600 12px ui-monospace,monospace;color:var(--accent);letter-spacing:.13em}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{background:var(--panel);border:1px solid var(--line);border-radius:17px;padding:19px;min-width:0;overflow-wrap:anywhere}
+.full{grid-column:1/-1}.line{padding:12px 0;border-bottom:1px solid var(--line)}
+.line:last-child{border-bottom:0;padding-bottom:0}.line>span:first-child{flex:1;min-width:100px}
+strong{color:var(--accent)}.warn{color:var(--amber)}.blue{color:var(--blue)}
+.data,table{font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse;text-align:right;font-size:14px}
+th,td{padding:9px 3px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:500}
+#trace{display:block;width:100%;height:118px;margin:12px 0;background:repeating-linear-gradient(0deg,transparent 0,transparent 28px,#253445 29px);border-bottom:1px solid var(--line)}
+#signal{font-size:24px;font-weight:600}
+.key{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.key:before{content:'';width:10px;height:3px;background:var(--accent)}
+.key:nth-child(2):before{background:var(--blue)}.key:nth-child(3):before{background:var(--amber)}
+#note{position:fixed;bottom:14px;right:14px;padding:12px 18px;max-width:90%;background:#214050;box-shadow:0 12px 40px #0008;border-radius:10px;z-index:2}
+input{min-width:100px;flex:1}summary{cursor:pointer;padding:8px 0}details p{padding:5px 0}form{margin-top:15px}
+[hidden]{display:none!important}
+body.mini{padding:10px;max-width:470px}
+.mini header,.mini nav,.mini article:not(#mic),.mini #profiles,.mini #tip{display:none}
+.mini #mic{grid-column:1/-1}.mini #trace{height:50px}.mini article{padding:12px}
+@media(max-width:720px){.grid{grid-template-columns:minmax(0,1fr)}article{padding:14px}body{padding-top:16px}nav button{padding:7px}th,td{font-size:12px}}
+</style>
+<header>
+<div><div class="tag">DIGIDAW / STUDIO</div><h1>Asisten saya</h1></div>
+<div class="row"><strong id="state" role="status">Menghubungkan…</strong><button id="mini">Ringkas ↗</button><a href="/">HUD</a></div>
+</header>
+<nav aria-label="Bagian studio">
+<button data-tab="overview" aria-current="true">Kinerja</button>
+<button data-tab="history">Aktivitas</button>
+<button data-tab="memory">Memori</button>
+<button data-tab="privacy">Privasi</button>
+<button data-tab="recovery">Pemulihan</button>
+</nav>
+<main>
+<section id="overview" class="grid">
+<article id="mic">
+<div class="line"><span class="tag">INPUT AUDIO</span><small id="device"></small><a href="/studio" id="expand" hidden>Perluas</a></div>
+<div class="line"><span id="signal">Menunggu mikrofon</span><strong id="level" class="data"></strong></div>
+<svg id="trace" viewBox="0 0 400 120" preserveAspectRatio="none" role="img" aria-label="Grafik energi mikrofon, kebisingan dan perkiraan gema">
+<polyline id="input" fill="none" stroke="#6fe6d1" stroke-width="2.5"/>
+<polyline id="noise" fill="none" stroke="#86b4ff" stroke-width="2"/>
+<polyline id="echo" fill="none" stroke="#f6cd85" stroke-width="2"/>
+</svg>
+<div class="row"><span class="key">Mikrofon</span><span class="key">Ruangan</span><span class="key">Gema</span></div>
+<form class="row" id="profiles"><label for="profile">Profil perangkat</label>
+<select id="profile"><option value="otomatis">Otomatis</option><option value="pelan">Suara pelan</option><option value="sunyi">Ruang sunyi</option><option value="ramai">Ruang ramai</option></select>
+<button>Terapkan</button></form>
+<p id="tip"></p>
+</article>
+<article><h2>Sistem</h2><div id="system"></div></article>
+<article class="full"><h2>Waktu respons</h2><p>Detik per tahap sejak aplikasi aktif, hingga 120 sampel terakhir. P95 menunjukkan batas waktu yang mencakup sekitar 95% sampel. Beberapa tahap berjalan bersamaan.</p>
+<table><thead><tr><th>Tahap</th><th>Sampel</th><th>Median</th><th>P95</th><th>Terakhir</th></tr></thead><tbody id="timings"></tbody></table>
+<p id="noTimes">Berikan perintah di HUD untuk mulai mengukur.</p></article>
+</section>
+<section id="history" hidden class="grid">
+<article class="full"><h2>Makro dan fokus</h2><div id="workflow"></div>
+<p>Ucapkan “rekam makro pagi”, lakukan beberapa tindakan, lalu “selesai rekam makro”. Periksa langkahnya sebelum menyetujui. Untuk sesi terarah, coba “siapkan sesi belajar 25 menit”.</p></article>
+<article><h2>Yang bisa diperbaiki</h2><div id="review"></div></article>
+<article><h2>Koreksi kata</h2><div id="aliases"></div>
+<form id="teach"><div class="row"><input aria-label="Yang terdengar" placeholder="Yang terdengar" required maxlength="60" id="heard"><input aria-label="Maksudnya" id="meant" required maxlength="100" placeholder="Maksudnya"><button>Ajarkan</button></div></form></article>
+<article class="full"><h2>Perintah terakhir</h2><p>Hingga 50 perintah melalui mesin utama. Status diperkirakan dari hasil tindakan. Isi ucapan dan parameter tidak ditampilkan.</p><div id="commands"></div></article>
+</section>
+<section id="memory" hidden class="grid">
+<article class="full"><h2>Hubungan antartopik</h2><p>Kata yang sama di beberapa sumber lokal. Periksa keterkaitannya sebelum digunakan.</p><div id="links"></div></article>
+<article><h2>Fakta tersimpan</h2><p>Perubahan berlaku pada memori aktif. Salinan cadangan lama dapat tetap menyimpan versi sebelumnya.</p><div id="facts"></div></article>
+<article><h2>Percakapan pilihan</h2><p>Ucapkan “simpan percakapan sebagai skripsi”. Untuk membacanya kembali, ucapkan “lanjutkan percakapan skripsi”.</p><div id="pins"></div>
+<h2 style="margin-top:26px">Ruang kerja</h2><div id="sessions"></div></article>
+</section>
+<section id="privacy" hidden class="grid">
+<article><h2>Aktivitas layanan</h2><p>Jumlah upaya pemrosesan sejak aplikasi aktif, termasuk pemanasan model dan percobaan ulang. Cakupan terbatas pada layanan yang tercantum.</p><div id="providers"></div></article>
+<article><h2>Jalur data</h2><div id="privacyInfo"></div>
+<p>Grafik audio menggunakan angka tingkat suara. Studio tidak menyimpan rekaman. Percakapan pilihan disimpan di laptop. Jika dibacakan, teks bisa diproses penyedia suara daring atau masuk ke konteks AI berikutnya.</p>
+<p style="margin-top:10px">Saat siaga, mode privat memeriksa panggilan secara lokal. Perintah, interupsi, dan panggilan terdeteksi masih dapat diproses Google. Ubah opsi di Control Panel HUD.</p></article>
+</section>
+<section id="recovery" hidden class="grid">
+<article><h2>Konsistensi data</h2><p>Bandingkan berkas utama dan SQLite tanpa menimpa data.</p><div id="integrity"></div>
+<div class="row"><button id="check">Periksa data</button><button id="heal">Pulihkan layanan</button></div></article>
+<article><h2>Versi preferensi</h2><p>Hingga tujuh versi pengaturan suara, waktu respons dan gestur. Tanda “Pernah dipakai” menunjukkan versi yang digunakan saat sebuah tindakan selesai. PIN, kredensial, izin, dan memori tidak ikut berubah.</p>
+<div id="versions"></div><button id="backup" style="margin-top:15px">Simpan versi</button></article>
+</section>
+</main>
+<div role="status" id="note" hidden></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), token="__DIGIDAW_TOKEN__";
+let active="overview",notice,deviceId="";
+const compact=location.hash==="#mini";
+if(compact){document.body.classList.add("mini");$("expand").hidden=false}
+$("mini").onclick=()=>window.open("/studio#mini","studioRingkas","popup,width=410,height=215");
+function message(text){clearTimeout(notice);$("note").textContent=text;$("note").hidden=false;notice=setTimeout(()=>$("note").hidden=true,6000)}
+async function api(url,body){
+ const r=await fetch(url,{headers:{"X-Digidaw-Token":token,"Content-Type":"application/json"},...(body?{method:"POST",body:JSON.stringify(body)}:{})});
+ const v=await r.json();if(!r.ok||v.ok===false)throw Error(v.error||v.message||"Permintaan gagal.");return v
+}
+const read=async view=>(await api("/api/studio?view="+view)).data;
+function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
+function line(parent,left,right,cls){
+ const div=node("div","","line");div.append(node("span",left),right instanceof Node?right:node("span",right,cls||"sub"));parent.append(div);return div
+}
+function box(id){const el=$(id);el.replaceChildren();return el}
+function empty(el,msg){if(!el.children.length)el.append(node("p",msg))}
+function button(label,work){const b=node("button",label);b.type="button";b.onclick=()=>run(b,work);return b}
+async function run(b,fn){b.disabled=true;try{await fn()}catch(e){message(e.message)}finally{b.disabled=false}}
+const time=at=>new Date(at*1000).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+async function change(op,extra={}){
+ const r=await api("/api/studio",{op,...extra});
+ message(r.message||(r.restart?.length?"Mulai ulang Digidaw untuk menerapkan "+r.restart.join(", "):"Selesai."));
+ await refresh()
+}
+const stages={e2e_first:"Akhir ucapan → respons pertama",e2e_tool:"Akhir ucapan → hasil alat",e2e_voice:"Akhir ucapan → suara jawaban",dikenali:"Pengenalan suara",google_stt:"Respons Google",gemini_first:"Pertukaran awal Gemini",proses_cepat:"Jalur cepat",proses_lokal:"AI lokal",proses_gemini:"Gemini",qwen_short:"Qwen singkat",qwen_long:"Qwen panjang",qwen_stream:"Awal aliran Qwen",antrean_tts:"Antrean suara",edge_first:"Data audio pertama",pengisi:"Ucapan tunggu",jawaban:"Awal jawaban utama",playback:"Durasi pemutaran"};
+const samples=[];
+function meter(d){
+ const live=d.level!=null;
+ $("signal").textContent=d.quality||"Tidak ada sampel";
+ $("level").textContent=live?"RMS "+d.level:"";
+ $("device").textContent=d.device?"ID "+d.device+" · "+d.profile:"";
+ if(d.device&&deviceId!==d.device){$("profile").value=d.profile;deviceId=d.device}
+ samples.push([d.level,d.floor,d.echo]);if(samples.length>81)samples.shift();
+ ["input","noise","echo"].forEach((id,k)=>$(id).setAttribute("points",samples.map((s,i)=>((81-samples.length+i)*5)+","+(119-Math.min(117,Math.log2(1+(s[k]||0))*7.7))).join(" ")));
+}
+function render(d){
+ $("state").textContent=(d.online===false?"Luring":"Terhubung")+" · "+({idle:"Siaga",speaking:"Berbicara",listening:"Mendengarkan",thinking:"Memproses",paused:"Dijeda"}[d.status]||d.status||"Aktif");
+ if(active==="overview"){
+  $("tip").textContent=!d.adaptive?"Kalibrasi adaptif dimatikan di Control Panel.":d.microphone.muted?"Mikrofon dibisukan.":"Ambang ucapan "+(d.audio.threshold??"—")+" · skala grafik logaritmik";
+  const sys=box("system"),r=d.resources.at(-1);
+  line(sys,"Model",d.model+" · "+d.mode);
+  line(sys,"Suara",d.voice);
+  for(const key of ["Ekstraksi tanpa AI","Jawaban langsung"])if(d.usage?.[key])line(sys,key,d.usage[key]+" kali");
+  line(sys,"Memori proses",r?r.mb+" MB":"Menunggu sampel");
+  line(sys,"Thread aktif",r?r.threads:"—");
+  for(const text of d.warnings)sys.append(node("p",text,"warn"));
+  for(const [k,v] of Object.entries(d.cooldowns))if(v>0)line(sys,k,"Jeda "+v+" dtk","warn");
+  const body=box("timings");
+  for(const [k,label] of Object.entries(stages)){
+   const m=d.timings[k];if(!m)continue;
+   const tr=node("tr","");tr.append(node("td",label),node("td",m.n));for(const v of [m.median,m.p95,m.last])tr.append(node("td",v.toFixed(2).replace(".",",")));body.append(tr)
+  }
+  $("noTimes").hidden=!!body.children.length;
+ }
+ if(active==="history"){
+  const w=d.workflow,log=box("commands"),review=box("review"),aliases=box("aliases"),info=box("workflow");
+  line(info,"Rekaman",w.recording?w.recording+" · "+(w.steps.join(" → ")||"menunggu tindakan"):"Tidak aktif");
+  line(info,"Fokus pesan",w.focus?w.focus+" menit":d.smartFocus?"Otomatis":"Nonaktif");
+  for(const [name,n] of w.failures)line(review,name,n+" kali perlu diperiksa","warn");
+  for(const [a,b,n] of w.suggestions)line(review,a+" → "+b,n+" kali · coba rekam makro");
+  empty(review,"Belum ada kegagalan berulang atau saran makro.");
+  for(const a of w.candidates||[]){
+   const pair={name:a.heard,meant:a.meant},actions=node("div","","row");
+   actions.append(button("Ajarkan",()=>confirm("Gunakan koreksi ini juga di perintah lain?")&&change("accept_word",pair)),button("Abaikan",()=>change("dismiss_word",pair)));
+   line(aliases,a.heard+" → "+a.meant+" · disarankan dari "+a.count+" koreksi",actions);
+  }
+  for(const a of w.corrections)line(aliases,a.heard+" → "+a.meant+" · "+a.ok+" berhasil, "+a.failed+" gagal",button("Lupakan",()=>confirm("Lupakan koreksi ini?")&&change("forget",{name:a.heard})));
+  empty(aliases,"Belum ada koreksi yang digunakan dalam sesi ini.");
+  for(const c of d.commands)line(log,(c.tools.join(" → ")||"Percakapan")+" · "+c.route+" · "+c.source,time(c.at)+" · proses "+c.seconds+" dtk"+(c.e2e_first!=null?" · respons awal "+c.e2e_first+" dtk":"")+" · "+c.status,c.status==="Periksa"?"warn":"sub");
+  empty(log,"Riwayat masih kosong.");
+ }
+ if(active==="privacy"){
+  const info=box("privacyInfo"),providers=box("providers");
+  line(info,"Pemeriksaan panggilan lokal",d.private?"Aktif":"Nonaktif");
+  line(info,"Sesi otomatis",d.autoSession?"Aktif":"Nonaktif");
+  line(info,"Fokus otomatis",d.smartFocus?"Aktif":"Nonaktif");
+  const labels={"Edge TTS":"teks ke Microsoft",gTTS:"teks ke Google","Google STT":"audio ke Google",Gemini:"permintaan ke Google","Gemini Embeddings":"teks ke Google",Whisper:"audio lokal",Piper:"teks lokal",Ollama:"server yang dikonfigurasi"};
+  for(const [k,label] of Object.entries(labels))line(providers,k+" · "+label,d.usage[k]||0);
+ }
+ if(active==="recovery"){
+  const el=box("integrity");
+  if(d.check.at)line(el,"Terakhir diperiksa",time(d.check.at));
+  for(const issue of d.check.issues||[])el.append(node("p",issue,"warn"));
+  if(!d.check.issues?.length)el.append(node("p",d.check.at?"Tidak ditemukan perbedaan.":"Belum diperiksa."));
+ }
+}
+function renderMemory(d){
+ const facts=box("facts"),pins=box("pins"),sessions=box("sessions"),links=box("links");
+ for(const fact of d.facts){
+  const actions=node("div","","row");
+  actions.append(button("Edit",()=>{const replacement=prompt("Ubah memori",fact);if(replacement!==null)return change("edit",{fact,replacement})}),button("Hapus",()=>confirm("Hapus memori ini?")&&change("delete",{fact})));
+  line(facts,fact,actions)
+ }
+ for(const [name,p] of Object.entries(d.pins)){
+  const el=node("details","");el.append(node("summary",name+" · "+time(p.at)),node("p",p.user),node("p",p.reply),button("Hapus",()=>confirm("Hapus penanda ini?")&&change("unpin",{name})));pins.append(el)
+ }
+ for(const s of d.sessions)line(sessions,s.name,s.apps.join(" · ")+" · "+time(s.updated_at));
+ for(const link of d.links){const el=node("details","");el.append(node("summary",link.topic+" · "+link.count+" kecocokan"));for(const [kind,label] of link.items)line(el,kind,label);links.append(el)}
+ empty(links,"Belum ditemukan topik bersama.");empty(facts,"Belum ada fakta.");empty(pins,"Belum ada penanda.");empty(sessions,"Belum ada sesi.");
+}
+async function refresh(){
+ const tab=active;
+ if(tab==="memory"){const d=await read("memory");if(active===tab)renderMemory(d);return}
+ if(tab==="recovery"){
+  const versions=await read("versions"),el=box("versions");
+  for(const v of versions)line(el,time(v.at)+(v.verified?" · Pernah dipakai":""),button("Pulihkan",()=>confirm("Pulihkan preferensi suara, waktu respons, dan gestur versi ini?")&&change("restore",{id:v.id})));
+  empty(el,"Belum ada versi.");
+ }
+ const data=await read("overview");if(tab===active)render(data)
+}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+ active=b.dataset.tab;
+ for(const n of document.querySelectorAll("nav button")){n.setAttribute("aria-current",String(n===b));$(n.dataset.tab).hidden=n!==b}
+ refresh().catch(e=>message(e.message))
+});
+$("profiles").onsubmit=e=>{e.preventDefault();run(e.submitter,()=>change("profile",{mode:$("profile").value}))};
+$("teach").onsubmit=e=>{e.preventDefault();run(e.submitter,()=>change("teach",{name:$("heard").value,meant:$("meant").value}))};
+$("backup").onclick=e=>run(e.currentTarget,()=>change("checkpoint"));
+$("check").onclick=e=>run(e.currentTarget,()=>change("check"));
+$("heal").onclick=e=>run(e.currentTarget,async()=>{const r=await api("/api/action",{action:"self_health:heal"});message(r.message||"Pemulihan dijalankan.")});
+async function poll(){
+ try{if(!document.hidden&&!compact&&active!=="memory")render(await read("overview"))}
+ catch(e){$("state").textContent="Terputus · muat ulang HUD"}
+ setTimeout(poll,3500)
+}
+async function listen(){
+ try{if(!document.hidden&&active==="overview")meter(await read("meter"))}
+ catch(e){$("signal").textContent="Tidak tersambung"}
+ setTimeout(listen,document.hidden||active!=="overview"?1000:220)
+}
+poll();listen();
+</script>
+</html>

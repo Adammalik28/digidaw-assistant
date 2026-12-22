@@ -17,7 +17,7 @@ import config
 import oscompat
 import storage
 
-FOLDER = Path(config.BASE_DIR) / "alarm_sounds"
+FOLDER = config.STATE_DIR / "alarm_sounds"
 EXTENSIONS = {".mp3", ".wav", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac", ".webm", ".mp4"}
 MAX_BYTES = 40 * 1024 * 1024
 PREVIEW_SECONDS = 30

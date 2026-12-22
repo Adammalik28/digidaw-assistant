@@ -596,17 +596,18 @@ def test_silent_mode_varied_replies_workspace_optimizations_and_launcher():
 
     # 2. Persona rewrites produce varied natural speech for notes, mute, power mode, keyboard light, workspace sessions
     persona.forget_said()
+    title = persona.T
     for raw, min_vars in (
-        ("Membuka pengelola catatan, Tuan.", 4),
-        ("Suara dimatikan, Tuan.", 4),
-        ("Mode daya sekarang seimbang, Tuan.", 4),
-        ("Lampu keyboard saya matikan, Tuan.", 4),
-        ("Ruang kerja Ngoding dipulihkan, Tuan: 2 aplikasi dibuka; daya balanced.", 4),
-        ("Ruang kerja Ngoding sudah disimpan, Tuan: 3 jendela di workspace 1, 2 (Firefox, Kitty).", 4),
+        (f"Membuka pengelola catatan, {title}.", 4),
+        (f"Suara dimatikan, {title}.", 4),
+        (f"Mode daya sekarang seimbang, {title}.", 4),
+        (f"Lampu keyboard saya matikan, {title}.", 4),
+        (f"Ruang kerja Ngoding dipulihkan, {title}: 2 aplikasi dibuka; daya balanced.", 4),
+        (f"Ruang kerja Ngoding sudah disimpan, {title}: 3 jendela di workspace 1, 2 (Firefox, Kitty).", 4),
     ):
         vs = persona.variants(raw)
         assert len(vs) >= min_vars, (raw, vs)
-    assert all("balanced" not in v for v in persona.variants("Ruang kerja X dipulihkan, Tuan: daya balanced.")), "should speak 'seimbang'"
+    assert all("balanced" not in v for v in persona.variants(f"Ruang kerja X dipulihkan, {title}: daya balanced.")), "should speak 'seimbang'"
 
     # 3. Workspace session optimizations: bare name route, delete all, interactive half-delete, scored matching, settler
     with tempfile.TemporaryDirectory() as tmp:

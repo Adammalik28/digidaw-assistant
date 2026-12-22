@@ -7,7 +7,7 @@ Design priorities:
 - Precision ergonomics:
   * One-Euro adaptive filter + micro-tremor deadzone (rock-solid stillness on tiny buttons, zero lag on sweeps)
   * Pre-pinch cursor rewind (~80ms lookback) & cursor freeze so bending fingers to click never drifts off target
-  * Hand-drop grace window (150ms) so 1-2 motion-blurred camera frames never reset the filter or jerk the cursor
+  * Hand-drop grace window (210ms) so 1-2 motion-blurred camera frames never reset the filter or jerk the cursor
   * Pose transition debounce (eliminates flicker between pointing, scrolling, clutch, and swipe)
   * Live active-box calibration (recenter to wherever your hand naturally rests — desk or leaning back)
   * Optional subtle non-blocking tactile audio click/action tick
@@ -17,6 +17,7 @@ Design priorities:
 from __future__ import annotations
 
 import collections
+import copy
 import ctypes
 import gc
 import math
@@ -51,7 +52,7 @@ TARGET_IDLE_FPS = 6.0
 TARGET_DEEP_IDLE_FPS = 2.5
 IDLE_DROP_SECONDS = 3.0
 DEEP_IDLE_SECONDS = 45.0
-PREVIEW_TTL_SECONDS = 3.5
+PREVIEW_TTL_SECONDS = 0.6  # HUD polls every 110-130 ms, deep idle provides a frame every 400 ms
 
 # Per-app context gesture profiles
 PROFILE_NAMES = ("auto", "desktop", "presentation", "media", "browser")
@@ -218,10 +219,11 @@ POSE_LABELS_ID: dict[str, str] = {
     "scroll": "SCROLL",
     "peace": "PLAY/PAUSE",
     "swipe": "GESER 3 JARI",
+    "palm_swipe": "GESER TELAPAK",
     "voice": "PANGGIL SUARA",
     "zoom": "ZOOM",
     "volume": "VOLUME",
-    "yield": "KIBOR/MOUSE",
+    "yield": "JEDA OTOMATIS",
     "pause": "JEDA",
     "idle": "CARI TANGAN",
     "ready": "SIAGA",
@@ -229,6 +231,7 @@ POSE_LABELS_ID: dict[str, str] = {
 AUTO_YIELD_SECONDS = 1.0
 MAGNETIC_RADIUS_PX = 20.0
 PALM_REF = 0.14
+MIN_CALIBRATION_SPAN = 0.12
 
 # Precomputed low-light gamma LUT (gamma=0.62) for dim/backlit rooms (~0.15ms via cv2.LUT)
 _GAMMA_LUT = None
@@ -266,6 +269,12 @@ def analyze_hand(pts: Sequence[tuple[float, ...]], handedness: str = "Right") ->
         d_mcp = _dist2d(pts[mcp], wrist)
         return d_tip > d_pip * 1.08 and d_tip > d_mcp * 1.15
 
+    def uncurled(tip: int, pip: int, mcp: int) -> bool:
+        d_tip = _dist2d(pts[tip], wrist)
+        d_pip = _dist2d(pts[pip], wrist)
+        d_mcp = _dist2d(pts[mcp], wrist)
+        return d_tip > d_pip * 1.01 and d_tip > d_mcp * 1.06
+
     idx_up = extended(INDEX_TIP, INDEX_PIP, INDEX_MCP)
     # Relaxed pinch-ready index posture (natural slight curve, not tightly balled into a fist)
     idx_relaxed = (
@@ -275,9 +284,29 @@ def analyze_hand(pts: Sequence[tuple[float, ...]], handedness: str = "Right") ->
     mid_up = extended(MIDDLE_TIP, MIDDLE_PIP, MIDDLE_MCP)
     ring_up = extended(RING_TIP, RING_PIP, RING_MCP)
     pinky_up = extended(PINKY_TIP, PINKY_PIP, PINKY_MCP)
+    open_fingers = sum((
+        uncurled(INDEX_TIP, INDEX_PIP, INDEX_MCP),
+        uncurled(MIDDLE_TIP, MIDDLE_PIP, MIDDLE_MCP),
+        uncurled(RING_TIP, RING_PIP, RING_MCP),
+        uncurled(PINKY_TIP, PINKY_PIP, PINKY_MCP),
+    ))
     thumb_up = _dist2d(pts[THUMB_TIP], pts[PINKY_MCP]) > _dist2d(pts[THUMB_MCP], pts[PINKY_MCP]) * 1.18
 
-    index_pinch = _dist_pinch(pts[THUMB_TIP], pts[INDEX_TIP]) / palm
+    # Pure 2D avoids monocular webcam Z-noise inflation; include thumb-to-index-DIP pad (1.15x bias)
+    # so natural pad-to-pad / side-of-index pinches register effortlessly without hovering false clicks.
+    d_tip_tip = _dist2d(pts[THUMB_TIP], pts[INDEX_TIP])
+    d_tip_pad = _dist2d(pts[THUMB_TIP], pts[INDEX_DIP]) * 1.15
+    index_pinch = min(d_tip_tip, d_tip_pad) / palm
+    # Natural open-palm thumb: stays True when thumb points straight up alongside palm or tilts in 3D yaw mid-swipe
+    d_thumb_tip_w = _dist2d(pts[THUMB_TIP], wrist)
+    thumb_open = bool(
+        thumb_up
+        or (
+            d_thumb_tip_w > _dist2d(pts[THUMB_MCP], wrist) * 1.08
+            and d_thumb_tip_w >= _dist2d(pts[THUMB_IP], wrist) * 0.96
+            and index_pinch >= 0.42
+        )
+    )
     # Middle & ring pinches are often partially self-occluded in Z from a front webcam: 2D distance is much more reliable
     middle_pinch = _dist2d(pts[THUMB_TIP], pts[MIDDLE_TIP]) / palm
     ring_pinch = _dist2d(pts[THUMB_TIP], pts[RING_TIP]) / palm
@@ -294,16 +323,21 @@ def analyze_hand(pts: Sequence[tuple[float, ...]], handedness: str = "Right") ->
     scroll_y = (pts[INDEX_TIP][1] + pts[MIDDLE_TIP][1]) * 0.28 + (pts[INDEX_PIP][1] + pts[MIDDLE_PIP][1]) * 0.22
     palm_cx = (pts[WRIST][0] + pts[INDEX_MCP][0] + pts[PINKY_MCP][0]) / 3.0
     palm_cy = (pts[WRIST][1] + pts[INDEX_MCP][1] + pts[PINKY_MCP][1]) / 3.0
+    # Upper-palm + finger centroid responds naturally to both full-arm sweeps and comfortable desk-resting wrist waves
+    palm_swipe_x = pts[MIDDLE_MCP][0] * 0.45 + pts[MIDDLE_PIP][0] * 0.30 + pts[MIDDLE_TIP][0] * 0.25
+    palm_swipe_y = pts[MIDDLE_MCP][1] * 0.45 + pts[MIDDLE_PIP][1] * 0.30 + pts[MIDDLE_TIP][1] * 0.25
 
     return {
         "palm": palm,
         "handedness": str(handedness or "Right"),
         "thumb": thumb_up,
+        "thumb_open": thumb_open,
         "index": idx_up,
         "index_relaxed": idx_relaxed,
         "middle": mid_up,
         "ring": ring_up,
         "pinky": pinky_up,
+        "open_fingers": open_fingers,
         "index_pinch": index_pinch,
         "middle_pinch": middle_pinch,
         "ring_pinch": ring_pinch,
@@ -311,6 +345,7 @@ def analyze_hand(pts: Sequence[tuple[float, ...]], handedness: str = "Right") ->
         "aim": (ax, ay),
         "scroll": (scroll_x, scroll_y),
         "palm_center": (palm_cx, palm_cy),
+        "palm_swipe_point": (palm_swipe_x, palm_swipe_y),
     }
 
 
@@ -353,7 +388,7 @@ class GestureStateMachine:
     - Index + thumb pinch (hold >=0.35s) -> drag & drop (left_down .. move .. left_up)
     - Middle + thumb pinch -> right click (debounced & latched)
     - Two fingers together (index + middle up) vertical motion -> smooth scroll
-    - Open palm (5 fingers) or closed fist (0 fingers) -> clutch / pause cursor safely
+    - Open palm or closed fist -> pause cursor. A horizontal open-palm swipe switches workspaces.
     - Optional media_shortcuts:
       * Peace / V sign held steady 0.60s -> media_toggle (Play/Pause)
       * 3-finger horizontal swipe -> workspace_delta (-1 / +1)
@@ -362,15 +397,15 @@ class GestureStateMachine:
 
     PINCH_PRE = 0.40            # start freezing & rewinding cursor before left click engages
     PINCH_FAST_CLOSE_VEL = 1.45 # rapid pinch closing speed (palm-widths/s) locks cursor early before tremor
-    PINCH_ON = 0.30             # firm pinch; also used by the scroll/zoom guards
-    LEFT_LIGHT_ON = 0.33        # relaxed pointing hand only
-    LEFT_LIGHT_CONFIRM = 0.36   # slight landmark wobble on the next frame
-    PINCH_OFF = 0.42            # release hysteresis for left pinch
+    PINCH_ON = 0.32             # firm pinch; also used by the scroll/zoom guards
+    LEFT_LIGHT_ON = 0.34        # relaxed pointing hand (strictly below 0.35 hover)
+    LEFT_LIGHT_CONFIRM = 0.38   # tolerate slight landmark wobble / fast tap opening on frame 2
+    PINCH_OFF = 0.40            # crisp release hysteresis for left pinch (plus relative +0.12 release)
     RIGHT_PINCH_PRE = 0.42      # freeze cursor before right click engages
     RIGHT_PINCH_ON = 0.32       # engage thumb + middle finger right-click pinch
     RIGHT_PINCH_OFF = 0.44      # release hysteresis for right pinch
-    ARM_OPEN = 0.46             # fingers must be at least this far apart first to arm a deliberate pinch
-    LEFT_ARM_WINDOW = 1.05      # left pinch stays armed across natural closing motion (rejects resting thumb / fist)
+    ARM_OPEN = 0.42             # aligned with PINCH_OFF so repeated & relaxed-hand clicks stay armed
+    LEFT_ARM_WINDOW = 2.20      # stays armed across calm hover/reading before pinching (rejects resting closed hand / fist)
     RIGHT_ARM_WINDOW = 1.10     # right pinch stays armed across lifting/curling middle finger to meet thumb
     PINCH_CONFIRM_FRAMES = 2    # consecutive pinched frames needed (one noisy camera frame never clicks)
     MIN_CLICK_SEC = 0.045       # a 'pinch' shorter than this is sensor glitch, not a click
@@ -393,6 +428,10 @@ class GestureStateMachine:
     SWIPE_DIST_Y = 0.17
     SWIPE_WINDOW = 0.48
     SWIPE_COOLDOWN = 1.0
+    PALM_SWIPE_DIST = 0.145  # fraction of camera width on upper-palm centroid (responsive to wrist or forearm waves)
+    PALM_SWIPE_MIN_SEC = 0.055
+    PALM_SWIPE_MIN_SPEED = 0.46
+    PALM_SWIPE_COOLDOWN = 0.85
     ZOOM_STEP_DIST = 0.045
     ZOOM_COOLDOWN = 0.14
     VOL_COOLDOWN = 0.14
@@ -414,6 +453,7 @@ class GestureStateMachine:
         center_y: float = 0.45,
         mirror: bool = True,
         media_shortcuts: bool = True,
+        palm_swipe: bool = True,
         voice_trigger: bool = False,
         depth_compensation: bool = True,
         two_hand_zoom: bool = True,
@@ -427,6 +467,7 @@ class GestureStateMachine:
         self.center_y = max(0.14, min(0.88, float(center_y)))
         self.mirror = mirror
         self.media_shortcuts = bool(media_shortcuts)
+        self.palm_swipe = bool(palm_swipe)
         self.voice_trigger = bool(voice_trigger)
         self.depth_compensation = bool(depth_compensation)
         self.two_hand_zoom = bool(two_hand_zoom)
@@ -452,6 +493,7 @@ class GestureStateMachine:
         self._post_click_aim: tuple[float, float] | None = None
         self._pinching = False
         self._pinch_at = 0.0
+        self._pinch_min = 1.0
         self._dragging = False
         self._frozen_pos: tuple[float, float] | None = None
         self._aim_history: collections.deque[tuple[float, float, float]] = collections.deque(maxlen=14)
@@ -497,6 +539,8 @@ class GestureStateMachine:
         self._swipe_start_y: float | None = None
         self._swipe_start_t = 0.0
         self._last_swipe_at = -99.0
+        self._palm_path: collections.deque[tuple[float, float, float]] = collections.deque(maxlen=24)
+        self._palm_blur_frames = 0
 
         self._zoom_prev_dist: float | None = None
         self._zoom_accum = 0.0
@@ -534,6 +578,11 @@ class GestureStateMachine:
             self.center_y = max(0.14, min(0.88, float(kwargs["center_y"])))
         if "media_shortcuts" in kwargs:
             self.media_shortcuts = bool(kwargs["media_shortcuts"])
+        if "palm_swipe" in kwargs:
+            self.palm_swipe = bool(kwargs["palm_swipe"])
+            if not self.palm_swipe:
+                self._palm_path.clear()
+                self._palm_blur_frames = 0
         if "voice_trigger" in kwargs:
             self.voice_trigger = bool(kwargs["voice_trigger"])
         if "depth_compensation" in kwargs:
@@ -571,6 +620,8 @@ class GestureStateMachine:
         return self._candidate_count >= self.POSE_CONFIRM_FRAMES
 
     def _reset_transient(self):
+        self._candidate_mode = ""
+        self._candidate_count = 0
         self._prev_rel = None
         self._prev_rel_t = None
         self._rel_rem_x = 0.0
@@ -592,6 +643,49 @@ class GestureStateMachine:
         self._swipe_start_y = None
         self._zoom_prev_dist = None
         self._zoom_accum = 0.0
+
+    def _track_palm_swipe(self, center: tuple[float, float], now: float) -> int:
+        """Track horizontal open-palm sweeps in preview coordinates across stationary pauses, hand lifts, or wind-ups."""
+        if now - self._last_swipe_at < self.PALM_SWIPE_COOLDOWN:
+            return 0
+        x, y = center
+        if self.mirror:
+            x = 1.0 - x
+        path = self._palm_path
+        while path and now - path[0][0] > self.SWIPE_WINDOW:
+            path.popleft()
+        # A full-width jump in less than PALM_SWIPE_MIN_SEC is a tracking teleport, not a physical sweep.
+        if path and now - path[-1][0] < self.PALM_SWIPE_MIN_SEC and abs(x - path[-1][1]) >= self.PALM_SWIPE_DIST:
+            path.clear()
+        path.append((now, x, y))
+        pts_list = list(path)
+        n = len(pts_list)
+        for i in range(n - 1):
+            t0, x0, y0 = pts_list[i]
+            dt = now - t0
+            if dt < self.PALM_SWIPE_MIN_SEC:
+                break
+            dx, dy = x - x0, y - y0
+            adx = abs(dx)
+            if adx < self.PALM_SWIPE_DIST or adx < 1.25 * abs(dy) or (adx / dt) < self.PALM_SWIPE_MIN_SPEED:
+                continue
+            lo, hi = (x0 - 0.035, x + 0.035) if dx > 0 else (x - 0.035, x0 + 0.035)
+            prev_x = x0
+            monotonic = True
+            for k in range(i + 1, n):
+                xk = pts_list[k][1]
+                if xk < lo or xk > hi or (dx > 0 and xk < prev_x - 0.035) or (dx < 0 and xk > prev_x + 0.035):
+                    monotonic = False
+                    break
+                prev_x = max(prev_x, xk) if dx > 0 else min(prev_x, xk)
+            if not monotonic:
+                continue
+            path.clear()
+            self._palm_blur_frames = 0
+            self._last_swipe_at = now
+            self._post_gesture_until = now + 0.45
+            return 1 if dx > 0 else -1
+        return 0
 
     def _tick_inertia(self, now: float, actions: list[tuple]):
         """Emit gentle decaying scroll momentum ticks briefly after releasing a brisk 2-finger scroll."""
@@ -643,15 +737,14 @@ class GestureStateMachine:
     def effective_sensitivity(self) -> float:
         return max(0.3, min(4.0, self.sensitivity * self._depth_gain))
 
-    def _expire_tracking(self, lost_for: float, actions: list[tuple]):
-        if self._dragging and lost_for >= self.LOST_DRAG_RELEASE:
+    def _reset_interaction(self, actions: list[tuple], *, keep_drag: bool = False):
+        """Require a new open hand before clicking again. Preserve the soft cursor anchor."""
+        if self._dragging and not keep_drag:
             actions.append(("left_up",))
             self._dragging = False
-        if lost_for < self.HAND_DROP_GRACE:
-            return
-        # A drag already holding the OS button has its own release deadline.
-        # An unfinished pinch must never turn into a click/drag on return.
         self._pinching = self._dragging
+        self._pinch_cand = self._rcand = self._mcand = 0
+        self._pinch_min = 1.0
         self._frozen_pos = None
         self._rpinching = False
         self._mpinching = False
@@ -662,8 +755,18 @@ class GestureStateMachine:
         self._prev_pinch_t = None
         self._prev_aim_raw = None
         self._prev_aim_t = None
+        self._last_click_at = -99.0
+        self._last_click_abs = self._last_click_aim = None
+        self._post_click_until = 0.0
+        self._post_click_aim = None
         self._aim_history.clear()
         self._reset_transient()
+
+    def _expire_tracking(self, lost_for: float, actions: list[tuple]):
+        if lost_for < self.HAND_DROP_GRACE:
+            return
+        # A drag already holding the OS button has its own release deadline.
+        self._reset_interaction(actions, keep_drag=lost_for < self.LOST_DRAG_RELEASE)
         self._fx.reset()
         self._fy.reset()
         self._last_sent_abs = None
@@ -678,16 +781,26 @@ class GestureStateMachine:
         handedness: str = "Right",
         second_pts: Sequence[tuple[float, ...]] | None = None,
         second_handedness: str = "",
+        yielded: bool = False,
     ) -> list[tuple]:
         actions: list[tuple] = []
+        if yielded and self.pose != "yield":
+            self._reset_interaction(actions)
+            self._hand_lost_at = None
+            self.pose = "yield"
         previous_left_candidate = self._pinch_cand
-        self._pinch_cand = 0  # only a matching frame below may carry the candidate forward
+        previous_right_candidate, previous_middle_candidate = self._rcand, self._mcand
+        # Only consecutive matching frames can confirm a click, even across early returns.
+        self._pinch_cand = self._rcand = self._mcand = 0
         if not pts or len(pts) < 21:
+            self._palm_path.clear()
+            self._palm_blur_frames = 0
+            self.last_aim_raw = None
+            if yielded:
+                self.last_hand_label = ""
+                return actions
             if self._hand_lost_at is None:
                 self._hand_lost_at = now
-                # Pose/filter continuity survives a blurred frame; unconfirmed
-                # clicks still need two consecutive positive observations.
-                self._rcand = self._mcand = 0
             self._expire_tracking(now - self._hand_lost_at, actions)
             return actions
 
@@ -696,7 +809,28 @@ class GestureStateMachine:
             self._expire_tracking(now - self._hand_lost_at, actions)
             self._hand_lost_at = None
         h = analyze_hand(pts, handedness=handedness)
+        # Never join two different hands or a pre-yield position into one swipe,
+        # while tolerating a 1-frame MediaPipe handedness label flicker on the same continuous trajectory.
+        swipe_pt = h.get("palm_swipe_point") or h["palm_center"]
+        cur_sx = (1.0 - swipe_pt[0]) if self.mirror else swipe_pt[0]
+        cur_sy = swipe_pt[1]
+        same_hand_flicker = (
+            bool(self._palm_path)
+            and not yielded
+            and not second_pts
+            and (now - self._palm_path[-1][0]) <= 0.14
+            and math.hypot(cur_sx - self._palm_path[-1][1], cur_sy - self._palm_path[-1][2]) < self.PALM_SWIPE_DIST
+        )
+        if yielded or second_pts or (h["handedness"] != self.last_hand_label and not same_hand_flicker):
+            self._palm_path.clear()
+            self._palm_blur_frames = 0
         self.last_hand_label = h["handedness"]
+        self.last_pinch_ratio = h["index_pinch"]
+        self.last_middle_pinch_ratio = h["middle_pinch"]
+        self.last_aim_raw = h["aim"]
+        # Keep preview and calibration current when the user clicks the HUD with a mouse.
+        if yielded:
+            return actions
         if self.depth_compensation:
             palm = max(0.05, float(h["palm"]))
             self._depth_gain = max(0.85, min(1.30, (PALM_REF / palm) ** 0.40))
@@ -707,18 +841,8 @@ class GestureStateMachine:
         if self.two_hand_zoom and second_pts and len(second_pts) >= 21:
             h2 = analyze_hand(second_pts, handedness=second_handedness or "Left")
             if h["index_pinch"] < (self.PINCH_ON + 0.05) and h2["index_pinch"] < (self.PINCH_ON + 0.05):
-                if self._dragging:
-                    actions.append(("left_up",))
-                    self._dragging = False
-                self._pinching = False
-                self._rpinching = False
-                self._mpinching = False
-                self._pinch_cand = 0
-                self._rcand = 0
-                self._mcand = 0
-                self._frozen_pos = None
-                self._inertia_until = 0.0
-                self._prev_rel = None
+                if self._zoom_prev_dist is None:
+                    self._reset_interaction(actions)
                 dist = _dist2d(h["palm_center"], h2["palm_center"])
                 if self._zoom_prev_dist is not None:
                     self._zoom_accum += dist - self._zoom_prev_dist
@@ -750,18 +874,42 @@ class GestureStateMachine:
                 aim_speed = _dist2d(h["aim"], self._prev_aim_raw) / dt_a
         self._prev_aim_raw = h["aim"]
         self._prev_aim_t = now
-        self.last_pinch_ratio = h["index_pinch"]
-        self.last_middle_pinch_ratio = h["middle_pinch"]
-        self.last_aim_raw = h["aim"]
         up_count = sum((h["index"], h["middle"], h["ring"], h["pinky"]))
-        open_palm = (up_count >= 4 and h["thumb"]) or (up_count >= 4 and not (self.media_shortcuts and self.voice_trigger))
+        thumb_open = bool(h.get("thumb_open", h["thumb"]))
+        open_fingers = int(h.get("open_fingers", up_count))
+        palm_clear_open = (
+            (up_count >= 4 and (thumb_open or not (self.media_shortcuts and self.voice_trigger)))
+            or (up_count == 3 and open_fingers >= 4 and thumb_open and h["index_pinch"] >= 0.42)
+        )
+        palm_blur_continue = (
+            bool(self._palm_path)
+            and (now - self._palm_path[-1][0]) <= 0.14
+            and self._palm_blur_frames < 2
+            and up_count == 3
+            and open_fingers >= 3
+            and h["index_pinch"] >= 0.42
+            and h["middle_pinch"] >= 0.40
+        )
+        if palm_clear_open:
+            self._palm_blur_frames = 0
+        elif palm_blur_continue:
+            self._palm_blur_frames += 1
+        else:
+            self._palm_blur_frames = 0
+
+        open_palm = palm_clear_open or palm_blur_continue
+        swipe_palm = self.palm_swipe and not second_pts and (
+            open_palm or (up_count >= 4 and self.media_shortcuts and self.voice_trigger)
+        )
+        if not swipe_palm:
+            self._palm_path.clear()
         pointing_hand = bool(
             (h["index"] and not (h["middle"] and h["ring"] and not h["pinky"]) and not open_palm and not (up_count == 4 and not h["thumb"]))
             or (h.get("index_relaxed") and not h["middle"] and not h["ring"] and not h["pinky"])
         )
 
         # Arm left click: pointing or relaxed pinch-ready hand with thumb clearly apart from index
-        if not self._pinching and pointing_hand and not (h["index"] and h["middle"] and not h["ring"]) and h["index_pinch"] >= self.ARM_OPEN:
+        if not self._pinching and pointing_hand and not (h["index"] and h["middle"] and not h["ring"] and not h["pinky"]) and h["index_pinch"] >= self.ARM_OPEN:
             self._armed_at = now
         # Arm right click ONLY when middle finger is visibly extended AND not right after scrolling/swiping
         if (not self._rpinching and not open_palm and now >= self._post_gesture_until
@@ -776,12 +924,22 @@ class GestureStateMachine:
         right_armed = now >= self._post_gesture_until and (now - self._right_armed_at) <= self.RIGHT_ARM_WINDOW
         middle_armed = now >= self._post_gesture_until and (now - self._middle_armed_at) <= self.RIGHT_ARM_WINDOW
 
-        # 1. Active left pinch / drag takes precedence until thumb-index separates past PINCH_OFF
+        # 1. Active left pinch / drag takes precedence until thumb-index separates past PINCH_OFF (or opens >=+0.12 from peak contact)
         if self._pinching:
             self._inertia_until = 0.0
-            if h["index_pinch"] > self.PINCH_OFF:
+            self._pinch_min = min(self._pinch_min, h["index_pinch"])
+            released = h["index_pinch"] > self.PINCH_OFF or (
+                h["index_pinch"] >= self._pinch_min + 0.12 and h["index_pinch"] >= 0.35
+            )
+            if released:
                 self._pinching = False
+                self._pinch_min = 1.0
                 self._frozen_pos = None
+                self._prev_rel = None
+                self._prev_rel_t = None
+                self._rel_rem_x = 0.0
+                self._rel_rem_y = 0.0
+                self._armed_at = now             # immediately keep armed for crisp double-click / rapid consecutive clicks
                 if self._dragging:
                     actions.append(("left_up",))
                     self._dragging = False
@@ -864,7 +1022,12 @@ class GestureStateMachine:
             self._mcand = 0
             self._reset_transient()
             self._aim_history.clear()
-            self.pose = "pause"
+            direction = self._track_palm_swipe(swipe_pt, now) if swipe_palm else 0
+            if direction:
+                actions.append(("palm_swipe", direction))
+                self.pose = "palm_swipe"
+            elif not (swipe_palm and self.pose == "palm_swipe" and now < self._post_gesture_until):
+                self.pose = "pause"
             return actions
 
         # 4. Shaka (thumb + pinky only, middle 3 curled) -> smooth vertical volume adjustment
@@ -909,6 +1072,14 @@ class GestureStateMachine:
             self._peace_since = 0.0
             self._swipe_start_x = None
             self._swipe_start_y = None
+            if swipe_palm:
+                direction = self._track_palm_swipe(swipe_pt, now)
+                if direction:
+                    self._voice_since = 0.0
+                    self._voice_anchor = None
+                    actions.append(("palm_swipe", direction))
+                    self.pose = "palm_swipe"
+                    return actions
             self.pose = "voice"
             pos = h["palm_center"]
             if self._voice_anchor is None or _dist2d(pos, self._voice_anchor) > 0.045:
@@ -961,8 +1132,9 @@ class GestureStateMachine:
         self._swipe_start_y = None
 
         # 6. Two-finger pose (index + middle up, ring + pinky curled): Peace hold OR 2-axis scroll (vertical + horizontal + momentum)
+        scroll_pinch_guard = self.PINCH_PRE if left_armed else self.PINCH_ON
         if (h["index"] and h["middle"] and not h["ring"] and not h["pinky"]
-                and h["index_pinch"] > self.PINCH_ON and h["middle_pinch"] > self.RIGHT_PINCH_PRE
+                and h["index_pinch"] > scroll_pinch_guard and h["middle_pinch"] > self.RIGHT_PINCH_PRE
                 and not closing_middle):
             self._prev_rel = None
             self._frozen_pos = None
@@ -1039,9 +1211,9 @@ class GestureStateMachine:
         if (not self._rpinching and right_armed and aim_speed <= 0.24
                 and h["middle_pinch"] < self.RIGHT_PINCH_ON and h["index_pinch"] >= 0.36):
             self._inertia_until = 0.0
-            if self._rcand == 0 and self._frozen_pos is None:
+            if not previous_right_candidate and self._frozen_pos is None:
                 self._rewind_cursor_for_pinch(now, actions)
-            self._rcand += 1
+            self._rcand = previous_right_candidate + 1
             if self._rcand >= self.PINCH_CONFIRM_FRAMES:
                 self._rcand = 0
                 self._rpinching = True
@@ -1055,16 +1227,15 @@ class GestureStateMachine:
             else:
                 self.pose = "aim_lock"
             return actions
-        self._rcand = 0
 
         # 7b. Middle-click pinch (thumb + ring tip, while index & middle stay apart & hand isn't mid-sweep)
         if (not self._mpinching and middle_armed and aim_speed <= 0.24
                 and h["ring_pinch"] < self.RING_PINCH_ON
                 and h["index_pinch"] >= 0.40 and h["middle_pinch"] >= 0.38):
             self._inertia_until = 0.0
-            if self._mcand == 0 and self._frozen_pos is None:
+            if not previous_middle_candidate and self._frozen_pos is None:
                 self._rewind_cursor_for_pinch(now, actions)
-            self._mcand += 1
+            self._mcand = previous_middle_candidate + 1
             if self._mcand >= self.PINCH_CONFIRM_FRAMES:
                 self._mcand = 0
                 self._mpinching = True
@@ -1078,13 +1249,16 @@ class GestureStateMachine:
             else:
                 self.pose = "aim_lock"
             return actions
-        self._mcand = 0
 
-        # 8. Left-click / drag pinch onset (thumb + index tip)
+        # 8. Left-click / drag pinch onset (thumb + index tip or natural pad-to-pad pinch)
+        is_fist_curl = (
+            not h["index"] and not h.get("index_relaxed")
+            and not h["middle"] and not h["ring"] and not h["pinky"]
+        )
         limit = self.PINCH_ON
-        if pointing_hand and not (h["middle"] or h["ring"] or h["pinky"]):
+        if (pointing_hand or not is_fist_curl) and not h["middle"]:
             limit = self.LEFT_LIGHT_CONFIRM if previous_left_candidate else self.LEFT_LIGHT_ON
-        if h["index_pinch"] < limit and left_armed and not (not h["index"] and not h["middle"] and h["middle_pinch"] < 0.30):
+        if h["index_pinch"] < limit and left_armed and not is_fist_curl:
             self._inertia_until = 0.0
             if not previous_left_candidate:
                 self._pinch_cand_at = now
@@ -1106,6 +1280,7 @@ class GestureStateMachine:
             self._pinch_cand = 0
             self._pinching = True
             self._pinch_at = self._pinch_cand_at
+            self._pinch_min = h["index_pinch"]
             self._dragging = False
             self.pose = "pinch"
             return actions
@@ -1115,6 +1290,10 @@ class GestureStateMachine:
             # Pinch cursor-freeze + rewind: hold steady at the pre-pinch target while fingers close (left / right / middle)
             if closing_left or closing_right or closing_middle:
                 self._inertia_until = 0.0
+                self._prev_rel = None
+                self._prev_rel_t = None
+                self._rel_rem_x = 0.0
+                self._rel_rem_y = 0.0
                 self.pose = "aim_lock"
                 if self._frozen_pos is None:
                     if (
@@ -1143,7 +1322,7 @@ class GestureStateMachine:
             ):
                 self.pose = "point"
                 return actions
-            if self.pose in ("pause", "yield"):
+            if self.pose in ("pause", "palm_swipe", "yield"):
                 # Ratchet / Soft Re-Anchor: shift floating pad so resuming from open-palm pause or keyboard yield
                 # keeps the cursor right where it was on screen (zero sudden teleport!)
                 if self.cursor_mode == "absolute" and self._last_sent_abs is not None:
@@ -1386,11 +1565,19 @@ def _play_tick(kind: str):
 class VirtualPointer:
     """Lag-free Linux/Hyprland virtual pointer over evdev UInput (zero per-frame subprocess calls)."""
 
+    CLICK_HOLD_SEC = 0.028  # >1.6 frames at 60Hz so Wayland/Electron/browser apps never drop a tap-click
+
     def __init__(self):
         self._abs = None
         self._rel = None
+        self._active_dev = "rel"
         self._left_held = False
+        self._left_held_dev = None
         self._lock = threading.Lock()
+
+    def _btn_device(self):
+        """Emit button events on the same UInput device currently driving cursor motion (prevents relative-mode click drops on Wayland)."""
+        return self._abs if self._active_dev == "abs" else self._rel
 
     def _ensure(self):
         if self._abs is not None and self._rel is not None:
@@ -1421,12 +1608,14 @@ class VirtualPointer:
             self._ensure()
             kind = action[0]
             if kind == "move_abs":
+                self._active_dev = "abs"
                 ax = max(0, min(ABS_MAX, int(round(action[1] * ABS_MAX))))
                 ay = max(0, min(ABS_MAX, int(round(action[2] * ABS_MAX))))
                 self._abs.write(e.EV_ABS, e.ABS_X, ax)
                 self._abs.write(e.EV_ABS, e.ABS_Y, ay)
                 self._abs.syn()
             elif kind == "move_rel":
+                self._active_dev = "rel"
                 dx, dy = int(action[1]), int(action[2])
                 if dx:
                     self._rel.write(e.EV_REL, e.REL_X, dx)
@@ -1434,37 +1623,44 @@ class VirtualPointer:
                     self._rel.write(e.EV_REL, e.REL_Y, dy)
                 self._rel.syn()
             elif kind == "left_click":
-                self._abs.write(e.EV_KEY, e.BTN_LEFT, 1)
-                self._abs.syn()
-                time.sleep(0.016)
-                self._abs.write(e.EV_KEY, e.BTN_LEFT, 0)
-                self._abs.syn()
+                dev = self._btn_device()
+                dev.write(e.EV_KEY, e.BTN_LEFT, 1)
+                dev.syn()
+                time.sleep(self.CLICK_HOLD_SEC)
+                dev.write(e.EV_KEY, e.BTN_LEFT, 0)
+                dev.syn()
                 if len(action) < 2 or action[1] != "silent":
                     _play_tick("click")
             elif kind == "left_down":
                 if not self._left_held:
-                    self._abs.write(e.EV_KEY, e.BTN_LEFT, 1)
-                    self._abs.syn()
+                    dev = self._btn_device()
+                    dev.write(e.EV_KEY, e.BTN_LEFT, 1)
+                    dev.syn()
                     self._left_held = True
+                    self._left_held_dev = dev
                     _play_tick("click")
             elif kind == "left_up":
                 if self._left_held:
-                    self._abs.write(e.EV_KEY, e.BTN_LEFT, 0)
-                    self._abs.syn()
+                    dev = self._left_held_dev or self._btn_device()
+                    dev.write(e.EV_KEY, e.BTN_LEFT, 0)
+                    dev.syn()
                     self._left_held = False
+                    self._left_held_dev = None
             elif kind == "right_click":
-                self._abs.write(e.EV_KEY, e.BTN_RIGHT, 1)
-                self._abs.syn()
-                time.sleep(0.016)
-                self._abs.write(e.EV_KEY, e.BTN_RIGHT, 0)
-                self._abs.syn()
+                dev = self._btn_device()
+                dev.write(e.EV_KEY, e.BTN_RIGHT, 1)
+                dev.syn()
+                time.sleep(self.CLICK_HOLD_SEC)
+                dev.write(e.EV_KEY, e.BTN_RIGHT, 0)
+                dev.syn()
                 _play_tick("right")
             elif kind == "middle_click":
-                self._abs.write(e.EV_KEY, e.BTN_MIDDLE, 1)
-                self._abs.syn()
-                time.sleep(0.016)
-                self._abs.write(e.EV_KEY, e.BTN_MIDDLE, 0)
-                self._abs.syn()
+                dev = self._btn_device()
+                dev.write(e.EV_KEY, e.BTN_MIDDLE, 1)
+                dev.syn()
+                time.sleep(self.CLICK_HOLD_SEC)
+                dev.write(e.EV_KEY, e.BTN_MIDDLE, 0)
+                dev.syn()
                 _play_tick("right")
             elif kind == "scroll":
                 notches = int(action[1])
@@ -1494,14 +1690,17 @@ class VirtualPointer:
 
     def close(self):
         with self._lock:
-            if self._left_held and self._abs is not None:
-                try:
-                    from evdev import ecodes as e
-                    self._abs.write(e.EV_KEY, e.BTN_LEFT, 0)
-                    self._abs.syn()
-                except Exception:
-                    pass
+            if self._left_held:
+                dev = self._left_held_dev or self._abs or self._rel
+                if dev is not None:
+                    try:
+                        from evdev import ecodes as e
+                        dev.write(e.EV_KEY, e.BTN_LEFT, 0)
+                        dev.syn()
+                    except Exception:
+                        pass
                 self._left_held = False
+                self._left_held_dev = None
             for dev in (self._abs, self._rel):
                 if dev is not None:
                     try:
@@ -1518,14 +1717,16 @@ class _MagneticSnapper:
     """Non-blocking AT-SPI2 clickable-target cache for gentle magnetic cursor snap on small UI controls.
     Never blocks the 30 FPS camera loop: refreshes active-window clickable centers on a background thread."""
 
-    REFRESH_INTERVAL = 0.65
+    REFRESH_INTERVAL = 1.0
+    MAX_TARGET_AGE = 2.0
 
     def __init__(self, radius_px: float = MAGNETIC_RADIUS_PX):
         self.radius_px = float(radius_px)
         self._lock = threading.Lock()
         self._targets: list[tuple[float, float]] = []
         self._monitor: tuple[float, float, float, float] = (0.0, 0.0, 1920.0, 1080.0)
-        self._last_refresh = 0.0
+        self._last_refresh = -math.inf
+        self._targets_at = -math.inf
         self._refreshing = False
 
     def set_targets(
@@ -1537,14 +1738,14 @@ class _MagneticSnapper:
         with self._lock:
             self._targets = [(float(p[0]), float(p[1])) for p in points]
             self._monitor = tuple(float(v) for v in monitor)
-            self._last_refresh = time.time()
+            self._last_refresh = self._targets_at = time.monotonic()
 
     def refresh_async(self):
         if not getattr(config, "GESTURE_MAGNETIC_SNAP", True):
             return
         if os.environ.get("SDL_AUDIODRIVER") == "dummy":
             return
-        now = time.time()
+        now = time.monotonic()
         with self._lock:
             if self._refreshing or (now - self._last_refresh) < self.REFRESH_INTERVAL:
                 return
@@ -1553,6 +1754,7 @@ class _MagneticSnapper:
         threading.Thread(target=self._refresh_worker, daemon=True, name="gesture-snap").start()
 
     def _refresh_worker(self):
+        updated = False
         try:
             import atspi_bridge
             import linux_desktop as ld
@@ -1599,10 +1801,14 @@ class _MagneticSnapper:
             with self._lock:
                 self._targets = pts
                 self._monitor = (mx, my, mw, mh)
+                self._targets_at = self._last_refresh
+                updated = True
         except Exception:
             pass
         finally:
             with self._lock:
+                if not updated:
+                    self._targets = []
                 self._refreshing = False
 
     def snap_norm(self, fx: float, fy: float) -> tuple[float, float, bool]:
@@ -1610,6 +1816,8 @@ class _MagneticSnapper:
         if not getattr(config, "GESTURE_MAGNETIC_SNAP", True):
             return fx, fy, False
         with self._lock:
+            if time.monotonic() - self._targets_at > self.MAX_TARGET_AGE:
+                return fx, fy, False
             targets = self._targets
             mx, my, mw, mh = self._monitor
         if not targets or mw <= 1.0 or mh <= 1.0:
@@ -1682,11 +1890,14 @@ _state = {
     "started_at": 0.0,
 }
 _preview_lock = threading.Lock()
-_preview = {"jpeg": b"", "requested_at": 0.0, "updated_at": 0.0}
+_preview_render_lock = threading.Lock()
+_preview = {"frame": None, "jpeg": None, "requested_at": -math.inf}
 _sm: GestureStateMachine | None = None
 _saved_center = [0.50, 0.45]
 _cal2_tl: tuple[float, float] | None = None
-_profile_cache = {"at": 0.0, "profile": "desktop", "win_class": "", "win_title": "", "address": ""}
+_profile_cache = {"at": 0.0, "profile": "desktop", "win_class": "", "win_title": "", "address": "", "fullscreen": 0}
+_osd_lock = threading.Lock()
+_osd_until = 0.0
 
 
 def detect_app_profile(win_class: str, win_title: str) -> str:
@@ -1709,6 +1920,7 @@ def _active_app_context(max_age: float = 0.8) -> tuple[str, dict]:
     now = time.time()
     if now - _profile_cache["at"] >= max_age:
         wc = wt = addr = ""
+        fs = 0
         try:
             import linux_desktop as ld
             raw = ld._hypr_json("activewindow") if hasattr(ld, "_hypr_json") else None
@@ -1716,14 +1928,71 @@ def _active_app_context(max_age: float = 0.8) -> tuple[str, dict]:
                 wc = str(raw.get("class") or "")
                 wt = str(raw.get("title") or "")
                 addr = str(raw.get("address") or "")
+                raw_fs = raw.get("fullscreen", 0)
+                fs = 2 if raw_fs is True else (int(raw_fs) if isinstance(raw_fs, int) else 0)
         except Exception:
             pass
         detected = detect_app_profile(wc, wt)
-        _profile_cache.update(at=now, profile=detected, win_class=wc, win_title=wt, address=addr)
+        _profile_cache.update(at=now, profile=detected, win_class=wc, win_title=wt, address=addr, fullscreen=fs)
     resolved = _profile_cache["profile"] if override == "auto" else override
     with _lock:
         _state["profile"] = resolved
     return resolved, dict(_profile_cache)
+
+
+def _should_pause_fullscreen(win_meta: dict | None = None) -> bool:
+    """True when a true-fullscreen (Hyprland fullscreen == 2) desktop game/app is focused and no manual
+    presentation/media/browser gesture profile is active."""
+    if not getattr(config, "GESTURE_PAUSE_FULLSCREEN", True):
+        return False
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return False
+    with _lock:
+        override = str(_state.get("profile_override") or "auto")
+    if override != "auto":
+        return False
+    meta = win_meta if isinstance(win_meta, dict) else _active_app_context(max_age=0.9)[1]
+    if int(meta.get("fullscreen") or 0) < 2:
+        return False
+    if meta.get("profile") in ("presentation", "media", "browser"):
+        return False
+    wc = str(meta.get("win_class") or "").lower()
+    wt = str(meta.get("win_title") or "").lower()
+    if "digidaw" in wc or "digidaw" in wt:
+        return False
+    return True
+
+
+def _notify_osd(label: str, *, kind: str = "", ms: int = 900):
+    """Display a lightweight, zero-daemon native Hyprland OSD toast for gesture actions."""
+    if not label or not getattr(config, "GESTURE_OSD", True):
+        return
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return
+    global _osd_until
+    try:
+        import linux_desktop as ld
+        if not ld.hyprland():
+            return
+        color = {
+            "palm_swipe": "rgb(50ebff)",
+            "workspace_delta": "rgb(50ebff)",
+            "vertical_swipe": "rgb(38bdf8)",
+            "media_toggle": "rgb(a78bfa)",
+            "volume_delta": "rgb(c084fc)",
+            "voice_trigger": "rgb(34d399)",
+            "error": "rgb(f87171)",
+        }.get(kind, "rgb(50ebff)")
+        msg = f"fontsize:14  Gestur · {label}"
+        now = time.monotonic()
+        with _osd_lock:
+            replace = now < _osd_until
+            _osd_until = now + (ms / 1000.0)
+        if replace:
+            ld.run(["hyprctl", "dismissnotify", "1"])
+        ld.run(["hyprctl", "notify", "-1", str(int(ms)), color, msg])
+    except Exception:
+        pass
 
 
 def set_announce(fn):
@@ -1746,7 +2015,7 @@ def _emit_state():
 
 def status() -> dict:
     with _lock:
-        return dict(_state)
+        return dict(_state, calibration_pending=_cal2_tl is not None)
 
 
 def is_active() -> bool:
@@ -1780,11 +2049,41 @@ def ensure_model() -> Path:
     return MODEL_PATH
 
 
-def get_preview_jpeg() -> bytes:
-    """Return latest skeleton preview JPEG (marks preview active so worker encodes frames on demand)."""
+def _clear_preview():
     with _preview_lock:
-        _preview["requested_at"] = time.time()
-        return _preview["jpeg"]
+        _preview.update(frame=None, jpeg=None, requested_at=-math.inf)
+
+
+def _publish_preview(frame, pts, sm, low_light, second_pts):
+    """Keep only the latest frame while a viewer is polling. Camera reads own their buffers."""
+    with _preview_lock:
+        _preview["jpeg"] = None
+        if time.monotonic() - _preview["requested_at"] > PREVIEW_TTL_SECONDS:
+            _preview["frame"] = None
+            return
+        # The renderer only reads scalar and tuple attributes of the state machine.
+        _preview["frame"] = (frame, pts, copy.copy(sm), low_light, second_pts)
+
+
+def get_preview_jpeg() -> bytes:
+    """Encode on the HUD request thread, at most once per frame across all viewers."""
+    with _preview_render_lock:
+        with _preview_lock:
+            now = time.monotonic()
+            if now - _preview["requested_at"] > PREVIEW_TTL_SECONDS:
+                _preview["frame"] = None
+                _preview["jpeg"] = None
+            _preview["requested_at"] = now
+            snapshot = _preview["frame"]
+            if snapshot is None:
+                return b""
+            if _preview["jpeg"] is not None:
+                return _preview["jpeg"]
+        jpg = _render_preview(*snapshot)
+        with _preview_lock:
+            if _preview["frame"] is snapshot:
+                _preview["jpeg"] = jpg
+            return jpg if _preview["frame"] is not None else b""
 
 
 def _render_preview(
@@ -1821,8 +2120,9 @@ def _render_preview(
         "volume": (220, 130, 255),
         "voice": (90, 245, 210),
         "zoom": (120, 255, 190),
+        "palm_swipe": (245, 140, 255),
     }.get(sm.pose, (255, 215, 70))
-    cv2.rectangle(vis, (x1, y1), (x2, y2), box_col, 2 if sm.pose in ("pinch", "drag", "double_click", "zoom", "voice") else 1)
+    cv2.rectangle(vis, (x1, y1), (x2, y2), box_col, 2 if sm.pose in ("pinch", "drag", "double_click", "zoom", "voice", "palm_swipe") else 1)
     # Subtle center reticle inside active box
     bcx, bcy = (x1 + x2) // 2, (y1 + y2) // 2
     cv2.line(vis, (bcx - 6, bcy), (bcx + 6, bcy), (95, 115, 135), 1)
@@ -1882,6 +2182,35 @@ def _render_preview(
 def _run_digidaw_shortcut(action: tuple):
     kind = action[0]
     try:
+        # An open palm always moves one numbered workspace, regardless of the active app.
+        if kind == "palm_swipe":
+            import linux_desktop as ld
+            right = action[1] > 0
+            prev_ws = cur_ws = None
+            if os.environ.get("SDL_AUDIODRIVER") != "dummy" and hasattr(ld, "_hypr_json"):
+                try:
+                    prev_ws = (ld._hypr_json("activeworkspace") or {}).get("id")
+                except Exception:
+                    prev_ws = None
+            ok = ld.switch_workspace("+1" if right else "-1")
+            if ok:
+                _play_tick("action")
+                if os.environ.get("SDL_AUDIODRIVER") != "dummy" and hasattr(ld, "_hypr_json"):
+                    try:
+                        cur_ws = (ld._hypr_json("activeworkspace") or {}).get("id")
+                    except Exception:
+                        cur_ws = None
+            arrow_label = (
+                f"Workspace {prev_ws} → {cur_ws}"
+                if (ok and isinstance(prev_ws, int) and isinstance(cur_ws, int) and prev_ws != cur_ws)
+                else (f"Workspace {cur_ws}" if (ok and isinstance(cur_ws, int)) else ("Workspace kanan" if right else "Workspace kiri"))
+            )
+            final_label = arrow_label if ok else "Gagal pindah workspace"
+            with _lock:
+                _state["last_action"] = final_label
+            _emit_state()
+            _notify_osd(final_label, kind="palm_swipe" if ok else "error")
+            return
         profile, win_meta = _active_app_context(max_age=0.6)
         addr = win_meta.get("address") or None
         if kind == "media_toggle":
@@ -1890,16 +2219,16 @@ def _run_digidaw_shortcut(action: tuple):
                 key = "f5" if re.search(r"impress|soffice|libreoffice", win_meta.get("win_class") or "", re.I) else "f"
                 ld.send_keys([key], addr)
                 _play_tick("action")
-                with _lock:
-                    _state["last_action"] = "Layar Penuh Slide"
-                _emit_state()
+                label = "Layar Penuh Slide"
             else:
                 import media
                 media.media_control("toggle")
                 _play_tick("action")
-                with _lock:
-                    _state["last_action"] = "Play/Pause"
-                _emit_state()
+                label = "Play/Pause"
+            with _lock:
+                _state["last_action"] = label
+            _emit_state()
+            _notify_osd(label, kind="media_toggle")
         elif kind == "workspace_delta":
             import linux_desktop as ld
             delta = int(action[1])
@@ -1924,6 +2253,7 @@ def _run_digidaw_shortcut(action: tuple):
             with _lock:
                 _state["last_action"] = label
             _emit_state()
+            _notify_osd(label, kind="workspace_delta")
         elif kind == "vertical_swipe":
             import linux_desktop as ld
             delta = int(action[1])
@@ -1958,6 +2288,7 @@ def _run_digidaw_shortcut(action: tuple):
             with _lock:
                 _state["last_action"] = label
             _emit_state()
+            _notify_osd(label, kind="vertical_swipe")
         elif kind == "voice_trigger":
             import core
             active = core.get_active()
@@ -1967,6 +2298,7 @@ def _run_digidaw_shortcut(action: tuple):
             with _lock:
                 _state["last_action"] = "Panggil Suara"
             _emit_state()
+            _notify_osd("Panggil Suara", kind="voice_trigger")
         elif kind == "volume_delta":
             import linux_desktop as ld
             delta = int(action[1])
@@ -1975,9 +2307,11 @@ def _run_digidaw_shortcut(action: tuple):
             if cur is not None:
                 nxt = max(0, min(100, int(cur) + delta))
                 ld.set_volume(nxt)
+                vol_label = f"Volume {nxt}%"
                 with _lock:
-                    _state["last_action"] = f"Volume {nxt}%"
+                    _state["last_action"] = vol_label
                 _emit_state()
+                _notify_osd(vol_label, kind="volume_delta", ms=750)
     except Exception as e:
         diag.warn_once("gesture.shortcut", "pintasan gestur gagal", e)
 
@@ -2012,6 +2346,7 @@ def _build_sm() -> GestureStateMachine:
         center_y=_saved_center[1],
         mirror=True,
         media_shortcuts=bool(getattr(config, "GESTURE_MEDIA_SHORTCUTS", True)),
+        palm_swipe=bool(getattr(config, "GESTURE_PALM_SWIPE", True)),
         voice_trigger=bool(getattr(config, "GESTURE_VOICE_TRIGGER", False)),
         depth_compensation=bool(getattr(config, "GESTURE_DEPTH_COMPENSATION", True)),
         two_hand_zoom=bool(getattr(config, "GESTURE_TWO_HAND_ZOOM", True)),
@@ -2036,6 +2371,7 @@ def apply_live_settings():
                 sensitivity=sens,
                 margin_x=margin,
                 media_shortcuts=bool(getattr(config, "GESTURE_MEDIA_SHORTCUTS", True)),
+                palm_swipe=bool(getattr(config, "GESTURE_PALM_SWIPE", True)),
                 voice_trigger=bool(getattr(config, "GESTURE_VOICE_TRIGGER", False)),
                 depth_compensation=bool(getattr(config, "GESTURE_DEPTH_COMPENSATION", True)),
                 two_hand_zoom=bool(getattr(config, "GESTURE_TWO_HAND_ZOOM", True)),
@@ -2058,8 +2394,16 @@ def _reclaim_memory() -> bool:
         return False
 
 
+def _privacy_stop_reason(presence) -> str:
+    if presence._locked():
+        return "layar terkunci"
+    if presence.in_call():
+        return "sedang ada panggilan"
+    return ""
+
+
 def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
-    global _sm
+    global _sm, _cal2_tl
     stop_ev = stop_ev or _stop_ev
     os.environ.setdefault("GLOG_minloglevel", "3")
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
@@ -2069,24 +2413,29 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
         absl_log.set_verbosity(absl_log.ERROR)
     except Exception:
         pass
-    import cv2
-    import mediapipe as mp
-    from mediapipe.tasks import python as mp_py
-    from mediapipe.tasks.python import vision as mp_vis
-    import presence
-    import screen_agent
-
-    cap = None
-    detector = None
-    pointer = VirtualPointer()
-    snapper = _MagneticSnapper()
+    cap = detector = pointer = presence = None
     stop_reason = ""
     try:
+        import presence
+        import cv2
+        import mediapipe as mp
+        from mediapipe.tasks import python as mp_py
+        from mediapipe.tasks.python import vision as mp_vis
+        import screen_agent
+
+        pointer = VirtualPointer()
+        snapper = _MagneticSnapper()
         model_file = ensure_model()
         if stop_ev.is_set() or my_gen != _gen:
             return
+        stop_reason = _privacy_stop_reason(presence)
+        if stop_reason or stop_ev.is_set() or my_gen != _gen:
+            return
+        last_guard_at = time.monotonic()
         cam_idx = int(getattr(config, "GESTURE_CAMERA_INDEX", 0) or 0)
         cap = _open_camera(cv2, cam_idx)
+        if stop_ev.is_set() or my_gen != _gen:
+            return
         if cap is None:
             with _lock:
                 if my_gen == _gen:
@@ -2122,43 +2471,60 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
             )
         _emit_state()
 
-        last_hand_at = time.time()
-        last_guard_at = 0.0
-        last_touch_at = 0.0
+        last_hand_at = time.monotonic()
+        last_touch_at = -math.inf
+        last_profile_at = -math.inf
         last_pose = "idle"
         last_ts_ms = 0
-        fps_t = time.time()
+        fps_t = last_hand_at
         fps_n = 0
         read_fails = 0
 
         while not stop_ev.is_set() and my_gen == _gen:
-            loop_t0 = time.time()
-            # 1. Periodic privacy/lock/idle guard & background AT-SPI2 snap cache refresh
+            loop_t0 = time.monotonic()
             if loop_t0 - last_guard_at >= 1.0:
                 last_guard_at = loop_t0
-                if presence._locked():
-                    stop_reason = "layar terkunci"
-                    break
-                if presence.in_call():
-                    stop_reason = "sedang ada panggilan"
+                stop_reason = _privacy_stop_reason(presence)
+                if stop_reason or stop_ev.is_set():
                     break
                 idle_mins = int(getattr(config, "GESTURE_IDLE_OFF_MINUTES", 5) or 0)
                 if idle_mins > 0 and (loop_t0 - last_hand_at) >= idle_mins * 60:
                     stop_reason = f"tidak ada tangan selama {idle_mins} menit"
                     break
-                # Refresh active per-app gesture profile at most once per second
+            if loop_t0 - last_profile_at >= 1.0:
+                last_profile_at = loop_t0
                 prev_prof = _state.get("profile")
-                new_prof, _ = _active_app_context(max_age=0.9)
+                new_prof, cur_win_meta = _active_app_context(max_age=0.9)
                 if new_prof != prev_prof:
                     _emit_state()
-                snapper.refresh_async()
+            else:
+                cur_win_meta = dict(_profile_cache)
+
+            if _should_pause_fullscreen(cur_win_meta):
+                with _lock:
+                    rel_acts = sm.update(None, loop_t0, yielded=True)
+                    was_yielded = bool(_state.get("yielded"))
+                    _state["yielded"] = True
+                    _state["pose"] = "yield"
+                for r_act in rel_acts:
+                    pointer.apply(r_act)
+                if not was_yielded or last_pose != "yield":
+                    last_pose = "yield"
+                    _emit_state()
+                stop_ev.wait(0.35)
+                continue
 
             ok, frame = cap.read()
+            if stop_ev.is_set() or my_gen != _gen:
+                break
+            frame_at = time.monotonic()
             if not ok or frame is None:
                 # No frame is also tracking loss. Do not leave the button held
                 # while waiting for the camera to recover or disconnect.
+                if not read_fails:
+                    _clear_preview()
                 with _lock:
-                    release_actions = sm.update(None, loop_t0)
+                    release_actions = sm.update(None, frame_at)
                 for act in release_actions:
                     pointer.apply(act)
                 read_fails += 1
@@ -2175,9 +2541,11 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
             proc_frame, low_light = _enhance_low_light(cv2, frame)
             rgb = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2RGB)
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            ts_ms = max(last_ts_ms + 1, int(time.monotonic() * 1000))
+            ts_ms = max(last_ts_ms + 1, int(frame_at * 1000))
             last_ts_ms = ts_ms
             result = detector.detect_for_video(mp_img, ts_ms)
+            if stop_ev.is_set() or my_gen != _gen:
+                break
 
             all_hands: list[list[tuple[float, float, float]]] = []
             all_labels: list[str] = []
@@ -2195,54 +2563,50 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
             dominant = str(getattr(config, "GESTURE_DOMINANT_HAND", "auto") or "auto")
             pts, hand_lbl, second_pts, second_lbl = pick_primary_hand(all_hands, all_labels, dominant=dominant)
             if pts is not None:
-                last_hand_at = loop_t0
-                if loop_t0 - last_touch_at >= 25.0:
-                    last_touch_at = loop_t0
+                last_hand_at = frame_at
+                if frame_at - last_touch_at >= 25.0:
+                    last_touch_at = frame_at
                     presence.touch("gesture")
 
-            # Auto-Yield to physical mouse/keyboard: step aside cleanly while real peripherals are used
-            yielded = _should_auto_yield(presence, started_at=float(_state.get("started_at") or 0.0))
-            if yielded:
-                if pointer._left_held:
-                    pointer.apply(("left_up",))
-                with _lock:
-                    sm._pinching = False
-                    sm._dragging = False
-                    sm._pinch_cand = 0
-                    sm._frozen_pos = None
-                    sm._reset_transient()
-                    sm.pose = "yield"
-                    cur_pose = "yield"
-                    _state["yielded"] = True
-                actions = []
-            else:
-                with _lock:
-                    sm.low_light = low_light
-                    actions = sm.update(
-                        pts,
-                        loop_t0,
-                        handedness=hand_lbl or "Right",
-                        second_pts=second_pts,
-                        second_handedness=second_lbl,
-                    )
-                    cur_pose = sm.pose
-                    _state["yielded"] = False
-                    _state["hand"] = sm.last_hand_label
+            # Relinquish control before interpreting a pinch, including a drag in progress.
+            yielded = screen_agent.running() or _should_auto_yield(
+                presence, started_at=float(_state.get("started_at") or 0.0)
+            )
+            with _lock:
+                if stop_ev.is_set() or my_gen != _gen:
+                    break
+                sm.low_light = low_light
+                actions = sm.update(
+                    pts,
+                    frame_at,
+                    handedness=hand_lbl or "Right",
+                    second_pts=second_pts,
+                    second_handedness=second_lbl,
+                    yielded=yielded,
+                )
+                cur_pose = sm.pose
+                _state["yielded"] = yielded
+                _state["hand"] = sm.last_hand_label
+                _publish_preview(proc_frame, pts, sm, low_light, second_pts)
 
-            # Yield pointer cleanly while screen_agent is actively clicking on screen (still release drags!)
-            agent_busy = screen_agent.running()
-            snap_ready = (
-                bool(getattr(config, "GESTURE_MAGNETIC_SNAP", True))
-                and sm.cursor_mode == "absolute"
-                and cur_pose in ("aim_lock", "pinch", "click", "double_click", "right_click", "middle_click")
+            snap_enabled = (
+                pts is not None and not yielded and sm.cursor_mode == "absolute"
+                and bool(getattr(config, "GESTURE_MAGNETIC_SNAP", True))
+            )
+            if snap_enabled:
+                snapper.refresh_async()
+            snap_ready = snap_enabled and cur_pose in (
+                "aim_lock", "pinch", "click", "double_click", "right_click", "middle_click"
             )
             snapped_this_frame = False
             for act in actions:
-                if act[0] in ("media_toggle", "workspace_delta", "vertical_swipe", "voice_trigger", "volume_delta"):
+                if stop_ev.is_set() or my_gen != _gen:
+                    break
+                if act[0] in ("media_toggle", "palm_swipe", "workspace_delta", "vertical_swipe", "voice_trigger", "volume_delta"):
                     threading.Thread(target=_run_digidaw_shortcut, args=(act,), daemon=True).start()
                 elif act[0] == "left_up":
                     pointer.apply(act)
-                elif not agent_busy:
+                else:
                     if act[0] == "move_abs" and snap_ready:
                         sx, sy, did = snapper.snap_norm(act[1], act[2])
                         if did:
@@ -2274,42 +2638,32 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                             _state["last_action"] = act_label
                         _emit_state()
 
-            # On-demand HUD/PiP skeleton preview (zero encoding cost when closed)
-            with _preview_lock:
-                want_preview = (loop_t0 - _preview["requested_at"]) <= PREVIEW_TTL_SECONDS
-            if want_preview:
-                with _lock:
-                    jpg = _render_preview(proc_frame, pts, sm, low_light=low_light, second_pts=second_pts)
-                with _preview_lock:
-                    _preview["jpeg"] = jpg
-                    _preview["updated_at"] = loop_t0
-
+            # The HUD also needs FPS / lighting changes while the pose stays still.
             fps_n += 1
-            if loop_t0 - fps_t >= 1.5:
-                fps_val = round(fps_n / max(0.1, loop_t0 - fps_t), 1)
-                fps_n, fps_t = 0, loop_t0
+            sample_due = frame_at - fps_t >= 1.5
+            if cur_pose != last_pose or sample_due:
                 with _lock:
-                    if my_gen == _gen:
+                    if stop_ev.is_set() or my_gen != _gen:
+                        break
+                    changed = cur_pose != last_pose or low_light != _state["low_light"]
+                    if sample_due:
+                        fps_val = round(fps_n / (frame_at - fps_t), 1)
+                        fps_n, fps_t = 0, frame_at
+                        changed = changed or fps_val != _state["fps"]
                         _state["fps"] = fps_val
-                        _state["hand_seen"] = pts is not None
-                        _state["low_light"] = low_light
+                    last_pose = cur_pose
+                    _state.update(pose=cur_pose, hand_seen=pts is not None, low_light=low_light)
+                if changed:
+                    _emit_state()
 
-            if cur_pose != last_pose:
-                last_pose = cur_pose
-                with _lock:
-                    if my_gen == _gen:
-                        _state["pose"] = last_pose
-                        _state["hand_seen"] = pts is not None
-                _emit_state()
-
-            idle_for = loop_t0 - last_hand_at
+            idle_for = frame_at - last_hand_at
             if idle_for < IDLE_DROP_SECONDS:
                 target_fps = TARGET_ACTIVE_FPS
             elif idle_for < DEEP_IDLE_SECONDS:
                 target_fps = TARGET_IDLE_FPS
             else:
                 target_fps = TARGET_DEEP_IDLE_FPS
-            sleep_for = (1.0 / target_fps) - (time.time() - loop_t0)
+            sleep_for = (1.0 / target_fps) - (time.monotonic() - loop_t0)
             if sleep_for > 0.002:
                 stop_ev.wait(sleep_for)
     except Exception as e:
@@ -2319,7 +2673,8 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                 _state["error"] = str(e)[:120]
         stop_reason = f"gangguan kamera ({str(e)[:60]})"
     finally:
-        pointer.close()
+        if pointer is not None:
+            pointer.close()
         if detector is not None:
             try:
                 detector.close()
@@ -2337,10 +2692,10 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
             if my_gen == _gen:
                 is_current = True
                 _sm = None
+                _cal2_tl = None
                 _state.update(active=False, pose="off", fps=0.0, hand_seen=False, low_light=False, hand="", yielded=False)
         if is_current:
-            with _preview_lock:
-                _preview["jpeg"] = b""
+            _clear_preview()
             _emit_state()
             try:
                 import hud_server
@@ -2349,7 +2704,7 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                 pass
             if stop_reason and not stop_ev.is_set():
                 msg = f"Mode gestur dimatikan otomatis karena {stop_reason}, {T}."
-                if presence.is_away() or presence._locked():
+                if presence is None or presence.is_away() or presence._locked():
                     print(f"[gestur] {msg} (senyap saat tidak di tempat)")
                 else:
                     _say(msg)
@@ -2398,10 +2753,12 @@ def start(mode: str = "") -> str:
 
 
 def stop() -> str:
-    global _thread
+    global _cal2_tl
     with _lock:
         was_running = bool(_thread and _thread.is_alive()) or _state["active"]
         _stop_ev.set()
+        _cal2_tl = None
+        _clear_preview()
         _state.update(active=False, pose="off", fps=0.0, hand_seen=False, low_light=False, hand="", yielded=False, error="")
         t = _thread
     _emit_state()
@@ -2439,8 +2796,8 @@ def compute_two_point_calibration(
     """Compute `(center_x, center_y, sensitivity_int)` from two comfortable mirrored hand corners (top-left, bottom-right)."""
     cx = max(0.14, min(0.86, (float(tl[0]) + float(br[0])) * 0.5))
     cy = max(0.14, min(0.88, (float(tl[1]) + float(br[1])) * 0.5))
-    span_x = max(0.12, abs(float(br[0]) - float(tl[0])))
-    span_y = max(0.12, abs(float(br[1]) - float(tl[1])))
+    span_x = max(MIN_CALIBRATION_SPAN, abs(float(br[0]) - float(tl[0])))
+    span_y = max(MIN_CALIBRATION_SPAN, abs(float(br[1]) - float(tl[1])))
     sens_x = (1.0 - 2.0 * max(0.0, min(0.40, float(margin_x)))) / span_x
     sens_y = (1.0 - max(0.0, min(0.40, float(margin_top))) - max(0.0, min(0.40, float(margin_bottom)))) / span_y
     sens_int = max(5, min(40, int(round(((sens_x + sens_y) * 0.5) * 10.0))))
@@ -2450,6 +2807,8 @@ def compute_two_point_calibration(
 def calibrate_corner(step: str) -> dict:
     """Two-point interactive calibration: call with step='tl' (top-left) then step='br' (bottom-right)."""
     global _cal2_tl
+    if step not in ("tl", "br"):
+        return {"ok": False, "message": "Titik kalibrasi tidak dikenal."}
     with _lock:
         if _sm is None or not is_active():
             return {"ok": False, "message": f"Nyalakan mode gestur dulu untuk kalibrasi 2-titik, {T}."}
@@ -2465,22 +2824,24 @@ def calibrate_corner(step: str) -> dict:
                 "step": "tl",
                 "message": "Titik Kiri-Atas terekam! Arahkan tangan ke Kanan-Bawah lalu klik tombol kalibrasi lagi.",
             }
-        if step == "br":
-            if _cal2_tl is None:
-                return {"ok": False, "message": "Rekam titik Kiri-Atas terlebih dahulu."}
-            cx, cy, sens_int = compute_two_point_calibration(
-                _cal2_tl,
-                (mx, my),
-                margin_x=_sm.margin_x,
-                margin_top=_sm.margin_top,
-                margin_bottom=_sm.margin_bottom,
-            )
-            _cal2_tl = None
-            _saved_center[:] = [cx, cy]
-            _sm.configure(center_x=cx, center_y=cy, sensitivity=sens_int / 10.0)
-            _sm._fx.reset()
-            _sm._fy.reset()
-            _sm._last_sent_abs = None
+        if _cal2_tl is None:
+            return {"ok": False, "message": "Rekam titik Kiri-Atas terlebih dahulu."}
+        # Reject reversed or nearly identical corners before they can force maximum gain.
+        if min(mx - _cal2_tl[0], my - _cal2_tl[1]) < MIN_CALIBRATION_SPAN:
+            return {"ok": False, "message": "Geser tangan lebih jauh ke kanan bawah lalu rekam titik kedua lagi."}
+        cx, cy, sens_int = compute_two_point_calibration(
+            _cal2_tl,
+            (mx, my),
+            margin_x=_sm.margin_x,
+            margin_top=_sm.margin_top,
+            margin_bottom=_sm.margin_bottom,
+        )
+        _cal2_tl = None
+        _saved_center[:] = [cx, cy]
+        _sm.configure(center_x=cx, center_y=cy, sensitivity=sens_int / 10.0)
+        _sm._fx.reset()
+        _sm._fy.reset()
+        _sm._last_sent_abs = None
     gesture_sensitivity(level=sens_int)
     return {
         "ok": True,
@@ -2493,8 +2854,10 @@ def calibrate_corner(step: str) -> dict:
 
 def calibrate(reset: bool = False) -> str:
     """Recenter the gesture active box to your current hand position (or reset to default center)."""
+    global _cal2_tl
     with _lock:
         if reset:
+            _cal2_tl = None
             _saved_center[:] = [0.50, 0.45]
             if _sm is not None:
                 _sm.reset_calibration()
@@ -2504,6 +2867,7 @@ def calibrate(reset: bool = False) -> str:
         pos = _sm.calibrate_center()
         if pos is None:
             return f"Arahkan tangan di depan kamera dulu lalu bilang kalibrasi gestur lagi, {T}."
+        _cal2_tl = None
         _saved_center[:] = [pos[0], pos[1]]
     return f"Pusat kotak gestur sudah disesuaikan ke posisi tangan Anda sekarang, {T}."
 

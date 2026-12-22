@@ -23,6 +23,10 @@ def _setup():
     if _ready:
         return
     test_router.setup_module()
+    # The ambiguous "git ha" in the reference set assumes GitHub is a frequent destination.
+    # Freeze this input just like the fake apps and windows above.
+    import habits
+    habits.favourites = lambda kind, n=8: ["github"] if kind == "web" and n else []
     smarthome.has_lamps = lambda: True
     smarthome.changed_by_user_since = lambda t, name="": False
     _ready = True

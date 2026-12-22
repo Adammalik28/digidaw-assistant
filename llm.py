@@ -23,6 +23,7 @@ import threading
 from collections import deque
 
 import config
+from digidaw import performance
 import metrics
 
 logging.getLogger("google").setLevel(logging.ERROR)
@@ -113,12 +114,18 @@ class _CountedModels:
     def __init__(self, models):
         self._models = models
 
+    def embed_content(self, *args, **kwargs):
+        performance.used("Gemini Embeddings")
+        return self._models.embed_content(*args, **kwargs)
+
     def generate_content(self, *args, **kwargs):
+        performance.used("Gemini")
         response = self._models.generate_content(*args, **kwargs)
         note_tokens(kwargs.get("model", ""), getattr(response, "usage_metadata", None))
         return response
 
     def generate_content_stream(self, *args, **kwargs):
+        performance.used("Gemini")
         usage = None
         try:
             for chunk in self._models.generate_content_stream(*args, **kwargs):

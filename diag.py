@@ -217,6 +217,25 @@ def resolve(key_or_subsystem: str, *, healed: bool = False, note: str = "") -> i
     return changed
 
 
+def resolve_by_id(incident_id: str, *, note: str = "Ditandai selesai oleh pengguna") -> bool:
+    """Resolve one specific incident by its short id."""
+    iid = (incident_id or "").strip()
+    if not iid:
+        return False
+    now = time.time()
+    with _lock:
+        _ensure_loaded_locked()
+        for item in _incidents:
+            if item.get("id") == iid and not item.get("resolved"):
+                item["resolved"] = True
+                item["resolved_at"] = now
+                if note:
+                    item["detail"] = note[:300]
+                _save_soon_locked()
+                return True
+    return False
+
+
 def clear_resolved() -> int:
     """Remove resolved incidents from memory and disk."""
     with _lock:

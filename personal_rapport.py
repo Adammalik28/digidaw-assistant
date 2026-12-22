@@ -70,7 +70,7 @@ def handle_emotion(text: str) -> str:
             f"Oke, nggak apa-apa, {T}. Istirahat sebentar aja kalau sempat ya.",
             f"Baik, aku biarkan dulu. Pelan-pelan saja ngerjainnya ya, {T}.",
         ])
-        safety.guard("suasana santai & musik relaksasi", _relax_fatigue, always=True, asking=asking, on_cancel=decline)
+        safety.guard("suasana santai & musik relaksasi", _relax_fatigue, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         return persona.speak(safety.question())
 
     # 2. HEADACHE / PUSING
@@ -101,7 +101,7 @@ def handle_emotion(text: str) -> str:
             f"Baik, aku biarkan dulu, {T}. Jangan lupa jauhkan mata dari layar sebentar ya.",
             f"Oke, nggak usah diubah dulu. Kurangi cahaya layarnya kalau masih terasa berat ya, {T}.",
         ])
-        safety.guard("suasana hening untuk istirahat pusing", _relax_headache, always=True, asking=asking, on_cancel=decline)
+        safety.guard("suasana hening untuk istirahat pusing", _relax_headache, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         return persona.speak(safety.question())
 
     # 3. STRESS / TERTEKAN / BEBAN
@@ -128,7 +128,7 @@ def handle_emotion(text: str) -> str:
             f"Oke, nggak apa-apa, {T}. Tarik napas sebentar ya, nggak usah buru-buru.",
             f"Baik, nggak aku ubah dulu. Pelan-pelan saja satu per satu ya, {T}.",
         ])
-        safety.guard("musik relaksasi anti stres", _relax_stress, always=True, asking=asking, on_cancel=decline)
+        safety.guard("musik relaksasi anti stres", _relax_stress, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         return persona.speak(safety.question())
 
     # 4. SADNESS / GALAU / BAD MOOD / KECEWA
@@ -149,7 +149,7 @@ def handle_emotion(text: str) -> str:
             f"Nggak apa-apa, aku tetap di sini kalau butuh teman ngobrol, {T}.",
             f"Baik, aku temani diam-diam saja di sini ya, {T}.",
         ])
-        safety.guard("musik penenang suasana hati", _comfort_sadness, always=True, asking=asking, on_cancel=decline)
+        safety.guard("musik penenang suasana hati", _comfort_sadness, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         return persona.speak(safety.question())
 
     # 5. BOREDOM / GABUT / JENUH
@@ -198,7 +198,7 @@ def handle_emotion(text: str) -> str:
             f"Oke, nggak apa-apa, {T}. Istirahatkan mata dari layar dulu saja ya, aku tetap di sini kalau butuh sesuatu.",
             f"Baik, aku biarkan seperti sekarang, {T}. Rebahan santai saja dulu, nanti kantuknya datang pelan-pelan.",
         ])
-        safety.guard("suasana tenang pengantar tidur", _calm_insomnia, always=True, asking=asking, on_cancel=decline)
+        safety.guard("suasana tenang pengantar tidur", _calm_insomnia, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         return persona.speak(safety.question())
 
     # 8. SLEEPINESS ("ngantuk banget", "mata berat")
@@ -255,7 +255,8 @@ def handle_emotion(text: str) -> str:
 # ───────────────────────────── 2. NOTE DEADLINE & CONTEXT TRACKER ─────────────────────────────
 
 def _notes_dir() -> Path:
-    return Path(config.NOTES_DIR).expanduser()
+    import system_control
+    return system_control._notes_dir()
 
 
 def extract_note_deadlines() -> list[dict]:
@@ -313,7 +314,7 @@ def check_deadlines() -> str:
     deadlines = extract_note_deadlines()
 
     if not deadlines:
-        return persona.speak(f"Setelah saya periksa seluruh catatan di {config.NOTES_DIR}, tidak ada catatan deadline tugas yang tertulis, {T}.")
+        return persona.speak(f"Saya tidak menemukan tenggat tugas di catatan Anda, {T}.")
 
     today_items = [d for d in deadlines if d["days_left"] == 0]
     soon_items = [d for d in deadlines if 1 <= d["days_left"] <= 3]
@@ -345,7 +346,7 @@ def check_deadlines() -> str:
             f"Oke, pengelola catatannya belum aku buka dulu, {T}.",
             f"Baik, nanti bisa bilang lagi kalau mau dibuka ya, {T}.",
         ])
-        safety.guard("buka pengelola catatan", _open_notes_act, always=True, asking=asking, on_cancel=decline)
+        safety.guard("buka pengelola catatan", _open_notes_act, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         return persona.speak(safety.question())
 
     return persona.speak(" ".join(parts))

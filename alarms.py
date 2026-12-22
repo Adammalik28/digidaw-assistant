@@ -25,6 +25,7 @@ import storage
 import events
 import oscompat
 import linux_desktop as ld
+from text_preprocessor import NUMBER_WORDS_PATTERN as _NUM_WORDS, parse_number as _number
 
 T = config.USER_TITLE
 ANNOUNCE = None          # set by main (core.announce)
@@ -39,6 +40,7 @@ DAY_ALIASES = {"jum'at": "jumat", "jumaat": "jumat", "ahad": "minggu"}
 
 _items: list[dict] = []          # {id, kind, label, due (ts), repeat: [weekday ints] | None, time "HH:MM"}
 _lock = threading.RLock()
+_ring_lock = threading.Lock()
 _ringing: dict | None = None
 _stop_ring = threading.Event()
 
@@ -223,64 +225,70 @@ def _say(text: str, level: str = "reminder"):
 def _ring(item: dict, text: str):
     """Speak, then ring until stopped / snoozed / ALARM_RING_SECONDS."""
     global _ringing
-    _stop_ring.set()                       # another alarm was ringing: it gives way
-    time.sleep(0.2)
-    _stop_ring.clear()
-    _ringing = item
-    custom = alarm_sounds.custom_file(item["kind"])
-    info = {"ringing": True, "id": item["id"], "kind": item["kind"], "label": item["label"], "text": text,
-            "time": item.get("time"), "sound": alarm_sounds.sound_name(item["kind"]), "snooze": config.ALARM_SNOOZE_MINUTES,
-            "test": bool(item.get("test"))}
-    events.state["alarm"] = info
-    events.emit("alarm", **info)
+    _stop_ring.set()                       # another alarm was ringing: it gives way and restores volume first
+    acquired = _ring_lock.acquire(timeout=5.0)
     try:
-        import hud_server
-        if config.ALARM_SHOW_HUD:
-            hud_server.open_window()        # so the STOP / TUNDA buttons are right there
-    except Exception as e:
-        diag.warn_once("alarm.hud", "HUD tidak bisa dibuka saat alarm berbunyi", e)
-    try:
-        import home_auto
-        if not item.get("test"):
-            home_auto.on_alarm(item["kind"])    # the lamp: a sunrise for an alarm, a blink for a timer / reminder
-    except Exception as e:
-        diag.warn_once("alarm.lamp", "lampu tidak ikut menyala saat alarm", e)
-    ld.dispatch("dpms", "on") if shutil.which("hyprctl") else None   # "mode tidur" turned it off
-    restore = _loud_enough()
-    if not item.get("test"):             # (a test is announced by whoever asked for it)
-        _say(text)
-    seconds = config.ALARM_RING_SECONDS if item["kind"] == "alarm" else min(config.ALARM_RING_SECONDS, 20)
-    if item.get("test"):
-        seconds = min(seconds, TEST_SECONDS)
-    info = {**info, "until": time.time() + seconds}      # (counted from here: the voice took a moment)
-    if _ringing is item:
+        _stop_ring.clear()
+        _ringing = item
+        custom = alarm_sounds.custom_file(item["kind"])
+        info = {"ringing": True, "id": item["id"], "kind": item["kind"], "label": item["label"], "text": text,
+                "time": item.get("time"), "sound": alarm_sounds.sound_name(item["kind"]), "snooze": config.ALARM_SNOOZE_MINUTES,
+                "test": bool(item.get("test"))}
         events.state["alarm"] = info
         events.emit("alarm", **info)
-    try:
-        import media
-        media.duck()
-    except Exception:
-        media = None
-    rising = _rise(item)
-    looping = ld.LoopingSound(custom or ld.sound_for(item["kind"]), fallback=ld.sound_for(item["kind"]))
-    _stop_ring.wait(seconds)
-    looping.stop()
-    if rising:
-        rising.join(timeout=2)
-        _set_volume_quietly(rising.full)
-    if media:
-        media.unduck()
-    if restore:
         try:
-            ld.set_volume(restore[0])
-            if restore[1]:
-                ld.set_mute(True)
+            import hud_server
+            if config.ALARM_SHOW_HUD:
+                hud_server.open_window()        # so the STOP / TUNDA buttons are right there
+        except Exception as e:
+            diag.warn_once("alarm.hud", "HUD tidak bisa dibuka saat alarm berbunyi", e)
+        try:
+            import home_auto
+            if not item.get("test"):
+                home_auto.on_alarm(item["kind"])    # the lamp: a sunrise for an alarm, a blink for a timer / reminder
+        except Exception as e:
+            diag.warn_once("alarm.lamp", "lampu tidak ikut menyala saat alarm", e)
+        ld.dispatch("dpms", "on") if shutil.which("hyprctl") else None   # "mode tidur" turned it off
+        restore = _loud_enough()
+        if not item.get("test"):             # (a test is announced by whoever asked for it)
+            _say(text)
+        seconds = config.ALARM_RING_SECONDS if item["kind"] == "alarm" else min(config.ALARM_RING_SECONDS, 20)
+        if item.get("test"):
+            seconds = min(seconds, TEST_SECONDS)
+        info = {**info, "until": time.time() + seconds}      # (counted from here: the voice took a moment)
+        if _ringing is item:
+            events.state["alarm"] = info
+            events.emit("alarm", **info)
+        try:
+            import media
+            media.duck()
         except Exception:
-            pass
-    if _ringing is item:
-        _ringing = None
-        events.state["alarm"] = {"ringing": False}
-        events.emit("alarm", ringing=False, id=item["id"])
+            media = None
+        rising = _rise(item)
+        if not rising and bool(getattr(config, "ALARM_FULL_VOLUME", True)):
+            _set_volume_quietly(100)
+        looping = ld.LoopingSound(custom or ld.sound_for(item["kind"]), fallback=ld.sound_for(item["kind"]))
+        _stop_ring.wait(seconds)
+        looping.stop()
+        if rising:
+            rising.join(timeout=2)
+            _set_volume_quietly(rising.full)
+        if media:
+            media.unduck()
+        if restore:
+            try:
+                ld.set_volume(restore[0])
+                if restore[1]:
+                    ld.set_mute(True)
+            except Exception:
+                pass
+        if _ringing is item:
+            _ringing = None
+            events.state["alarm"] = {"ringing": False}
+            events.emit("alarm", ringing=False, id=item["id"])
+    finally:
+        if acquired:
+            _ring_lock.release()
 
 
 def _set_volume_quietly(level: int):
@@ -340,13 +348,35 @@ def next_ring(within_hours: float = 24, kinds: tuple = ("alarm", "reminder", "ti
     return min(due, key=lambda i: i["due"]) if due else None
 
 
+def set_alarm_full_volume(enabled: bool = True) -> str:
+    """Toggle whether alarm sound always forces 100% full volume (enabled=True) or follows the active laptop volume (enabled=False)."""
+    import settings
+    flag = bool(enabled)
+    settings.save({"ALARM_FULL_VOLUME": flag})
+    events.emit("settings", changed=["ALARM_FULL_VOLUME"])
+    if flag:
+        return f"Volume alarm diatur selalu 100 persen penuh dan akan mengembalikan volume semula setelah selesai, {T}."
+    return f"Volume alarm sekarang mengikuti volume laptop yang sedang digunakan, {T}."
+
+
 def _loud_enough():
-    """The alarm must be heard even after "mode tidur" turned the volume down to 10 or muted it: raised to
-    config.ALARM_MIN_VOLUME while it rings. Returns the volume to go back to afterwards (None = untouched)."""
+    """When ALARM_FULL_VOLUME is True: force speaker output to 100% (unmuted), independent of active volume.
+    When ALARM_FULL_VOLUME is False: follow the active laptop volume as-is (only unmuting to ALARM_MIN_VOLUME if muted/0% and ALARM_MIN_VOLUME > 0).
+    Returns the previous (volume, muted) tuple to restore afterwards (None = untouched)."""
+    full_mode = bool(getattr(config, "ALARM_FULL_VOLUME", True))
     try:
         current = ld.get_volume()
-        if current and (current[1] or current[0] < config.ALARM_MIN_VOLUME):
-            ld.set_volume(max(current[0], config.ALARM_MIN_VOLUME))
+        if full_mode:
+            if current is None:
+                ld.set_volume(100)
+                return None
+            if current[1] or current[0] != 100:
+                ld.set_volume(100)
+                return current
+            return None
+        floor = max(0, min(100, int(getattr(config, "ALARM_MIN_VOLUME", 60))))
+        if current and floor > 0 and (current[1] or current[0] == 0):
+            ld.set_volume(floor)
             return current
     except Exception as e:
         diag.warn_once("alarm.volume", "volume alarm tidak bisa dinaikkan", e)
@@ -409,26 +439,7 @@ def snapshot() -> list[dict]:
 
 # ───────────────────────────── natural language (Indonesian) ─────────────────────────────
 
-_UNITS = {"nol": 0, "satu": 1, "se": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5, "enam": 6, "tujuh": 7,
-          "delapan": 8, "sembilan": 9, "sepuluh": 10, "sebelas": 11}
-_NUM_WORDS = r"(?:(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan) puluh(?: (?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan))?|" \
-             r"(?:dua|tiga|empat|lima|enam|tujuh|delapan|sembilan) belas|sepuluh|sebelas|nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)"
 _NUM = rf"(?:\d+(?:[.,]\d+)?|{_NUM_WORDS})"
-
-
-def _number(text: str) -> float:
-    text = text.strip().lower().replace(",", ".")
-    try:
-        return float(text)
-    except ValueError:
-        pass
-    m = re.fullmatch(r"(\w+) puluh(?: (\w+))?", text)
-    if m:
-        return _UNITS.get(m.group(1), 0) * 10 + _UNITS.get(m.group(2) or "nol", 0)
-    m = re.fullmatch(r"(\w+) belas", text)
-    if m:
-        return 10 + _UNITS.get(m.group(1), 0)
-    return _UNITS.get(text, 0)
 
 
 def parse_duration(text: str) -> float | None:
@@ -971,4 +982,4 @@ def snooze_alarm(minutes: float = 5) -> str:
     return f"Alarm ditunda {minutes:g} menit, berbunyi lagi pukul {due:%H.%M}, {T}."
 
 
-AI_TOOLS = [alarm_sounds.song_as_alarm, extend_timer, undo_last_alarm, set_timer, set_alarm, set_reminder_at, list_timers, cancel_timers, stop_alarm, snooze_alarm, test_alarm, sound_settings]
+AI_TOOLS = [alarm_sounds.song_as_alarm, extend_timer, undo_last_alarm, set_timer, set_alarm, set_reminder_at, list_timers, cancel_timers, stop_alarm, snooze_alarm, test_alarm, sound_settings, set_alarm_full_volume]

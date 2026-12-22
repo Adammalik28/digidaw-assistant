@@ -44,7 +44,7 @@
   .logo { position: relative; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--state); display: grid; place-items: center; transition: border-color 0.3s; }
   .logo::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--state); box-shadow: 0 0 12px var(--state); transition: background 0.3s; }
   .brand-name { font: 700 19px/1 var(--tech); letter-spacing: 0.1em; }
-  .brand-sub { font-size: 11.5px; color: var(--text-3); margin-top: 3px; }
+  .brand-sub { font-size: 11.5px; color: var(--text-3); margin-top: 3px; max-width: 170px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .status-strip { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 12px; color: var(--text-3); }
   .status-strip > span, .ai-ind { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); color: var(--text-3); white-space: nowrap; font-size: 12px; }
   .status-strip b { color: var(--text); font-weight: 600; }
@@ -192,6 +192,10 @@
   .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
   .icon-btn svg { width: 20px; height: 20px; }
   .icon-btn.live { background: var(--good); color: #05261a; }
+  .icon-btn.muted { color: var(--warm); background: color-mix(in srgb, var(--warm) 12%, var(--surface)); }
+  .icon-btn.muted:hover { background: color-mix(in srgb, var(--warm) 22%, var(--surface)); }
+  #micBtn:not(.muted) .slash { display: none; }
+  #modeText.warn, .state-hint.warn { color: var(--warm); }
   .icon-btn.send { background: var(--accent); color: var(--accent-ink); }
   #stopBtn { display: none; color: var(--warm); }
   body.state-speaking #stopBtn { display: grid; }
@@ -200,6 +204,7 @@
   .deck-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 9px; }
   .deck-head .tab .n.bad { color: var(--bad); } .deck-head .tab .n.good { color: var(--good); } .deck-head .tab .n.warn { color: var(--warm); }
   .deck-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .deck-head .tabs { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
   .deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; }
   .ai-card { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 1px 10px; align-content: start; min-width: 0; padding: 9px 10px 10px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; transition: border-color 0.15s, background 0.15s; }
   button.ai-card { cursor: pointer; }
@@ -270,6 +275,8 @@
   /* a small window or screen: the cards in one line each, so the reactor keeps its room (set by deckFit) */
   .ai-deck.compact { padding: 8px 10px 10px; }
   .ai-deck.compact .deck-head { margin-bottom: 7px; }
+  .ai-deck.compact #aiUpdated { display: none; }
+  .ai-deck.compact .tab { padding-inline: 7px; }
   .ai-deck.compact .deck-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
   .ai-deck.compact .ai-card { grid-template-columns: 26px minmax(0, 1fr); gap: 0 8px; padding: 6px 8px; border-radius: 10px; }
   .ai-deck.compact .ai-ico { width: 26px; height: 26px; border-radius: 8px; }
@@ -569,7 +576,11 @@
   }
   @media (max-width: 980px) { .status-strip { display: none; } }
   @media (max-width: 720px) { .main { grid-template-columns: minmax(0, 1fr); } .clock #date { display: none; } }
-  @media (max-height: 760px) and (min-width: 1241px) { .reactor-stage { height: min(40vh, 340px); } .state-hint { display: none; } }
+  @media (max-height: 760px) and (min-width: 1241px) {
+    .reactor-stage { height: min(36vh, 300px); min-height: 0; }
+    .state-hint { font-size: 12px; margin-top: 2px; }
+    .transcript { min-height: 42px; margin-top: 5px; }
+  }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition: none !important; } .hud-ring { animation: none !important; } }
   .gesture-preview { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 344px; background: var(--panel-strong); border: 1px solid var(--cyan); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); overflow: hidden; }
   .gesture-preview[hidden] { display: none; }
@@ -586,15 +597,16 @@
   <header class="topbar">
     <div class="brand">
       <div class="logo" aria-hidden="true"></div>
-      <div><div class="brand-name">DIGIDAW</div><div class="brand-sub">Asisten pribadi Tuan</div></div>
+      <div><div class="brand-name">DIGIDAW</div><div class="brand-sub" id="brandSubtitle">Asisten pribadi</div></div>
     </div>
     <div class="status-strip">
       <span><span class="dot" id="connDot"></span><b id="connText">MENGHUBUNGKAN</b></span>
-      <span>Mode <b id="modeText">—</b></span>
+      <span>Mode <b id="modeText" aria-live="polite">—</b></span>
       <span title="Tombol bicara">Bicara <b id="hotkey">CTRL+ALT+D</b></span>
       <button class="ai-ind" id="aiInd" type="button" title="Status AI, klik untuk memeriksa ulang"><span class="dot check" id="aiDot"></span>Gemini <b id="aiText">—</b></button>
       <span class="ai-ind" id="localInd" title="Otak lokal (Ollama): menjawab pertanyaan ringan dan perintah dasar"><span class="dot check" id="localDot"></span>Qwen <b id="localText">—</b></span>
       <span class="badge" id="dictBadge">MODE DIKTE AKTIF</span>
+      <span class="badge" id="silentBadge" title="Mode Tanpa Suara: tidak berbicara &amp; eksekusi langsung tanpa konfirmasi">TANPA SUARA</span>
       <span class="badge" id="briefBadge">BRIEF PROJECT</span>
       <button class="badge" id="gestureBadge" type="button" style="cursor:pointer;border:1px solid var(--cyan)" title="Klik untuk lihat/tutup pratinjau kamera gestur">GESTUR AKTIF</button>
       <span class="badge" id="updateBadge"></span>
@@ -605,6 +617,9 @@
       </button>
       <button class="top-btn" id="kbdBtn" title="Pengaturan Lampu RGB Keyboard (4 Zona &amp; Efek)" aria-label="Pengaturan Lampu Keyboard">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+      </button>
+      <button class="top-btn" id="silentBtn" title="Mode Tanpa Suara (tidak berbicara &amp; eksekusi langsung tanpa konfirmasi)" aria-label="Mode Tanpa Suara">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="silentIcon"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
       </button>
       <button class="top-btn" id="pauseBtn" title="Jeda pendengaran (Digidaw berhenti mendengarkan)" aria-label="Jeda pendengaran">
         <svg viewBox="0 0 24 24" fill="currentColor" id="pauseIcon"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
@@ -712,7 +727,7 @@
           <svg class="hud-ring" viewBox="0 0 400 400" aria-hidden="true"><circle class="thin" cx="200" cy="200" r="198"/><circle class="thin" cx="200" cy="200" r="172"/></svg>
           <svg class="hud-ring" data-spin="40" viewBox="0 0 400 400" aria-hidden="true">
             <defs><path id="ringPath" d="M200,200 m-181,0 a181,181 0 1,1 362,0 a181,181 0 1,1 -362,0"/></defs>
-            <text><textPath href="#ringPath">DIGIDAW · ASISTEN PRIBADI · SUARA AKTIF · SEMUA SISTEM NORMAL · DIGIDAW · ASISTEN PRIBADI · SUARA AKTIF · SEMUA SISTEM NORMAL ·</textPath></text></svg>
+            <text><textPath href="#ringPath" id="ringText">DIGIDAW · ASISTEN PRIBADI · DIGIDAW · ASISTEN PRIBADI ·</textPath></text></svg>
           <svg class="hud-ring" data-spin="-26" viewBox="0 0 400 400" aria-hidden="true"><circle class="dash" cx="200" cy="200" r="191"/></svg>
           <svg class="hud-ring" data-spin="9" viewBox="0 0 400 400" aria-hidden="true"><path class="arcs" d="M200,2 A198,198 0 0,1 340,60 M398,200 A198,198 0 0,1 340,340 M200,398 A198,198 0 0,1 60,340 M2,200 A198,198 0 0,1 60,60"/></svg>
         </div>
@@ -721,12 +736,12 @@
         <div class="state-hint" id="stateHint">Ucapkan "Digidaw" atau ketik perintah di bawah</div>
         <div class="transcript">
           <div class="you-line" id="youLine">&nbsp;</div>
-          <div class="digidaw-line" id="digidawLine">Semua sistem online.</div>
+          <div class="digidaw-line" id="digidawLine">Menunggu sambungan ke Digidaw…</div>
         </div>
       </div>
       <form class="command-bar" id="cmdForm" autocomplete="off">
-        <button type="button" class="icon-btn" id="micBtn" title="Bicara sekarang">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <button type="button" class="icon-btn" id="micBtn" title="Bicara sekarang" aria-label="Bicara sekarang" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M3 3l18 18" stroke-width="2.6"/></svg>
         </button>
         <input id="cmdInput" maxlength="2000" aria-label="Perintah untuk Digidaw (tekan / untuk fokus)">
         <button type="button" class="icon-btn" id="stopBtn" title="Hentikan suara (Esc)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
@@ -849,7 +864,7 @@
     <button type="button" id="gesturePipBtn" title="Tampilkan jendela kecil melayang di pojok semua ruang kerja">PiP Pojok</button>
     <button type="button" id="gestureStopBtn" title="Matikan kamera gestur">Matikan</button>
   </div>
-  <div class="gesture-preview-foot">Tangan rileks/telunjuk: gerak · Cubit: klik · Cubit 2x: klik dua kali · Tahan cubit: drag · Tengah+jempol: klik kanan · 2 jari: scroll · Peace 0.7d: play/pause · 3 jari: workspace · Shaka: volume · Kepal/5 jari: istirahat</div>
+  <div class="gesture-preview-foot">Geser telapak terbuka ke kanan atau kiri untuk pindah workspace. Telapak diam atau kepalan menjeda kursor.<br>Telunjuk → gerak · Cubit → klik · Cubit 2× → klik dua kali · Tahan cubit → seret · Tengah + jempol → klik kanan · 2 jari → gulir · Peace → putar/jeda · 3 jari → sesuai profil · Shaka → volume</div>
 </div>
 
 <script>
@@ -866,6 +881,7 @@
     paused:    { label: "DIJEDA", hint: 'Tidak mendengarkan — ucapkan "Digidaw, aktif", tekan Esc / Ctrl+Alt+D, atau ▶ di atas' },
   };
   let paused = false;
+  let silentMode = false;
   let setupNeeded = false, setupBannerDismissed = false;
   let escToTalk = "off", lastEsc = 0;
   function renderUpdate(u) {
@@ -881,6 +897,25 @@
     b.setAttribute("aria-label", b.title);
     $("pauseIcon").innerHTML = on ? '<path d="M7 5v14l12-7z"/>' : '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>';
   }
+  function renderSilentMode(on) {
+    silentMode = !!on;
+    const b = $("silentBtn");
+    if (b) {
+      b.classList.toggle("on", silentMode);
+      b.title = silentMode
+        ? "Mode Tanpa Suara AKTIF (klik untuk kembali bersuara & meminta konfirmasi)"
+        : "Mode Tanpa Suara (tidak berbicara & eksekusi langsung tanpa konfirmasi)";
+      b.setAttribute("aria-label", b.title);
+    }
+    const ico = $("silentIcon");
+    if (ico) {
+      ico.innerHTML = silentMode
+        ? '<path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+        : '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+    }
+    const badge = $("silentBadge");
+    if (badge) badge.classList.toggle("show", silentMode);
+  }
   const GESTURE_POSE_ID = {
     point: "MENUNJUK",
     aim_lock: "KUNCI BIDIK",
@@ -888,10 +923,15 @@
     click: "KLIK KIRI",
     double_click: "KLIK 2X",
     right_click: "KLIK KANAN",
+    middle_click: "KLIK TENGAH",
+    yield: "JEDA OTOMATIS",
+    zoom: "ZOOM 2 TANGAN",
+    voice: "PANGGIL SUARA",
     drag: "SERET",
     scroll: "SCROLL",
     peace: "PLAY/PAUSE",
-    swipe: "WORKSPACE",
+    swipe: "GESER 3 JARI",
+    palm_swipe: "GESER TELAPAK",
     volume: "VOLUME",
     pause: "JEDA",
     idle: "CARI TANGAN",
@@ -914,6 +954,7 @@
     box.hidden = false;
     const tick = () => {
       if (!gesturePreviewOpen || !gestureActive) return stopGesturePreview();
+      if (document.hidden) return;
       img.src = `/api/gesture/preview?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`;
     };
     tick();
@@ -951,6 +992,7 @@
     }
   }
   let voiceEnabled = false;
+  let textMode = false, voiceInput = {};
   let userTitle = "Sir";
 
   // ── clock ──
@@ -967,18 +1009,24 @@
   // ── API ──
   async function post(path, body) {
     try {
-      await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify(body) });
-    } catch (e) { toast("Tidak bisa menghubungi DIGIDAW", "warning"); }
+      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify(body) });
+      if (response.ok) return true;
+      toast(response.status === 403 ? "Sesi HUD kedaluwarsa. Muat ulang halaman." : "Digidaw belum bisa menerima permintaan ini.", "warning");
+    } catch (e) { toast("Tidak bisa menghubungi Digidaw.", "warning"); }
+    return false;
   }
   const sendCommand = (text) => post("/api/command", { text });
   const sendAction = (action) => post("/api/action", { action });
 
-  $("cmdForm").addEventListener("submit", (e) => {
+  $("cmdForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const text = $("cmdInput").value.trim();
-    if (!text) return;
-    sendCommand(text);
-    $("cmdInput").value = "";
+    const input = $("cmdInput"), send = e.currentTarget.querySelector(".send");
+    const draft = input.value;
+    if (!draft.trim() || send.disabled) return;
+    send.disabled = true;
+    try {
+      if (await sendCommand(draft.trim()) && input.value === draft) input.value = "";
+    } finally { send.disabled = false; }
   });
   $("micBtn").addEventListener("click", () => sendAction("talk"));
   $("stopBtn").addEventListener("click", () => sendAction("stop_speaking"));
@@ -1047,14 +1095,42 @@
     reactor.state = s;
     motion.idleSince = performance.now();         // any change of state: lively again, calm 30 s after it goes idle
     updateCalm();
-    $("stateLabel").textContent = STATES[s].label;
-    $("stateHint").textContent = s === "idle" && !voiceEnabled ? "Mode teks: ketik perintah di bawah"
-      : s === "listening" && listenKind === "conversation" ? "Silakan lanjut bicara — tanpa perlu memanggil Digidaw"
+    renderVoiceInput();
+    if (s !== "listening") { $("listenBar").classList.remove("on"); listenKind = ""; }
+    if (s === "listening") reactor.ripple();
+  }
+
+  function renderVoiceInput() {
+    const s = reactor.state, mic = $("micBtn"), mode = $("modeText");
+    const { muted, volume, recognition } = voiceInput;
+    const unavailable = recognition === "unavailable";
+    const blocked = !voiceEnabled || unavailable || volume === 0;
+    const label = !voiceEnabled ? "TEKS" : unavailable ? "SUARA TERPUTUS" : volume === 0 ? "MIKROFON 0%"
+      : muted ? "MIKROFON BISU" : recognition === "local" ? "SUARA LOKAL"
+      : recognition === "manual" ? "TEKAN & BICARA" : "SUARA + TEKS";
+    const warning = voiceEnabled && (blocked || muted || recognition === "manual");
+    mode.textContent = label;
+    mode.classList.toggle("warn", warning);
+    $("ringText").textContent = ("DIGIDAW · ASISTEN PRIBADI · " + label + " · ").repeat(3);
+    mic.disabled = blocked;
+    mic.classList.toggle("muted", voiceEnabled && (muted || volume === 0));
+    mic.classList.toggle("live", s === "listening" && !blocked && !muted);
+    const help = !voiceEnabled ? (textMode ? "Mode teks aktif. Ketik perintah di bawah." : "Mikrofon tidak terdeteksi. Ketik perintah di bawah.")
+      : unavailable ? "Pengenalan suara terputus. Ketik perintah di bawah."
+      : volume === 0 ? 'Volume mikrofon 0%. Ketik “volume mikrofon 80 persen” untuk menaikkannya.'
+      : muted ? "Tekan tombol mikrofon untuk mengaktifkannya dan bicara."
+      : recognition === "manual" ? "Panggilan suara belum siap. Tekan tombol mikrofon atau ketik perintah."
+      : recognition === "local" ? "Whisper aktif di laptop. Ucapkan perintah dasar atau ketik di bawah."
+      : "";
+    mic.title = blocked ? help : muted ? "Aktifkan mikrofon dan bicara" : "Bicara sekarang";
+    mic.setAttribute("aria-label", mic.title);
+    const showHelp = (s === "idle" || (s === "paused" && (blocked || warning)) || (s === "listening" && (blocked || muted))) && !!help;
+    $("stateLabel").textContent = showHelp && s !== "paused" && warning ? label : STATES[s].label;
+    $("stateHint").classList.toggle("warn", showHelp && warning);
+    $("stateHint").textContent = showHelp ? help
+      : s === "listening" && listenKind === "conversation" ? "Silakan lanjut bicara tanpa memanggil Digidaw."
       : s === "idle" && escToTalk !== "off" ? `Ucapkan "Digidaw", tekan Esc${escToTalk === "double" ? " 2×" : ""} di jendela ini, atau ketik perintah`
       : s === "listening" && escToTalk !== "off" ? "Silakan bicara… (Esc untuk batal)" : STATES[s].hint;
-    if (s !== "listening") { $("listenBar").classList.remove("on"); listenKind = ""; }
-    $("micBtn").classList.toggle("live", s === "listening");
-    if (s === "listening") reactor.ripple();
   }
 
   // ── how well Digidaw did today (metrics.py) ──
@@ -1419,8 +1495,11 @@
     const s = deck.status, grid = $("aiGrid");
     grid.textContent = "";
     const count = $("aiCount");
-    count.textContent = s.down ? `${s.down} TERPUTUS` : `${s.connected}/${s.total}`;
-    count.className = `n ${s.down ? "bad" : s.connected === s.total ? "good" : ""}`;
+    const total = s.total ?? s.providers.filter(p => p.state !== "off").length;
+    const connected = s.connected ?? s.providers.filter(p => p.state === "ok").length;
+    const down = s.down ?? s.providers.filter(p => p.state === "down").length;
+    count.textContent = down ? `${down} TERPUTUS` : total ? `${connected}/${total}` : "—";
+    count.className = `n ${down ? "bad" : total && connected === total ? "good" : ""}`;
     s.providers.forEach((p) => {
       const card = document.createElement("button");
       card.type = "button";
@@ -1566,7 +1645,11 @@
       b.addEventListener("click", (e) => { e.stopPropagation(); runHealthAction(action); });
       return b;
     };
+    const studio = document.createElement("button");
+    studio.type = "button"; studio.className = "btn"; studio.textContent = "Studio";
+    studio.addEventListener("click", () => window.open("/studio", "_blank", "noopener"));
     acts.append(
+      studio,
       mkBtn("Periksa", "self_health:refresh", "Pindai ulang seluruh subsistem Digidaw"),
       mkBtn("Pulihkan", "self_health:heal", "Jalankan pemulihan otomatis yang aman"),
       mkBtn("Antigravity", "self_health:antigravity", "Kirim catatan kesehatan & log error ke Antigravity"),
@@ -1624,6 +1707,13 @@
         const hm = `${String(t.getHours()).padStart(2, "0")}.${String(t.getMinutes()).padStart(2, "0")}`;
         meta.textContent = `${i.count > 1 ? `×${i.count} · ` : ""}${i.resolved ? "Pulih · " : ""}${hm}`;
         row.append(dot, msg, meta);
+        if (!i.resolved && i.id) {
+          const dismiss = document.createElement("button");
+          dismiss.type = "button"; dismiss.className = "btn"; dismiss.textContent = "Abaikan";
+          dismiss.style.cssText = "padding:1px 6px;font-size:10px;flex:none;";
+          dismiss.addEventListener("click", () => sendAction(`self_health:dismiss:${i.id}`));
+          row.appendChild(dismiss);
+        }
         box.appendChild(row);
       });
       grid.appendChild(box);
@@ -1760,16 +1850,18 @@
         if (!ev.ai_status || !ev.ai_status.providers) refreshDeckSoon();
         if (ev.self_health) renderSelfHealth(ev.self_health);
         voiceEnabled = !!ev.state.voice_enabled;
+        textMode = !!ev.state.text_mode;
+        voiceInput = ev.state.voice_input || {};
         userTitle = ev.user_title || "Sir";
-        $("modeText").textContent = voiceEnabled ? "SUARA + TEKS" : "TEKS";
+        $("brandSubtitle").textContent = "Asisten pribadi " + userTitle;
         $("hotkey").textContent = ev.hotkey || "CTRL+ALT+D";
-        $("micBtn").disabled = !voiceEnabled;
+        $("hotkey").parentElement.hidden = !voiceEnabled;
         $("dictBadge").classList.toggle("show", !!ev.state.dictation);
         $("log").innerHTML = '<div class="empty">Belum ada percakapan.</div>';
         logCount = 0;
         (ev.history || []).forEach((h) => addLog(h, false));
         const lastJ = [...(ev.history || [])].reverse().find((h) => h.type === "digidaw");
-        if (lastJ) $("digidawLine").textContent = lastJ.text;
+        $("digidawLine").textContent = lastJ ? lastJ.text : "Ada yang bisa saya bantu?";
         const lastU = [...(ev.history || [])].reverse().find((h) => h.type === "user");
         if (lastU) $("youLine").textContent = `› ${lastU.text}`;
         escToTalk = ev.esc_to_talk || "off";
@@ -1781,6 +1873,7 @@
         agendaItems = ev.agenda || []; renderAgenda();
         renderBuild(ev.build);
         renderPaused(!!ev.state.paused);
+        renderSilentMode(!!ev.state.silent_mode);
         renderGesture(ev.gesture);
         renderUpdate(ev.state.update);
         renderAi(ev.ai);
@@ -1790,7 +1883,9 @@
         renderWorkspace(ev.workspace);
         break;
       case "status": setStatus(ev.status); break;
+      case "voice_input": voiceInput = ev; renderVoiceInput(); break;
       case "paused": renderPaused(ev.paused); if (!ev.paused && document.body.classList.contains("state-paused")) setStatus("idle"); break;
+      case "silent_mode": renderSilentMode(!!ev.active); break;
       case "user": addLog(ev); $("youLine").textContent = `› ${ev.text}`; break;
       case "digidaw": addLog(ev); typeDigidaw(ev.text); break;
       case "tool": addLog(ev); break;
@@ -2325,13 +2420,18 @@
       renderSettings(cp.section || "Setup Cepat");
     } catch (e) { cpStatus("Tidak bisa memuat pengaturan.", "err"); }
   }
-  function closeSettings() { cp.open = false; cp.setupSaveFn = null; stopSound(); $("cpOverlay").classList.remove("open"); }
+  function closeSettings() {
+    cp.open = false; cp.setupSaveFn = null; cp.dirty = {};
+    stopSound();
+    $("cpBody").replaceChildren();  // clear unsaved keys and PINs from the hidden form
+    $("cpOverlay").classList.remove("open");
+  }
 
   function renderSettings(section) {
     cp.section = section;
     cp.setupSaveFn = null;
     const sections = ["Setup Cepat", ...new Set(cp.fields.map((f) => f.section)), "Tentang & Daya"];
-    sections.splice(sections.indexOf("Alarm") + 1, 0, "Rutinitas", "Ruang Kerja");
+    sections.splice(sections.indexOf("Alarm") + 1, 0, "Rutinitas", "Ruang Kerja", "Memori & Konteks");
     const nav = $("cpNav"); nav.textContent = "";
     sections.forEach((name) => {
       const b = document.createElement("button");
@@ -2363,14 +2463,99 @@
     if (section === "Tentang & Daya") return renderPower(body);
     if (section === "Rutinitas") return renderRoutines(body);
     if (section === "Ruang Kerja") return renderWorkspaceSessions(body);
+    if (section === "Memori & Konteks") return renderMemoryPanel(body);
     cp.fields.filter((f) => f.section === section).forEach((f) => body.appendChild(renderField(f, false)));
   }
 
-  const setupPost = (path, body) => fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
-    body: JSON.stringify(body || {}),
-  }).then((r) => r.json());
+  async function renderMemoryPanel(body) {
+    const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const loading = mk("div", "empty", "Memuat memori & konteks proyek…");
+    body.appendChild(loading);
+    let data;
+    try {
+      data = await fetch(`/api/memory?token=${encodeURIComponent(TOKEN)}`).then((r) => r.json());
+    } catch (e) {
+      loading.textContent = "Gagal memuat memori.";
+      return;
+    }
+    body.textContent = "";
+
+    const cardFacts = mk("div", "setup-card");
+    cardFacts.append(mk("div", "setup-step-title", `Fakta Tersimpan (${(data.facts || []).length})`));
+    cardFacts.append(mk("p", "setup-desc", "Fakta pribadi yang diingat Digidaw agar jawaban makin relevan (mis. preferensi perangkat, kampus, jadwal rutin, alergi)."));
+    const addRow = mk("div", ""); addRow.style.cssText = "display:flex;gap:8px;margin-bottom:10px;";
+    const inp = mk("input", "cp-search"); inp.type = "text"; inp.placeholder = "Tambah fakta baru, mis. Headset utama saya Realme Buds Air8"; inp.style.flex = "1";
+    const addBtn = mk("button", "btn primary", "TAMBAH"); addBtn.type = "button";
+    addBtn.addEventListener("click", async () => {
+      const val = inp.value.trim(); if (!val) return;
+      await fetch(`/api/memory?token=${encodeURIComponent(TOKEN)}`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+        body: JSON.stringify({ op: "add", fact: val }),
+      });
+      renderMemoryPanel(body);
+    });
+    addRow.append(inp, addBtn);
+    cardFacts.append(addRow);
+    const list = mk("div", "health-inc-box"); list.style.maxHeight = "200px";
+    (data.facts || []).forEach((f) => {
+      const row = mk("div", "health-inc-row");
+      const msg = mk("span", "hi-msg", f); msg.style.whiteSpace = "normal";
+      const del = mk("button", "btn", "Hapus"); del.type = "button"; del.style.cssText = "padding:2px 8px;font-size:11px;";
+      del.addEventListener("click", async () => {
+        await fetch(`/api/memory?token=${encodeURIComponent(TOKEN)}`, {
+          method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+          body: JSON.stringify({ op: "delete", fact: f }),
+        });
+        renderMemoryPanel(body);
+      });
+      row.append(msg, del);
+      list.append(row);
+    });
+    if (!(data.facts || []).length) list.append(mk("div", "empty", "Belum ada fakta tersimpan."));
+    cardFacts.append(list);
+    body.append(cardFacts);
+
+    const cardProj = mk("div", "setup-card");
+    cardProj.append(mk("div", "setup-step-title", `Proyek Koding (${(data.projects || []).length})`));
+    const pRow = mk("div", ""); pRow.style.cssText = "display:flex;gap:8px;margin:6px 0 10px;";
+    const pInp = mk("input", "cp-search"); pInp.type = "text"; pInp.value = data.project_dir || ""; pInp.placeholder = "~/Project/digidaw"; pInp.style.flex = "1";
+    const pSave = mk("button", "btn", "SIMPAN FOLDER UTAMA"); pSave.type = "button";
+    pSave.addEventListener("click", async () => {
+      const res = await fetch(`/api/memory?token=${encodeURIComponent(TOKEN)}`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+        body: JSON.stringify({ op: "set_project_dir", path: pInp.value.trim() }),
+      }).then((r) => r.json());
+      cpStatus(res.ok ? "Folder proyek utama tersimpan." : (res.error || "Gagal menyimpan."), res.ok ? "ok" : "err");
+    });
+    pRow.append(pInp, pSave);
+    cardProj.append(pRow);
+    const pList = mk("div", "health-inc-box"); pList.style.maxHeight = "220px";
+    (data.projects || []).forEach((p) => {
+      const row = mk("div", "health-inc-row");
+      row.append(mk("span", "hi-msg", `${p.name} — ${p.path}`));
+      const openBtn = mk("button", "btn", "Buka Terminal"); openBtn.type = "button"; openBtn.style.cssText = "padding:2px 8px;font-size:11px;";
+      openBtn.addEventListener("click", () => sendAction(`open_project_path:${p.path}`));
+      row.append(openBtn);
+      pList.append(row);
+    });
+    cardProj.append(pList);
+    body.append(cardProj);
+  }
+
+  async function setupPost(path, body) {
+    try {
+      const r = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+        body: JSON.stringify(body || {}),
+      });
+      const data = await r.json();
+      if (r.ok) return data;
+      return {ok: false, error: r.status === 403 ? "Sesi HUD kedaluwarsa. Muat ulang halaman." : data.error || "Permintaan gagal."};
+    } catch (e) {
+      return {ok: false, error: "Tidak bisa menghubungi Digidaw. Coba lagi."};
+    }
+  }
 
   function renderField(f, showSection = false) {
     const row = document.createElement("div"); row.className = "field";
@@ -2413,6 +2598,39 @@
       const clear = document.createElement("button"); clear.className = "btn"; clear.type = "button"; clear.textContent = "✕"; clear.title = "Kosongkan";
       clear.addEventListener("click", () => { input.value = ""; set(""); });
       control.append(input, pick, clear);
+    } else if (f.type === "pin") {
+      control = document.createElement("div"); control.className = "folder-row";
+      const input = document.createElement("input");
+      input.type = "password"; input.inputMode = "numeric"; input.autocomplete = "new-password";
+      input.maxLength = 12; input.setAttribute("aria-label", f.label);
+      input.value = cp.dirty[f.key] || "";
+      const removing = cp.dirty[f.key] === null;
+      input.placeholder = removing ? "Akan dihapus" : f.has_value ? "PIN sudah diatur" : "4–12 angka";
+      input.disabled = removing;
+      input.addEventListener("input", () => {
+        if (input.value.trim()) set(input.value.trim());
+        else {
+          delete cp.dirty[f.key];
+          cpStatus("PIN tetap seperti semula.");
+        }
+      });
+      control.appendChild(input);
+      if (f.has_value) {
+        const clear = document.createElement("button"); clear.type = "button";
+        clear.textContent = removing ? "BATAL" : "HAPUS";
+        clear.className = removing ? "btn" : "btn danger";
+        clear.addEventListener("click", () => {
+          if (removing) {
+            delete cp.dirty[f.key];
+            cpStatus("PIN tetap seperti semula.");
+          } else {
+            if (!confirm("Hapus PIN dan keluarkan semua HP saat pengaturan disimpan?")) return;
+            set(null);
+          }
+          renderSettings(cp.section);
+        });
+        control.appendChild(clear);
+      }
     } else if (f.type === "secret") {
       control = document.createElement("div"); control.className = "secret-wrap";
       const pills = document.createElement("div"); pills.className = "key-pills";
@@ -2459,6 +2677,7 @@
           if (!confirm("Hapus semua Gemini API key dari file .env?")) return;
           const res = await setupPost("/api/setup/gemini-key", { mode: "clear" });
           if (res.ok) { input.value = ""; delete cp.dirty[f.key]; await openSettings(cp.section); cpStatus("API key dihapus dari .env.", "ok"); }
+          else cpStatus(res.error || "Gagal menghapus API key.", "err");
         });
         acts.append(addBtn, delBtn);
       }
@@ -2580,7 +2799,8 @@
       const clearKey = mk("button", "btn danger", "HAPUS KEY"); clearKey.type = "button";
       clearKey.addEventListener("click", async () => {
         if (!confirm("Hapus Gemini API key dari file .env?")) return;
-        await setupPost("/api/setup/gemini-key", { mode: "clear" });
+        const res = await setupPost("/api/setup/gemini-key", { mode: "clear" });
+        if (!res.ok) return showMsg(keyMsg, res.error || "Gagal menghapus API key.", "err");
         renderSettings("Setup Cepat");
       });
       keyRow.append(addBackup, clearKey);
@@ -2731,6 +2951,7 @@
     const pinField = mk("div", "setup-field");
     pinField.appendChild(mk("label", "", p.MOBILE_PIN_SET ? "PIN Masuk HP (sudah diatur — isi untuk mengganti)" : "PIN Masuk HP (4–12 angka)"));
     const pinIn = mk("input"); pinIn.type = "password"; pinIn.placeholder = p.MOBILE_PIN_SET ? "•••• (biarkan kosong jika tetap)" : "Contoh: 123456";
+    pinIn.inputMode = "numeric"; pinIn.maxLength = 12; pinIn.autocomplete = "new-password";
     pinIn.addEventListener("input", () => { draft.MOBILE_PIN = pinIn.value.trim(); markDirty(); });
     pinField.appendChild(pinIn); mobBox.appendChild(pinField);
     s4.appendChild(mobBox);
@@ -3123,18 +3344,25 @@
       return cp.setupSaveFn();
     }
     if (!Object.keys(cp.dirty).length) { cpStatus("Tidak ada perubahan.", ""); return; }
+    const draft = cp.dirty, values = {...draft};
+    $("cpSave").disabled = true;
     cpStatus("Menyimpan…");
     try {
-      const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify({ values: cp.dirty }) });
-      const data = await r.json();
-      if (!r.ok) { cpStatus(data.error || "Gagal menyimpan.", "err"); return; }
-      cp.fields = data.fields; cp.dirty = {};
+      const data = await setupPost("/api/settings", {values, clear_mobile_pin: values.MOBILE_PIN === null});
+      if (draft !== cp.dirty) return;  // the panel was closed or reopened
+      if (!data.ok) { cpStatus(data.error || "Gagal menyimpan.", "err"); return; }
+      cp.fields = data.fields;
+      for (const key of Object.keys(values)) {
+        if (draft[key] === values[key]) delete draft[key];
+      }
       renderSettings(cp.section);
       if (data.restart && data.restart.length) {
         cpStatus(`Tersimpan. Aktif setelah restart: ${data.restart.join(", ")}.`, "warn");
         $("cpRestart").hidden = false;
       } else cpStatus("Tersimpan dan langsung aktif.", "ok");
+      if (Object.keys(draft).length) cpStatus("Perubahan berikutnya belum disimpan.", "warn");
     } catch (e) { cpStatus("Gagal menyimpan.", "err"); }
+    finally { $("cpSave").disabled = false; }
   }
 
   $("cpBtn").addEventListener("click", () => openSettings());
@@ -3142,6 +3370,7 @@
   $("setupBannerDismiss").addEventListener("click", () => { setupBannerDismissed = true; $("setupBanner").hidden = true; });
   $("cpSearch").addEventListener("input", () => { cp.search = $("cpSearch").value.trim(); renderSettings(cp.section || "Setup Cepat"); });
   $("pauseBtn").addEventListener("click", () => sendAction(paused ? "resume_listening" : "pause_listening"));
+  $("silentBtn").addEventListener("click", () => sendAction("toggle_silent_mode"));
   $("cpClose").addEventListener("click", closeSettings);
   $("cpCancel").addEventListener("click", closeSettings);
   $("cpSave").addEventListener("click", saveSettings);

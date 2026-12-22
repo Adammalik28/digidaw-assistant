@@ -137,7 +137,8 @@ def test_who_are_you_has_its_own_example():
     for said in ("Siapa anda", "kamu siapa", "siapa kamu"):
         assert brain._tone_example_for(said)[0] == "siapa kamu", said
     with replaced(config, ADDRESS_STYLE="kamu", TITLE_AS_YOU=True):
-        assert "Digidaw" in brain._tone_example_for("siapa anda")[1] and "Tuan" in brain._tone_example_for("siapa anda")[1]
+        answer = brain._tone_example_for("siapa anda")[1]
+        assert "Digidaw" in answer and config.USER_TITLE in answer
 
 
 def test_silent_mode_needs_the_name_and_a_call_ends_it():

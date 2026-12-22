@@ -1043,6 +1043,1078 @@ def test_dec14_usage_and_system_fixes():
     assert routed_kb == ["matikan lampu keyboard", "buka menu keyboard", "lampu keyboard merah"], routed_kb
 
 
+def test_dec15_health_and_voice_hearing_fixes():
+    """Dec 15 self-health & voice-reception fixes:
+    1. everyday._usage() & monitor._top_process() never raise KeyError('cmdline') if another thread mutates psutil p.info during sleep.
+    2. pc_control.ensure_mic_level() auto-restores mic dragged below 55% (e.g. Chromium WebRTC AGC 39% -> 80%), while respecting calls, mute, and user-chosen volume.
+    3. stt.normalize_quiet_audio() amplifies quiet speech safely without clipping and leaves silence/normal speech untouched.
+    4. stt._recognize_smart() never poisons name_spotter negative samples or unconfirms a CAM++ owner-verified short fast_wake.
+    5. self_health caps repeated proactive alerts for unresolved tool.* incidents and heals low mic via _heal_stt().
+    """
+    import audioop
+    import struct
+    from types import SimpleNamespace
+    import diag
+    import everyday
+    import local_stt
+    import monitor
+    import name_spotter
+    import pc_control
+    import presence
+    import self_health
+    import speech_recognition as sr
+    import stt
+    import voiceprint
+
+    # 1. Concurrent psutil process.info overwrite during sleep() never triggers KeyError: 'cmdline'
+    class _FakeProc:
+        def __init__(self, pid, name, cmdline):
+            self.pid = pid
+            self.info = {"name": name, "cmdline": cmdline}
+        def cpu_percent(self, _): return 12.0
+        def memory_info(self): return SimpleNamespace(rss=200 * 1024 * 1024)
+        def memory_full_info(self): return SimpleNamespace(uss=180 * 1024 * 1024)
+        def username(self): return "adam"
+
+    fake_procs = [_FakeProc(5001, "firefox", ["firefox"]), _FakeProc(5002, "python", ["python", "main.py", "digidaw"])]
+
+    def _mutate_during_sleep(_s):
+        # Simulate monitor.py calling psutil.process_iter(["name", "memory_info"]) on another thread
+        for p in fake_procs:
+            p.info = {"name": p.info["name"], "memory_info": p.memory_info()}
+
+    with replaced(everyday.psutil, process_iter=lambda attrs=None: list(fake_procs)), \
+         replaced(everyday.time, sleep=_mutate_during_sleep):
+        res = everyday._usage(seconds=0.01)
+    assert {a["name"] for a in res} == {"Firefox", "Digidaw"}, res
+
+    with replaced(monitor.psutil, process_iter=lambda attrs=None: list(fake_procs)), \
+         replaced(monitor.time, sleep=lambda _s: [setattr(p, "info", {}) for p in fake_procs]):
+        assert monitor._top_process("cpu") in ("firefox", "python")
+
+    # 2. Auto mic volume recovery from WebRTC AGC drop (39% -> 80%), respecting active calls, mute, and explicit user setting
+    set_calls = []
+    orig_user_mic = pc_control._user_mic_volume
+    orig_driver = os.environ.get("SDL_AUDIODRIVER")
+    try:
+        os.environ["SDL_AUDIODRIVER"] = "pipewire"
+        pc_control._user_mic_volume = None
+        with replaced(pc_control, get_mic_status=lambda: (39, False), set_mic_volume=lambda pct: set_calls.append(pct) or True), \
+             replaced(presence, in_call=lambda: ""):
+            ok, old = pc_control.ensure_mic_level()
+            assert ok is True and old == 39 and set_calls == [80], (ok, old, set_calls)
+        # Never override during an active voice call
+        set_calls.clear()
+        with replaced(pc_control, get_mic_status=lambda: (39, False), set_mic_volume=lambda pct: set_calls.append(pct) or True), \
+             replaced(presence, in_call=lambda: "Chromium input"):
+            ok_call, _ = pc_control.ensure_mic_level()
+            assert ok_call is False and set_calls == []
+        # Never override if user explicitly set mic volume to 35% via Digidaw
+        pc_control._user_mic_volume = 35
+        with replaced(pc_control, get_mic_status=lambda: (35, False), set_mic_volume=lambda pct: set_calls.append(pct) or True), \
+             replaced(presence, in_call=lambda: ""):
+            ok_user, _ = pc_control.ensure_mic_level()
+            assert ok_user is False and set_calls == []
+    finally:
+        pc_control._user_mic_volume = orig_user_mic
+        if orig_driver is None:
+            os.environ.pop("SDL_AUDIODRIVER", None)
+        else:
+            os.environ["SDL_AUDIODRIVER"] = orig_driver
+
+    # 3. Soft quiet-audio normalization amplifies quiet speech without clipping, leaves silence/normal untouched
+    quiet_pcm = struct.pack("<" + "h" * 1600, *([300, -300] * 800))
+    quiet_audio = sr.AudioData(quiet_pcm, 16000, 2)
+    boosted = stt.normalize_quiet_audio(quiet_audio)
+    assert audioop.rms(boosted.frame_data, 2) >= 1000 and audioop.max(boosted.frame_data, 2) <= 22000
+
+    loud_pcm = struct.pack("<" + "h" * 1600, *([4000, -4000] * 800))
+    loud_audio = sr.AudioData(loud_pcm, 16000, 2)
+    assert stt.normalize_quiet_audio(loud_audio).frame_data == loud_pcm
+
+    silent_pcm = struct.pack("<" + "h" * 1600, *([5, -5] * 800))
+    silent_audio = sr.AudioData(silent_pcm, 16000, 2)
+    assert stt.normalize_quiet_audio(silent_audio).frame_data == silent_pcm
+
+    # 4. Owner-confirmed fast_wake does not poison live_adapt negative samples or trigger undo on short mishearing
+    engine = stt.stt_engine
+    neg_recorded = []
+    undone = []
+    with replaced(local_stt, available=lambda size=None: True), \
+         replaced(name_spotter.spotter, sure=lambda s: s >= 0.9), \
+         replaced(name_spotter, record_live_sample=lambda pcm, positive=False: neg_recorded.append(positive) or True), \
+         replaced(voiceprint, not_mine=lambda s: s is not None and s < 0.35), \
+         replaced(engine, voice_of=lambda s, e, wait=0.15: (0.62, None),
+                  _recognize=lambda audio: "tiga", online=True,
+                  on_wake_hint=lambda text: True,
+                  on_wake_unconfirmed=lambda: undone.append(1)), \
+         replaced(config, STT_PRIVACY_MODE=True):
+        engine._recognize_smart(quiet_audio, 0.90, spot=0.98, own=0.02, started=10.0, ended=10.90)
+    assert undone == [] and False not in neg_recorded, (undone, neg_recorded)
+
+    # 5. self_health caps repeated proactive alerts for the same tool.* incident to MAX_TOOL_ALERTS_PER_SESSION
+    import safety
+    diag.reset_for_tests()
+    self_health.reset_for_tests()
+    safety.cancel()
+    try:
+        diag.record("tool.heavy_apps", "Fitur heavy_apps gagal 2 kali beruntun", severity="warning")
+        spoken = []
+        with replaced(self_health, _PROBES=(), _can_speak_proactively=lambda: True, WARN_COOLDOWN_SEC=0.0):
+            for _ in range(5):
+                safety.cancel()
+                spoken += self_health.check_and_notify(lambda msg, *a, **k: True, allow_heal=False)
+        assert len(spoken) == self_health.MAX_TOOL_ALERTS_PER_SESSION, spoken
+    finally:
+        safety.cancel()
+        diag.reset_for_tests()
+        self_health.reset_for_tests()
+
+    # 6. Bare ambiguous percentage ("+ 5%", "10%") without recent context asks target instead of guessing brightness
+    import core
+    import persona
+    import tts
+    c = core.DigidawCore(voice_enabled=False)
+    c._pc_speaks = lambda source: False
+    asked_pct = []
+    routed_pct = []
+    c._say_back = lambda text, source, reply, follow=True: asked_pct.append(reply)
+    c._run_with_deadline = lambda text: (routed_pct.append(text) or "ok", False)
+    with replaced(brain, _last_fast={"tool": "", "kwargs": {}, "at": 0.0}), \
+         replaced(tts, _last_said={"text": "", "at": 0.0}):
+        c._handle("+ 5%", "text")
+        assert c._pending_percent and c._pending_percent[0] == 5 and asked_pct and "kipas" in asked_pct[-1].lower(), (c._pending_percent, asked_pct)
+        c._handle("kipas", "text")
+        c._handle("10%", "text")
+        c._handle("layar", "text")
+    assert routed_pct == ["kipas 5 persen", "kecerahan layar 10 persen"], routed_pct
+
+    # 7. EdgeLink refreshes sessions idle > STALE_SESSION_SECONDS & warm_phrases covers frequent daily replies
+    import asyncio
+    link = tts.EdgeLink()
+    try:
+        closed_old = []
+
+        class _FakeSession:
+            closed = False
+            async def close(self):
+                self.closed = True
+                closed_old.append(1)
+
+        link.session = _FakeSession()
+        link.session_family = 0
+        link.last_used = time.time() - (tts.EdgeLink.STALE_SESSION_SECONDS + 10.0)
+        asyncio.run_coroutine_threadsafe(link._ensure_session(0), link.loop).result(5)
+        assert closed_old == [1] and link.session is not None and not link.session.closed
+    finally:
+        asyncio.run_coroutine_threadsafe(link._close(), link.loop).result(5)
+    warm = persona.warm_phrases()
+    assert any("kipas diatur ke 5 persen" in w.lower() for w in warm)
+
+    # 8. name_spotter rejects faint low-RMS clips & stt holds spotter-only early chime under moderate speaker bleed
+    with tempfile.TemporaryDirectory() as td:
+        af = Path(td) / "adapt.npz"
+        with replaced(name_spotter, ADAPT_FILE=af):
+            faint = struct.pack("<" + "h" * 8000, *([100, -100] * 4000))
+            clear = struct.pack("<" + "h" * 8000, *([1200, -1200] * 4000))
+            assert name_spotter.record_live_sample(faint, positive=False) is False
+            assert name_spotter.record_live_sample(clear, positive=True) is True
+
+    chimes_bleed = []
+    with replaced(local_stt, available=lambda size=None: True, transcribe=lambda *a, **k: "selamat sore"), \
+         replaced(name_spotter.spotter, sure=lambda s: s >= 0.9), \
+         replaced(voiceprint, not_mine=lambda s: False), \
+         replaced(engine, voice_of=lambda s, e, wait=0.15: (0.38, None),
+                  _recognize=lambda audio: "selamat sore", online=True,
+                  on_wake_hint=lambda text: chimes_bleed.append(text) or True,
+                  on_wake_unconfirmed=lambda: None), \
+         replaced(config, STT_PRIVACY_MODE=True):
+        engine._recognize_smart(quiet_audio, 1.0, spot=0.95, own=0.35, started=30.0, ended=31.0)
+    assert chimes_bleed == [], f"Spotter-only moderate speaker bleed should not early-chime: {chimes_bleed}"
+
+
+def test_dec16_alarm_100_percent_and_hyprcontrol_settings():
+    """Dec 16 user preferences:
+    1. Alarm sound always rings at 100% volume immediately (independent of current volume/mute) and restores previous volume/mute afterwards.
+    2. 'buka pengaturan' opens ~/Project/hyprland (HyprControl v3.0) with system Python, supports tab switching & closing,
+       and does not break dedicated Digidaw sub-settings routes.
+    """
+    import alarms
+    import brain
+    import config
+    import linux_desktop as ld
+    import resolver
+    import system_control as sc
+    import test_router
+    import window_manager_linux as wm
+    from unittest.mock import patch
+    test_router.setup_module()
+
+    # 1. Alarm volume defaults, toggleable ALARM_FULL_VOLUME setting, & full ring->restore cycle
+    import settings
+    assert config.ALARM_FULL_VOLUME is True
+    assert config.ALARM_RISE_SECONDS == 0
+    schema_keys = {f["key"]: f for f in settings.schema()}
+    assert "ALARM_FULL_VOLUME" in schema_keys and schema_keys["ALARM_FULL_VOLUME"]["section"] == "Alarm"
+    assert schema_keys["ALARM_FULL_VOLUME"]["type"] == "bool"
+
+    vol_ops = []
+
+    class DummyLoop:
+        def __init__(self, path, fallback=None):
+            vol_ops.append(("loop_start", path))
+
+        def stop(self):
+            vol_ops.append(("loop_stop", None))
+
+    with replaced(alarms.ld, get_volume=lambda: (25, True),
+                  set_volume=lambda v: vol_ops.append(("vol", v)) or True,
+                  set_mute=lambda m: vol_ops.append(("mute", m)) or True,
+                  LoopingSound=DummyLoop, dispatch=lambda *a: True), \
+         replaced(alarms, _say=lambda *a, **k: None), \
+         replaced(config, ALARM_SHOW_HUD=False, ALARM_RISE_SECONDS=0, ALARM_FULL_VOLUME=True):
+        item = {"id": "t100", "kind": "alarm", "label": "Bangun", "time": "06:00", "test": True}
+        t = threading.Thread(target=alarms._ring, args=(item, ""), daemon=True)
+        t.start()
+        for _ in range(40):
+            if any(op[0] == "loop_start" for op in vol_ops):
+                break
+            time.sleep(0.02)
+        alarms.stop_alarm()
+        t.join(timeout=2.0)
+
+    # Raised to 100% before/at loop_start, then restored back to 25% + muted on stop
+    loop_idx = next(i for i, op in enumerate(vol_ops) if op[0] == "loop_start")
+    assert ("vol", 100) in vol_ops[:loop_idx], vol_ops
+    assert ("vol", 25) in vol_ops[loop_idx:] and ("mute", True) in vol_ops[loop_idx:], vol_ops
+
+    # When ALARM_FULL_VOLUME is False, active unmuted volume (e.g. 25%) is NOT altered at all
+    vol_ops.clear()
+    with replaced(alarms.ld, get_volume=lambda: (25, False),
+                  set_volume=lambda v: vol_ops.append(("vol", v)) or True,
+                  set_mute=lambda m: vol_ops.append(("mute", m)) or True,
+                  LoopingSound=DummyLoop, dispatch=lambda *a: True), \
+         replaced(alarms, _say=lambda *a, **k: None), \
+         replaced(config, ALARM_SHOW_HUD=False, ALARM_RISE_SECONDS=0, ALARM_FULL_VOLUME=False):
+        item2 = {"id": "t25", "kind": "alarm", "label": "Pelan", "time": "06:05", "test": True}
+        t2 = threading.Thread(target=alarms._ring, args=(item2, ""), daemon=True)
+        t2.start()
+        for _ in range(40):
+            if any(op[0] == "loop_start" for op in vol_ops):
+                break
+            time.sleep(0.02)
+        alarms.stop_alarm()
+        t2.join(timeout=2.0)
+    assert not any(op[0] == "vol" for op in vol_ops), f"Volume should follow active 25% untouched when ALARM_FULL_VOLUME=False: {vol_ops}"
+
+    # Voice routes for toggling alarm volume mode and opening alarm settings
+    assert brain._route("buka pengaturan alarm") == ("sound_settings", {})
+    assert brain._route("volume alarm selalu 100 persen") == ("set_alarm_full_volume", {"enabled": True})
+    assert brain._route("suara alarm selalu penuh") == ("set_alarm_full_volume", {"enabled": True})
+    assert brain._route("volume alarm ikuti volume") == ("set_alarm_full_volume", {"enabled": False})
+    assert brain._route("volume alarm sesuai volume laptop") == ("set_alarm_full_volume", {"enabled": False})
+    assert brain._route("matikan volume alarm penuh") == ("set_alarm_full_volume", {"enabled": False})
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with replaced(config, SETTINGS_FILE=Path(tmp) / "settings.json", ALARM_FULL_VOLUME=True):
+            msg_off = alarms.set_alarm_full_volume(False)
+            assert config.ALARM_FULL_VOLUME is False and "mengikuti volume" in msg_off
+            msg_on = alarms.set_alarm_full_volume(True)
+            assert config.ALARM_FULL_VOLUME is True and "100 persen" in msg_on
+
+    # 2. "buka pengaturan" routes to open_application("pengaturan") -> ~/Project/hyprland/main.py
+    resolver._cache["at"] = 0.0
+    for phrase in ("buka pengaturan", "buka setelan", "buka settings", "tampilkan pengaturan",
+                   "buka pengaturan sistem", "buka pengaturan laptop", "buka hyprcontrol"):
+        hit = brain._route(phrase)
+        assert hit == ("open_application", {"name": "pengaturan"}), f"{phrase!r} -> {hit!r}"
+
+    assert brain._route("buka pengaturan hyprland") == ("open_application", {"name": "pengaturan hyprland"})
+    assert brain._route("buka pengaturan layar") == ("open_application", {"name": "pengaturan layar"})
+
+    # Dedicated Digidaw sub-settings remain intact
+    assert brain._route("buka pengaturan keyboard") == ("open_keyboard_settings", {})
+    assert brain._route("buka pengaturan gestur") == ("open_gesture_settings", {})
+    assert brain._route("buka control panel") == ("open_setup_settings", {"section": "Setup Cepat"})
+    assert brain._route("buka pengaturan digidaw") == ("open_setup_settings", {"section": "Setup Cepat"})
+    assert brain._route("buka pengaturan suara") == ("open_setup_settings", {"section": "suara"})
+    assert brain._route("buka pengaturan ai") == ("open_setup_settings", {"section": "ai"})
+    assert brain._route("pengaturan alarm") == ("sound_settings", {})
+    assert brain._route("buka pengaturan bluetooth") == ("open_application", {"name": "pengaturan bluetooth"})
+
+    # Launching "pengaturan" invokes system python3 on ~/Project/hyprland/main.py with clean env
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, argv, cwd=None, **kw):
+            spawned.append((list(argv), cwd, dict(kw.get("env") or {})))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        fake_dir = Path(tmp) / "hyprland"
+        fake_dir.mkdir()
+        fake_main = fake_dir / "main.py"
+        fake_main.write_text("#!/usr/bin/env python3\n")
+        with replaced(sc, HYPRCONTROL_DIR=fake_dir, HYPRCONTROL_MAIN=fake_main,
+                      bring_forward=lambda *a, **k: None, _hwnds=lambda: set()), \
+             replaced(sc.oscompat, scope_cmd=lambda a, force=False: list(a)), \
+             replaced(sc.subprocess, Popen=FakePopen), \
+             replaced(wm, _windows=lambda: [], find_app=lambda n: None, find_minimized_app=lambda n: None), \
+             patch.dict(os.environ, {"VIRTUAL_ENV": "/tmp/fake_venv", "PYTHONPATH": "/tmp/fake_py"}):
+            reply = sc.open_application("pengaturan")
+            assert "Membuka pengaturan" in reply, reply
+            assert len(spawned) == 1
+            argv, cwd, child_env = spawned[0]
+            assert argv[-1] == str(fake_main) and "python3" in argv[0], argv
+            assert cwd == str(fake_dir)
+            assert "VIRTUAL_ENV" not in child_env and "PYTHONPATH" not in child_env
+
+            # Sub-page passes --page hyprland
+            spawned.clear()
+            sc.open_application("pengaturan hyprland")
+            assert spawned and spawned[0][0][-2:] == ["--page", "hyprland"], spawned
+
+        # Closing "pengaturan" cleanly closes com.adam.hyprcontrol window even though its process is python3
+        hypr_win = {"hwnd": "0xabc", "title": "HyprControl", "pid": os.getpid(),
+                    "process": "python3", "class": "com.adam.hyprcontrol", "workspace": "1"}
+        closed = []
+        with replaced(wm, _windows=lambda: [hypr_win], _is_digidaw=lambda w: False), \
+             replaced(wm.ld, close=lambda h: closed.append(h) or True), \
+             replaced(sc, _matching_processes=lambda n: []):
+            close_reply = sc.close_application("pengaturan")
+        assert closed == ["0xabc"] and "sudah ditutup" in close_reply, (closed, close_reply)
+
+
+def test_dec17_five_refinements_tts_agents_gesture_hyprcontrol_stt():
+    """Verify the 5 Dec 17 telemetry-backed refinements:
+    1) Proactive TTS pre-synthesizes before media ducking and never blurts 'Sebentar.'
+    2) Agent Monitor per-turn git delta & idle terminal re-announce suppression
+    3) Gesture native Hyprland OSD & fullscreen game auto-pause
+    4) All 15 HyprControl v3.0 tabs mapped to Indonesian voice commands without breaking keyboard RGB / Digidaw AI settings
+    5) Google STT skips redundant 1.5s retry hedge on short/quiet ambient noise while preserving active/voiced retries
+    """
+    from unittest.mock import patch
+    import speech_recognition as sr
+    import agent_monitor
+    import brain
+    import config
+    import gesture_mouse as gm
+    import settings
+    import stt
+    import system_control as sc
+    import tts
+    import window_manager as wm
+
+    # ── 1. Proactive TTS: pre-synthesizes BEFORE before_speak() and suppresses _say_wait_word() ──
+    order = []
+    with tempfile.TemporaryDirectory() as tmp:
+        fake_mp3 = Path(tmp) / "proactive.mp3"
+        fake_mp3.write_bytes(b"ID3" + b"\x00" * 512)
+        eng = tts.NeuralVoice.__new__(tts.NeuralVoice)
+        eng._lock = threading.Lock()
+        eng._stop = threading.Event()
+        eng._saying_filler = False
+        eng._proactive = False
+        eng._paused = False
+        eng._answer_voice = None
+        eng._answer_cut = False
+        eng._speak_count = 0
+        eng.speaking = False
+        eng.saying = ""
+        eng.voice_since = 0.0
+        eng.last_activity = 0.0
+        eng._spoken_at = time.time()
+        eng.edge_down_until = 0.0
+        eng.before_speak = lambda: order.append("duck")
+        eng.after_speak = lambda: order.append("unduck")
+
+        # While _proactive is True, _say_wait_word must never blurt "Sebentar."
+        eng._proactive = True
+        assert eng._say_wait_word(time.time()) is False
+
+        def fake_synth(text, engines=None, **kw):
+            order.append(("synth", text))
+            return fake_mp3, True
+
+        def fake_speak_chunks(chunks):
+            pre = getattr(eng, "_preloaded_chunks", None)
+            order.append(("play", list(chunks), bool(pre and pre[0] and pre[0][0] == fake_mp3)))
+
+        with replaced(config, TTS_ENGINE="edge"), \
+             patch.object(eng, "edge_ok", return_value=True), \
+             patch.object(eng, "_is_cached", return_value=False), \
+             patch.object(eng, "_synthesize", side_effect=fake_synth), \
+             patch.object(eng, "_speak_chunks", side_effect=fake_speak_chunks), \
+             patch.object(eng, "_prune_cache", lambda force=False: None):
+            eng.speak("Ada pesan WhatsApp dari Abang Yopi, Tuan. Mau dengar isinya?", proactive=True)
+
+            # Long interactive (>=150 chars) multi-sentence reply splits complete opening sentence for faster first audio
+            long_interactive = (
+                "Suhu prosesor saat ini 54 derajat, Tuan. "
+                "Kipas berputar sangat tenang di dua ribu putaran per menit dan sisa memori masih sangat lega untuk sesi koding panjang."
+            )
+            prep_inter = eng._prepare_speak_chunks(long_interactive, proactive=False)
+            assert len(prep_inter) == 2 and prep_inter[0].endswith("Tuan."), prep_inter
+
+            # Mid-clause split without period stays smoothly coalesced into 1 natural breath
+            mid_clause_long = (
+                "Suhu prosesor saat ini lima puluh empat derajat Celcius dengan beban kerja ringan, Tuan. "
+                "Kipas berputar tenang di dua ribu putaran per menit dan memori masih lega."
+            )
+            prep_mid = eng._prepare_speak_chunks(mid_clause_long, proactive=False)
+            assert len(prep_mid) == 1, prep_mid
+
+    assert order[0][0] == "synth" and order[1] == "duck" and order[2][0] == "play" and order[2][2] is True, order
+
+    # ── 2. Agent Monitor: per-turn git delta & idle terminal no-diff re-announce suppression ──
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@t.local"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+        f1 = repo / "stale.py"
+        f2 = repo / "active.py"
+        f1.write_text("x = 1\n")
+        f2.write_text("y = 1\n")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        # Pre-existing dirty file BEFORE work turn begins
+        f1.write_text("x = 2\n")
+        base_snap = agent_monitor._git_dirty_snapshot(str(repo))
+        assert "stale.py" in base_snap
+
+        # Turn finishes without touching any file -> delta must be 0 (not stale 1!)
+        d0 = agent_monitor.turn_git_summary(str(repo), base_snap)
+        assert d0["changed"] == 0, d0
+
+        # Turn edits active.py -> delta must report only active.py (1 file, not 2!)
+        f2.write_text("y = 99\n")
+        d1 = agent_monitor.turn_git_summary(str(repo), base_snap)
+        assert d1["changed"] == 1 and d1["files"] == ["active.py"], d1
+
+        # Heuristic _fire_done suppresses repeat no-diff chatter within IDLE_REANNOUNCE_COOLDOWN when untouched
+        saved_sessions = dict(agent_monitor._sessions)
+        saved_announce = agent_monitor.ANNOUNCE
+        saved_last_ann = agent_monitor._last_announce_at
+        try:
+            spoken_ag = []
+            agent_monitor._sessions.clear()
+            agent_monitor._last_announce_at = 0.0
+            agent_monitor.ANNOUNCE = lambda text, level="info", **kw: spoken_ag.append(text)
+            now_ts = time.time()
+            cur_snap = agent_monitor._git_dirty_snapshot(str(repo))
+            sess = {
+                "key": "9991", "pid": 9991, "slug": "codex", "brand": "Codex",
+                "project": "myskrip", "cwd": str(repo), "hwnd": "", "workspace": "4",
+                "state": "done", "last_duration": 20.0,
+                "last_announced_at": now_ts - 60.0,
+                "user_interacted_at": now_ts - 120.0,
+                "git_baseline": cur_snap,
+            }
+            agent_monitor._sessions["9991"] = dict(sess)
+            with patch.object(agent_monitor, "_quiet_voice_blocked", return_value=False), \
+                 patch("presence.is_away", return_value=False):
+                agent_monitor._fire_done(dict(sess))
+                assert spoken_ag == [], f"Expected idle repeat chatter to be suppressed: {spoken_ag}"
+                # Once user interacted after last_announced_at, completion announces normally!
+                sess["user_interacted_at"] = now_ts - 10.0
+                agent_monitor._sessions["9991"]["user_interacted_at"] = now_ts - 10.0
+                agent_monitor._fire_done(dict(sess))
+                assert len(spoken_ag) == 1 and "file berubah" not in spoken_ag[0], spoken_ag
+        finally:
+            agent_monitor._sessions.clear()
+            agent_monitor._sessions.update(saved_sessions)
+            agent_monitor.ANNOUNCE = saved_announce
+            agent_monitor._last_announce_at = saved_last_ann
+
+    # ── 3. Gesture native OSD & fullscreen game auto-pause ──
+    assert "GESTURE_OSD" in settings.FIELD_MAP and "GESTURE_PAUSE_FULLSCREEN" in settings.FIELD_MAP
+    with patch.dict(os.environ, {"SDL_AUDIODRIVER": "pipewire"}), \
+         replaced(config, GESTURE_PAUSE_FULLSCREEN=True, GESTURE_OSD=True), \
+         patch.dict(gm._state, profile_override="auto"):
+        assert gm._should_pause_fullscreen({"fullscreen": 2, "profile": "desktop", "win_class": "cs2", "win_title": "Counter-Strike 2"}) is True
+        assert gm._should_pause_fullscreen({"fullscreen": 1, "profile": "desktop", "win_class": "kitty", "win_title": "kitty"}) is False
+        assert gm._should_pause_fullscreen({"fullscreen": 2, "profile": "browser", "win_class": "firefox", "win_title": "YouTube"}) is False
+        assert gm._should_pause_fullscreen({"fullscreen": 2, "profile": "media", "win_class": "mpv", "win_title": "Movie"}) is False
+        assert gm._should_pause_fullscreen({"fullscreen": 2, "profile": "desktop", "win_class": "digidaw-hud", "win_title": "Digidaw"}) is False
+        hypr_calls = []
+        with patch("linux_desktop.hyprland", return_value=True), \
+             patch("linux_desktop.run", side_effect=lambda cmd, **kw: hypr_calls.append(list(cmd))):
+            gm._osd_until = 0.0
+            gm._notify_osd("Workspace 2 → 3", kind="palm_swipe")
+        assert hypr_calls and hypr_calls[-1][:2] == ["hyprctl", "notify"] and "Workspace 2 → 3" in hypr_calls[-1][-1], hypr_calls
+
+    # ── 4. All 15 HyprControl v3.0 tabs mapped to Indonesian voice commands ──
+    expected_pages = {
+        "buka pengaturan monitor sistem": "overview",
+        "buka pengaturan kipas": "power",
+        "buka pengaturan nitrosense": "nitrosense",
+        "buka pengaturan kernel": "kernel",
+        "buka pengaturan layar": "display",
+        "buka pengaturan hyprland": "hyprland",
+        "buka pengaturan wallpaper": "theming",
+        "buka hyprcontrol keyboard": "keyboard",
+        "buka pengaturan wifi": "ports",
+        "buka pengaturan keamanan": "security",
+        "buka pengaturan penyimpanan": "storage",
+        "buka pengaturan pemeliharaan": "maintenance",
+        "buka pengaturan android": "ai_android",
+        "buka pengaturan produktivitas": "productivity",
+        "buka pengaturan docker": "containers",
+    }
+    assert len(set(expected_pages.values())) == 15
+    with tempfile.TemporaryDirectory() as tmp:
+        fake_dir = Path(tmp) / "hyprland"
+        fake_dir.mkdir()
+        fake_main = fake_dir / "main.py"
+        fake_main.write_text("#!/usr/bin/env python3\n")
+        launched_pages = []
+        with replaced(sc, HYPRCONTROL_DIR=fake_dir, HYPRCONTROL_MAIN=fake_main,
+                      _launch_hyprcontrol=lambda page="": launched_pages.append(page) or sc.HYPRCONTROL_CLASS,
+                      bring_forward=lambda *a, **k: None, _hwnds=lambda: set()), \
+             replaced(wm, _windows=lambda: [], find_app=lambda n: None, find_minimized_app=lambda n: None):
+            for phrase, page_id in expected_pages.items():
+                route = brain._route(phrase)
+                assert route and route[0] == "open_application", (phrase, route)
+                launched_pages.clear()
+                sc.open_application(route[1]["name"])
+                assert launched_pages == [page_id], (phrase, route, launched_pages)
+
+    # Protected Digidaw-specific settings routes remain untouched
+    assert brain._route("buka pengaturan keyboard") == ("open_keyboard_settings", {})
+    assert brain._route("buka pengaturan ai") == ("open_setup_settings", {"section": "ai"})
+
+    # ── 5. Google STT skips redundant retry hedge on short/quiet ambient noise ──
+    quiet_short = sr.AudioData(b"\x08\x00" * 4000, 16000, 2)      # 0.25s very quiet noise (RMS 8)
+    quiet_long = sr.AudioData(b"\x10\x00" * 16000, 16000, 2)      # 1.0s low hum (RMS 16 < 180)
+    assert stt._worth_hedging_audio(quiet_short, expected=False) is False
+    assert stt._worth_hedging_audio(quiet_long, expected=False) is False
+    assert stt._worth_hedging_audio(quiet_short, expected=True) is True
+
+
+def test_dec20_storage_cleanup_full_arch():
+    """Verify 'bersihkan penyimpanan' voice routes, read-only audit, safe allow-list/symlink guards,
+    AUR + app cache + temp + Trash cleanup, and single-pkexec Pacman/journal cleanup flow."""
+    from unittest.mock import patch
+    import brain
+    import config
+    import safety
+    import system_control as sc
+
+    # 1. Instant offline voice routes (all natural Indonesian phrasings)
+    route_cases = [
+        ("bersihkan penyimpanan", ("system_cleanup", {"scope": "all"})),
+        ("bersihkan penyimpanan saya", ("system_cleanup", {"scope": "all"})),
+        ("bersihkan penyimpanan dari file temp cache dan bekas update aur", ("system_cleanup", {"scope": "all"})),
+        ("bersihkan storage laptop", ("system_cleanup", {"scope": "all"})),
+        ("pembersihan sistem", ("system_cleanup", {"scope": "all"})),
+        ("bersihkan penyimpanan tanpa password", ("system_cleanup", {"scope": "user"})),
+        ("bersihkan cache aur", ("system_cleanup", {"scope": "aur"})),
+        ("bersihkan bekas update aur", ("system_cleanup", {"scope": "aur"})),
+        ("bersihkan cache yay", ("system_cleanup", {"scope": "aur"})),
+        ("bersihkan cache pacman", ("system_cleanup", {"scope": "pacman"})),
+        ("bersihkan log sistem", ("system_cleanup", {"scope": "journal"})),
+        ("bersihkan cache", ("system_cleanup", {"scope": "cache"})),
+        ("cek sampah penyimpanan", ("storage_cleanup_status", {})),
+        ("audit penyimpanan", ("storage_cleanup_status", {})),
+        ("bersihkan file temp", ("clean_temp_files", {})),
+        ("kosongkan tempat sampah", ("empty_recycle_bin", {})),
+        ("cek sisa penyimpanan", ("disk_space", {})),
+    ]
+    for phrase, expected in route_cases:
+        got = brain._route(phrase)
+        assert got == expected, f"Route mismatch for {phrase!r}: got {got!r}, expected {expected!r}"
+
+    # 2. Isolated sandbox filesystem test: safe caches & AUR deleted, protected caches & symlink targets preserved
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fake_home = root / "home"
+        fake_tmp = root / "tmp"
+        fake_pac = root / "pacman_pkg"
+        fake_jrn = root / "journal"
+        outside_secret = root / "secret_dir"
+        for d in (
+            fake_home / ".cache" / "yay" / "pkg-a",
+            fake_home / ".cache" / "paru" / "pkg-b",
+            fake_home / ".cache" / "thumbnails",
+            fake_home / ".cache" / "mozilla",
+            fake_home / ".cache" / "pip",
+            fake_home / ".cache" / "digidaw",
+            fake_home / ".cache" / "huggingface",
+            fake_home / ".cache" / "wasistlos",
+            fake_tmp,
+            fake_pac,
+            fake_jrn,
+            outside_secret,
+        ):
+            d.mkdir(parents=True, exist_ok=True)
+
+        # Cleanable user files
+        (fake_home / ".cache" / "yay" / "pkg-a" / "build.tar.zst").write_bytes(b"A" * 2048)
+        (fake_home / ".cache" / "paru" / "pkg-b" / "src.tar").write_bytes(b"B" * 1024)
+        (fake_home / ".cache" / "thumbnails" / "thumb.png").write_bytes(b"T" * 1500)
+        (fake_home / ".cache" / "mozilla" / "cache.bin").write_bytes(b"M" * 4096)
+        (fake_home / ".cache" / "pip" / "wheel.whl").write_bytes(b"P" * 1024)
+
+        # Protected caches that MUST NEVER be deleted
+        keep_digidaw = fake_home / ".cache" / "digidaw" / "voice.mp3"
+        keep_hf = fake_home / ".cache" / "huggingface" / "whisper.bin"
+        keep_wa = fake_home / ".cache" / "wasistlos" / "session.db"
+        keep_outside = outside_secret / "important.txt"
+        for p in (keep_digidaw, keep_hf, keep_wa, keep_outside):
+            p.write_text("KEEP")
+        # Symlink inside yay pointing outside: symlink removed, target untouched!
+        (fake_home / ".cache" / "yay" / "escape_link").symlink_to(outside_secret)
+
+        # Temp dir: 1 old (>24h) deletable file, 1 fresh (<24h) file, 1 protected digidaw temp file
+        old_tmp = fake_tmp / "stale_junk.tmp"
+        old_tmp.write_bytes(b"X" * 2048)
+        old_ts = time.time() - 48 * 3600
+        os.utime(old_tmp, (old_ts, old_ts))
+        fresh_tmp = fake_tmp / "fresh_active.tmp"
+        fresh_tmp.write_bytes(b"F" * 1024)
+        prot_tmp = fake_tmp / "digidaw_ticks_1000"
+        prot_tmp.write_bytes(b"D" * 512)
+        os.utime(prot_tmp, (old_ts, old_ts))
+
+        # Simulated Pacman & journal dirs
+        pac_blob = fake_pac / "oldpkg.pkg.tar.zst"
+        jrn_blob = fake_jrn / "system.journal"
+        pac_blob.write_bytes(b"P" * 4096)
+        jrn_blob.write_bytes(b"J" * 8192)
+
+        elevated_cmds = []
+        announced = []
+        trash_emptied = []
+
+        def fake_elevated(script, timeout=120):
+            elevated_cmds.append(script)
+            pac_blob.unlink(missing_ok=True)
+            jrn_blob.unlink(missing_ok=True)
+            return True, "ok"
+
+        saved_pending = safety._pending
+        try:
+            safety._pending = None
+            with replaced(
+                sc,
+                _CLEANUP_HOME=fake_home,
+                _CLEANUP_TEMP_DIR=fake_tmp,
+                _CLEANUP_PACMAN_DIR=fake_pac,
+                _CLEANUP_JOURNAL_DIR=fake_jrn,
+                _PACMAN_AUTO_MIN_BYTES=1024,
+                _JOURNAL_AUTO_MIN_BYTES=1024,
+                _recycle_bin_info=lambda: (2, 3072),
+                run_elevated=fake_elevated,
+                _announce_storage=lambda text, level="info": announced.append((text, level)),
+            ), replaced(sc.ld, empty_trash=lambda: trash_emptied.append(True) or True), \
+               replaced(config, CONFIRM_DANGEROUS_ACTIONS=True), \
+               patch.object(sc.shutil, "which", side_effect=lambda cmd: f"/usr/bin/{cmd}" if cmd in ("pkexec", "paccache", "pacman", "journalctl") else None):
+
+                # A. Read-only audit reports sizes without deleting anything
+                audit = sc.storage_cleanup_status()
+                assert "penyimpanan masih sangat bersih" in audit.lower() or "bisa dibersihkan" in audit.lower(), audit
+                assert old_tmp.exists() and (fake_home / ".cache" / "yay" / "pkg-a" / "build.tar.zst").exists()
+
+                # B. AUR-only cleanup asks confirmation, supports 'apa saja?' details, then deletes only AUR cache
+                ask_aur = sc.system_cleanup("aur")
+                assert safety.has_pending() and "bekas update AUR" in safety.question(), (ask_aur, safety.question())
+                assert "bekas update AUR" in safety.details()
+                res_aur = safety.confirm()
+                assert "bekas update AUR" in res_aur and not elevated_cmds, (res_aur, elevated_cmds)
+                assert not (fake_home / ".cache" / "yay" / "pkg-a").exists()
+                assert not (fake_home / ".cache" / "paru" / "pkg-b").exists()
+                assert keep_outside.exists() and keep_outside.read_text() == "KEEP"
+                assert (fake_home / ".cache" / "mozilla" / "cache.bin").exists()  # untouched by AUR-only scope
+
+                # C. Full 'all' cleanup deletes temp (>24h), Trash, thumbnails, safe caches, AND runs single pkexec for Pacman+journal
+                ask_all = sc.system_cleanup("all")
+                assert safety.has_pending() and "kata sandi admin" in safety.question(), (ask_all, safety.question())
+                res_all = safety.confirm()
+                assert "Ruang pengguna sudah dibersihkan" in res_all and "kata sandi" in res_all, res_all
+                # Wait briefly for daemon thread running fake_elevated
+                deadline = time.time() + 3.0
+                while not announced and time.time() < deadline:
+                    time.sleep(0.02)
+
+                assert not old_tmp.exists()
+                assert fresh_tmp.exists() and prot_tmp.exists()
+                assert trash_emptied == [True]
+                assert not (fake_home / ".cache" / "mozilla" / "cache.bin").exists()
+                assert not (fake_home / ".cache" / "pip" / "wheel.whl").exists()
+                assert not (fake_home / ".cache" / "thumbnails" / "thumb.png").exists()
+                # Protected caches MUST remain intact!
+                assert keep_digidaw.exists() and keep_hf.exists() and keep_wa.exists() and keep_outside.exists()
+                # Single combined pkexec command ran both paccache and journalctl vacuum
+                assert len(elevated_cmds) == 1
+                assert "paccache -rk2" in elevated_cmds[0] and "journalctl --vacuum-size=100M" in elevated_cmds[0], elevated_cmds
+                assert announced and "Pembersihan sistem selesai" in announced[0][0], announced
+        finally:
+            safety._pending = saved_pending
+            sc._storage_sys_running = False
+
+
+def test_dec20_silent_execution_mode():
+    """Verify Mode Tanpa Suara (SILENT_EXECUTION_MODE):
+    - Voice routes enable/disable/query cleanly without colliding with volume_mute or pause_listening
+    - TTS (speak, speak_filler, speak_live, prewarm, core.announce) stays completely muted (except force=True)
+    - User commands guarded by safety.guard (both normal & always=True) execute DIRECTLY without confirmation
+    - Proactive unsolicited offers & misheard guesses (proactive_offer=True) NEVER auto-execute
+    - HUD/settings integration updates events.state['silent_mode'] cleanly
+    """
+    from unittest.mock import patch
+    import brain
+    import config
+    import core
+    import events
+    import safety
+    import settings
+    import system_control as sc
+    import tts
+
+    # 1. Voice routes & zero collision with volume_mute / pause_listening
+    for phrase, expected in [
+        ("mode tanpa suara", ("set_silent_mode", {"enabled": True})),
+        ("aktifkan mode tanpa suara", ("set_silent_mode", {"enabled": True})),
+        ("mode bisu", ("set_silent_mode", {"enabled": True})),
+        ("mode eksekusi langsung", ("set_silent_mode", {"enabled": True})),
+        ("matikan suara digidaw", ("set_silent_mode", {"enabled": True})),
+        ("matikan mode tanpa suara", ("set_silent_mode", {"enabled": False})),
+        ("keluar dari mode tanpa suara", ("set_silent_mode", {"enabled": False})),
+        ("mode bersuara", ("set_silent_mode", {"enabled": False})),
+        ("aktifkan suara digidaw", ("set_silent_mode", {"enabled": False})),
+        ("status mode tanpa suara", ("set_silent_mode", {"enabled": None})),
+        ("matikan suara", ("volume_mute", {})),
+        ("mode senyap", ("pause_listening", {})),
+    ]:
+        got = brain._route(phrase)
+        assert got == expected, f"Route mismatch for {phrase!r}: got {got!r}, expected {expected!r}"
+
+    assert "SILENT_EXECUTION_MODE" in settings.FIELD_MAP
+
+    # 2. Direct execution for user commands (normal + always=True), NEVER auto-executing proactive_offer=True
+    saved_pending = safety._pending
+    saved_silent = config.SILENT_EXECUTION_MODE
+    saved_confirm = config.CONFIRM_DANGEROUS_ACTIONS
+    saved_state_silent = events.state.get("silent_mode", False)
+    try:
+        safety._pending = None
+        config.CONFIRM_DANGEROUS_ACTIONS = True
+        config.SILENT_EXECUTION_MODE = True
+
+        ran = []
+        r1 = safety.guard("kosongkan Tempat Sampah", lambda: ran.append("trash") or "Trash kosong")
+        assert r1 == "Trash kosong" and ran == ["trash"] and not safety.has_pending()
+
+        r2 = safety.guard("kirim WhatsApp", lambda: ran.append("wa") or "WA terkirim", always=True)
+        assert r2 == "WA terkirim" and ran == ["trash", "wa"] and not safety.has_pending()
+
+        # Unsolicited proactive offer MUST NOT auto-execute even in Mode Tanpa Suara!
+        r3 = safety.guard("pindah ke terminal", lambda: ran.append("offer") or "Pindah", always=True, proactive_offer=True)
+        assert r3.startswith(safety.CONFIRMATION_TOKEN) and "offer" not in ran and safety.has_pending()
+        safety._pending = None
+
+        # 3. TTS stays 100% muted in Mode Tanpa Suara (speak, speak_filler, speak_live, core.announce), while force=True works
+        spoke = []
+        with patch.object(tts.tts_engine, "speak", side_effect=lambda text, **kw: spoke.append((text, kw))):
+            tts.speak("Halo Tuan")
+            tts.speak_filler("Sebentar, Tuan.")
+            assert spoke == [], f"TTS must stay silent in SILENT_EXECUTION_MODE: {spoke}"
+            tts.speak("Tes suara manual", force=True)
+            assert len(spoke) == 1 and spoke[0][1].get("force") is True, spoke
+
+        live = tts.LiveSpeech()
+        tts.tts_engine.speak_live(live)
+        assert live.finished.is_set()
+
+        # core.DigidawCore._pc_speaks returns False and announce emits alert silently without opening mic
+        c = core.DigidawCore(voice_enabled=True)
+        assert c._pc_speaks("voice") is False and c._pc_speaks("hud") is False
+        spoken_core = []
+        opened_conv = []
+        with patch.object(tts, "speak", side_effect=lambda *a, **k: spoken_core.append(a)), \
+             patch.object(c, "open_conversation", side_effect=lambda *a, **k: opened_conv.append(a)), \
+             patch("presence.is_away", return_value=False), \
+             patch("presence.busy_reason", return_value=""):
+            assert c.announce("Ada pesan baru dari Rina.", "info", listen=10, push=False) is True
+        assert spoken_core == [] and opened_conv == [], (spoken_core, opened_conv)
+
+        # 4. Toggle via set_silent_mode persists cleanly via settings.save (isolated to temp settings.json)
+        with tempfile.TemporaryDirectory() as td:
+            sf = Path(td) / "settings.json"
+            with replaced(config, SETTINGS_FILE=sf, SILENT_EXECUTION_MODE=False):
+                msg_on = sc.set_silent_mode(True)
+                assert config.SILENT_EXECUTION_MODE is True and events.state["silent_mode"] is True
+                assert msg_on == f"Mode tanpa suara aktif, {config.USER_TITLE}.", msg_on
+                msg_status = sc.set_silent_mode(None)
+                assert "sedang aktif" in msg_status
+                msg_off = sc.set_silent_mode(False)
+                assert config.SILENT_EXECUTION_MODE is False and events.state["silent_mode"] is False
+                assert msg_off == f"Mode suara aktif, {config.USER_TITLE}.", msg_off
+                assert "konfirmasi" not in msg_off.lower()
+                assert tts.PROACTIVE_PRELOAD_TIMEOUT <= 7.0
+    finally:
+        safety._pending = saved_pending
+        config.SILENT_EXECUTION_MODE = saved_silent
+        config.CONFIRM_DANGEROUS_ACTIONS = saved_confirm
+        events.state["silent_mode"] = saved_state_silent
+
+
+def test_dec20_five_telemetry_fixes():
+    """Verify all 5 Dec 20 telemetry-backed fixes:
+    1) paccache -dk2/-duk0 dry-run skips pointless pkexec when 0 packages can be pruned + clean wording
+    2) core.announce(wait=0) waits politely while tts.is_speaking() instead of colliding on tts._lock
+    3) Mode Tanpa Suara Hyprland OSD toast + Mobile HUD silent_mode sync
+    4) STT drops non-owner / speaker-bleed spotter-only & loud-speaker Whisper hallucinations without uploading to Google
+    5) local_llm keeps VRAM loaded on lightweight fullscreen apps (soffice.bin / kitty) unless VRAM is actually low
+    """
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import config
+    import core
+    import local_llm
+    import local_stt
+    import mobile_server
+    import name_spotter
+    import stt
+    import system_control as sc
+    import tts
+    import voiceprint
+
+    # 1. paccache dry-run parsing: 0 candidates -> 0 bytes; real candidates -> exact bytes
+    with replaced(sc, _CLEANUP_PACMAN_DIR=Path("/var/cache/pacman/pkg")), \
+         patch.object(Path, "is_dir", return_value=True), \
+         patch.object(sc.shutil, "which", return_value="/usr/bin/paccache"):
+        with patch.object(sc.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="==> no candidate packages found for pruning\n", stderr="")):
+            b0, n0 = sc._pacman_prunable_bytes()
+            assert b0 == 0 and n0 == 0, (b0, n0)
+        with patch.object(sc.subprocess, "run", side_effect=[
+            SimpleNamespace(returncode=0, stdout="==> finished: 3 packages removed (disk space saved: 100.00 MiB)\n", stderr=""),
+            SimpleNamespace(returncode=0, stdout="==> finished: 1 package removed (disk space saved: 24.50 MiB)\n", stderr=""),
+        ]):
+            b1, n1 = sc._pacman_prunable_bytes()
+            assert n1 == 4 and abs(b1 - int(124.5 * 1024 * 1024)) < 4096, (b1, n1)
+
+    # 2. core.announce(wait=0) waits politely until tts.is_speaking() finishes before speaking
+    c = core.DigidawCore(voice_enabled=False)
+    speaking_checks = [True, True, False]
+    spoke_order = []
+
+    def fake_is_speaking():
+        val = speaking_checks.pop(0) if speaking_checks else False
+        spoke_order.append(("speaking", val))
+        return val
+
+    with replaced(config, SILENT_EXECUTION_MODE=False), \
+         patch.object(tts, "is_speaking", side_effect=fake_is_speaking), \
+         patch.object(tts, "speak", side_effect=lambda t: spoke_order.append(("speak", t))), \
+         patch.object(tts, "prewarm", lambda: None), \
+         patch("presence.is_away", return_value=False), \
+         patch("presence.busy_reason", return_value=""):
+        assert c.announce("Pembersihan sistem selesai.", "info", wait=0, push=False) is True
+    assert spoke_order[-1][0] == "speak" and ("speaking", False) in spoke_order, spoke_order
+
+    # 3. Mode Tanpa Suara Hyprland OSD toast & Mobile HUD silent_mode sync
+    osd_calls = []
+    with patch.dict(os.environ, {"SDL_AUDIODRIVER": "pipewire"}), \
+         replaced(config, SILENT_EXECUTION_MODE=True), \
+         patch("linux_desktop.hyprland", return_value=True), \
+         patch("linux_desktop.run", side_effect=lambda cmd, **kw: osd_calls.append(list(cmd))):
+        core._silent_osd_until = 0.0
+        core._silent_osd("Mode santai.", level="ok")
+        core._silent_osd('Tidak dipahami: "Komodo santai"', level="warn")
+    assert any(c[:2] == ["hyprctl", "notify"] and "✓ Mode santai." in c[-1] for c in osd_calls), osd_calls
+    assert any(c[:2] == ["hyprctl", "dismissnotify"] for c in osd_calls), osd_calls
+    assert any(c[:2] == ["hyprctl", "notify"] and "⚠ Tidak dipahami" in c[-1] for c in osd_calls), osd_calls
+
+    mobile_html = (Path(__file__).resolve().parents[1] / "hud" / "mobile.html").read_text(encoding="utf-8")
+    assert 'id="silentModeBtn"' in mobile_html and "pcSilent" in mobile_html
+    with replaced(config, SILENT_EXECUTION_MODE=True):
+        st_mob = mobile_server._state()
+        assert st_mob.get("silent_mode") is True, st_mob
+
+    # 4. STT drops non-owner / speaker-bleed spotter hits & loud-speaker Whisper hallucinations with ZERO Google STT calls
+    eng = stt.stt_engine
+    google_calls = []
+    with replaced(local_stt, available=lambda size=None: True, transcribe=lambda *a, **k: "selamat siang semuanya"), \
+         replaced(name_spotter.spotter, sure=lambda s: s >= 0.9), \
+         replaced(voiceprint, not_mine=lambda s: True), \
+         replaced(eng, voice_of=lambda s, e, wait=0.15: (0.10, None),
+                  _recognize=lambda audio: google_calls.append("google") or "selamat siang",
+                  online=True, needs_full_text=lambda: False,
+                  on_wake_hint=lambda text: True, on_wake_unconfirmed=lambda: None), \
+         replaced(config, STT_PRIVACY_MODE=True):
+        out_other = eng._recognize_smart(None, 1.0, spot=0.98, own=0.05, started=10.0, ended=11.0)
+    assert out_other == "" and google_calls == [], (out_other, google_calls)
+
+    with replaced(local_stt, available=lambda size=None: True, transcribe=lambda *a, **k: "Digidaw mantap"), \
+         replaced(name_spotter.spotter, sure=lambda s: False), \
+         replaced(eng, _recognize=lambda audio: google_calls.append("google") or "Digidaw",
+                  online=True, needs_full_text=lambda: False,
+                  on_wake_hint=lambda text: True, on_wake_unconfirmed=lambda: None), \
+         replaced(config, STT_PRIVACY_MODE=True):
+        out_vid = eng._recognize_smart(None, 1.0, spot=0.1, own=0.75, started=20.0, ended=21.0)
+    assert out_vid == "" and google_calls == [], (out_vid, google_calls)
+
+    # 5. local_llm keeps VRAM loaded on fullscreen soffice.bin / kitty when VRAM is healthy, still releases for games
+    saved_last = local_llm._last_request
+    saved_rel = local_llm._vram_released
+    saved_kind = local_llm._vram_release_kind
+    try:
+        local_llm._last_request = time.time() - 600
+        local_llm._vram_released = False
+        local_llm._vram_release_kind = ""
+        released = []
+        with replaced(local_llm, release_vram=lambda r, kind="": released.append((r, kind)) or True), \
+             replaced(config, LOCAL_VRAM_AUTO=True, BRAIN_MODE="hybrid"):
+            office_fs = {"process": "soffice.bin", "class": "libreoffice-impress", "title": "Slide", "fullscreen": 2}
+            assert local_llm.maybe_manage_vram(front=office_fs, away_seconds=0, free_vram_mb=900) == ""
+            assert released == [], f"LibreOffice fullscreen should not unload VRAM when free_vram_mb=900: {released}"
+            # Low VRAM while fullscreen LibreOffice still releases safely
+            assert local_llm.maybe_manage_vram(front=office_fs, away_seconds=0, free_vram_mb=180) == "released"
+            assert len(released) == 1
+    finally:
+        local_llm._last_request = saved_last
+        local_llm._vram_released = saved_rel
+        local_llm._vram_release_kind = saved_kind
+
+
+def test_dec22_all_stability_and_features():
+    """Verify all Dec 22 stability fixes (A1-A5) and new features (B1-B5):
+    A1: User-input misses ('tidak ditemukan') never create tool.* health incidents + diag.resolve_by_id
+    A2: Edge TTS exponential backoff while keeping EDGE_PROBE_EVERY <= 5
+    A3: Non-hedged Google STT capped at NON_HEDGED_TIMEOUT (<= 5s) + whisper-base kept warm longer offline
+    A4: _wait_pipewire_ready helper + _desktop_osd helper for boot_dormant calls
+    A5: agent_monitor filters /tmp & .work from remember_project and _discover_projects
+    B1: Notification burst gathering window (8s) + per-contact summarize_notifications route
+    B2: HUD /api/memory endpoint & Memori & Konteks panel present
+    B3: jadwal_kuliah.activate_class_mode() + 'mode kuliah' route
+    B4: Developer cockpit routes (daftar proyek, status proyek X, buka proyek X)
+    B5: Mobile HUD quick action buttons (Bersihkan, Kesehatan, Mode kuliah, Mode fokus, Proyek)
+    """
+    from unittest.mock import patch
+    import datetime
+    import agent_monitor
+    import brain
+    import core
+    import diag
+    import events
+    import jadwal_kuliah
+    import local_stt
+    import notifications
+    import stt
+    import tts
+
+    # A1: User-input miss must not create tool.run_protocol incident
+    with tempfile.TemporaryDirectory() as td:
+        inc_file = Path(td) / "incidents.json"
+        saved_inc_file = diag.INCIDENTS_FILE
+        saved_incs = list(diag._incidents)
+        saved_loaded = diag._loaded
+        import self_health
+        saved_tf = dict(self_health._tool_failures)
+        try:
+            diag.INCIDENTS_FILE = inc_file
+            diag._incidents.clear()
+            diag._loaded = True
+            self_health._tool_failures.clear()
+            miss = "Rutinitas 'selfie' tidak ditemukan, Tuan. Yang ada: santai, fokus."
+            self_health.note_command_outcome("mode selfie", [("run_protocol", {}, miss)], miss)
+            self_health.note_command_outcome("mode selfie", [("run_protocol", {}, miss)], miss)
+            assert not any(i["key"] == "tool.run_protocol" for i in diag.recent(active_only=True)), diag.recent()
+            # Genuine internal error DOES record and can be dismissed by id
+            inc = diag.record("tool.fake", "Fitur fake gagal 2x", severity="warning", subsystem="tools")
+            assert diag.resolve_by_id(inc["id"]) is True
+            assert not any(i["id"] == inc["id"] for i in diag.recent(active_only=True))
+        finally:
+            diag.INCIDENTS_FILE = saved_inc_file
+            diag._incidents[:] = saved_incs
+            diag._loaded = saved_loaded
+            self_health._tool_failures.clear()
+            self_health._tool_failures.update(saved_tf)
+
+    # A2: Edge backoff constants & streak escalation
+    assert tts.EDGE_PROBE_EVERY <= 5 and tts.EDGE_PROBE_MAX_SECONDS >= 60 and tts.EDGE_BREAK_MAX_SECONDS >= 90
+    eng_t = tts.NeuralVoice.__new__(tts.NeuralVoice)
+    eng_t._probing = True
+    eng_t._edge_fail_streak = 0
+    eng_t.edge_down_until = 0.0
+    t0 = time.time()
+    eng_t.edge_failed()
+    d1 = eng_t.edge_down_until - t0
+    t0 = time.time()
+    eng_t.edge_failed()
+    d2 = eng_t.edge_down_until - t0
+    assert d2 > d1 + 10.0, (d1, d2)
+
+    # A3: Non-hedged timeout <= 5.0 s & offline keep-warm > 90 s
+    assert stt.NON_HEDGED_TIMEOUT <= 5.0
+    assert local_stt.SECONDARY_IDLE_SECONDS <= 90.0
+    with patch.dict(events.state, online=False):
+        assert local_stt._secondary_idle_limit() >= 240.0
+
+    # A4: _desktop_osd emits hyprctl notify & _wait_pipewire_ready exists
+    osd_calls = []
+    with patch.dict(os.environ, {"SDL_AUDIODRIVER": "pipewire"}), \
+         patch("linux_desktop.hyprland", return_value=True), \
+         patch("linux_desktop.run", side_effect=lambda cmd, **kw: osd_calls.append(list(cmd))):
+        core._silent_osd_until = 0.0
+        core._desktop_osd('Siaga awal — ucapkan "Digidaw aktif"')
+    assert osd_calls and osd_calls[0][:2] == ["hyprctl", "notify"] and "Digidaw aktif" in osd_calls[0][-1]
+    assert callable(stt._wait_pipewire_ready)
+
+    # A5: Filter /tmp & .work from coding project history
+    assert agent_monitor._is_temp_project("/tmp/digidaw-diag") is True
+    assert agent_monitor._is_temp_project("/home/adam/Documents/.work/g123") is True
+    assert agent_monitor._is_temp_project("/home/adam/Project/digidaw") is False
+    cleaned = agent_monitor._clean_project_history([
+        {"name": "digidaw-diag", "path": "/tmp/digidaw-diag"},
+        {"name": "digidaw", "path": "/home/adam/Project/digidaw"},
+    ])
+    assert [x["name"] for x in cleaned] == ["digidaw"], cleaned
+
+    # B1: Burst gather window >= 6s & per-contact summary routing
+    assert notifications.GATHER_SECONDS >= 6
+    assert brain._route("ringkas chat dari Myprincess")[0] == "summarize_notifications"
+
+    # B2 & B5: HUD Memory panel & Mobile HUD quick chips present
+    hud_html = (Path(__file__).resolve().parents[1] / "hud" / "index.html").read_text(encoding="utf-8")
+    assert "Memori & Konteks" in hud_html and "/api/memory" in hud_html and "self_health:dismiss:" in hud_html
+    mob_html = (Path(__file__).resolve().parents[1] / "hud" / "mobile.html").read_text(encoding="utf-8")
+    for label in ("bersihkan penyimpanan", "cek kesehatan digidaw", "mode kuliah", "mode fokus", "daftar proyek"):
+        assert label in mob_html, f"Missing mobile quick chip: {label}"
+
+    # B3: Class mode helper & voice route
+    assert brain._route("mode kuliah") == ("activate_class_mode", {})
+    with patch("protocols.load", return_value={}), \
+         patch("media.media_control", return_value="ok"), \
+         patch("pc_control.do_not_disturb", return_value="ok"), \
+         patch("system_control.set_brightness", return_value="ok"), \
+         patch.object(jadwal_kuliah, "day_sentence", return_value="Hari ini tidak ada kuliah, Tuan."), \
+         patch.object(jadwal_kuliah, "_rain_hint_soon", return_value=""), \
+         patch("agenda._ensure_loaded", return_value=None), \
+         patch("agenda.upcoming", return_value=[]):
+        cm = jadwal_kuliah.activate_class_mode()
+        assert "Mode kuliah aktif" in cm and "Jangan Ganggu aktif" in cm, cm
+    with patch("protocols.load", return_value={}), \
+         patch("media.media_control", return_value="ok"), \
+         patch("pc_control.do_not_disturb", return_value="ok"), \
+         patch("system_control.set_brightness", return_value="ok"), \
+         patch.object(jadwal_kuliah, "day_sentence", return_value="Hari ini tidak ada kuliah, Tuan."), \
+         patch.object(jadwal_kuliah, "_rain_hint_soon", return_value=""), \
+         patch("agenda._ensure_loaded", return_value=None), \
+         patch("agenda.upcoming", return_value=[(datetime.date.today(), {"title": "Kumpul Tugas"})]), \
+         patch("agenda.when_text", return_value="hari ini"):
+        cm2 = jadwal_kuliah.activate_class_mode()
+        assert "Agenda dekat: Kumpul Tugas hari ini." in cm2, cm2
+
+    # B4: Developer cockpit voice routes
+    assert brain._route("daftar proyek") == ("list_coding_projects", {})
+    assert brain._route("status proyek digidaw") == ("project_status", {"name": "digidaw"})
+    assert brain._route("buka proyek hyprland") == ("open_last_coding_project", {"name": "hyprland"})
+    assert brain._route("buka proyek terakhir") == ("open_last_coding_project", {})
+
+
 if __name__ == "__main__":
     tests = [
         test_installer_requirements_and_lf,
@@ -1063,6 +2135,13 @@ if __name__ == "__main__":
         test_dec7_midday_usage_fixes,
         test_dec9_usage_fixes,
         test_dec14_usage_and_system_fixes,
+        test_dec15_health_and_voice_hearing_fixes,
+        test_dec16_alarm_100_percent_and_hyprcontrol_settings,
+        test_dec17_five_refinements_tts_agents_gesture_hyprcontrol_stt,
+        test_dec20_storage_cleanup_full_arch,
+        test_dec20_silent_execution_mode,
+        test_dec20_five_telemetry_fixes,
+        test_dec22_all_stability_and_features,
     ]
     for fn in tests:
         fn()

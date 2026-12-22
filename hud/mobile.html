@@ -65,6 +65,7 @@
   .listen.armed { color: var(--warm); border-color: color-mix(in srgb, var(--warm) 55%, transparent); background: var(--warm-soft); }
   .pc-mode { padding: 0 11px; }
   .pc-mode.paused { color: var(--warm); border-color: color-mix(in srgb, var(--warm) 55%, transparent); background: var(--warm-soft); }
+  .pc-mode.silent-on { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.55); background: rgba(167, 139, 250, 0.16); }
   @media (max-width: 400px) {
     .top { gap: 5px; }
     .top-acts { gap: 4px; }
@@ -514,6 +515,7 @@
   <header class="top">
     <div class="brand"><div class="orb"><i></i></div><div style="min-width:0"><b>DIGIDAW</b><small id="statusText">terhubung</small></div></div>
     <div class="top-acts">
+      <button class="listen pc-mode" id="silentModeBtn" type="button" title="Mode Tanpa Suara (senyap TTS + eksekusi langsung tanpa konfirmasi)"><span>Bisu</span></button>
       <button class="listen pc-mode" id="pcModeBtn" type="button" title="Mode Senyap / Aktifkan PC"><span>Senyap</span></button>
       <button class="listen" data-listen type="button" title="Mode dengar: HP mendengar panggilan &quot;Digidaw&quot;"><svg class="ic"><use href="#i-ear"/></svg><span>Dengar</span></button>
       <button class="round" id="openSet" type="button" aria-label="Pengaturan"><svg class="ic"><use href="#i-gear"/></svg></button>
@@ -548,6 +550,11 @@
         <button class="bedside" type="button" data-say="saya bangun">Saya bangun</button>
         <button type="button" data-say="apakah ada pesan masuk">Pesan masuk</button>
         <button type="button" data-say="rangkum pesan masuk">Rangkum chat</button>
+        <button type="button" data-say="bersihkan penyimpanan">Bersihkan</button>
+        <button type="button" data-say="cek kesehatan digidaw">Kesehatan</button>
+        <button type="button" data-say="mode kuliah">Mode kuliah</button>
+        <button type="button" data-say="mode fokus">Mode fokus</button>
+        <button type="button" data-say="daftar proyek">Proyek</button>
         <button type="button" data-say="apakah ada telepon masuk">Cek telepon</button>
         <button type="button" data-say="berita hari ini">Berita</button>
         <button type="button" data-say="buka catatan">Catatan</button>
@@ -820,7 +827,7 @@
   const BULAN = ["JAN", "FEB", "MAR", "APR", "MEI", "JUN", "JUL", "AGU", "SEP", "OKT", "NOV", "DES"];
   const HARI = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
   const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
-  let timer = null, sse = null, sseRefreshTimer = 0, volBusy = 0, lastAlertTs = null, tab = "talk", pcStatus = "idle", pcDormant = false;
+  let timer = null, sse = null, sseRefreshTimer = 0, volBusy = 0, lastAlertTs = null, tab = "talk", pcStatus = "idle", pcDormant = false, pcSilent = false;
 
   async function api(path, body) {
     const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw": "1" }, body: JSON.stringify(body) };
@@ -984,6 +991,10 @@
     buzz(15);
     send(pcStatus === "paused" ? "aktif" : "mode senyap");
   });
+  $("silentModeBtn").addEventListener("click", () => {
+    buzz(15);
+    send(pcSilent ? "matikan mode tanpa suara" : "mode tanpa suara");
+  });
   $("msgPill").addEventListener("click", () => {
     const body = openSheet("Pesan & panggilan masuk"), list = el("div", "acts-list");
     list.style.marginTop = "2px";
@@ -1014,7 +1025,7 @@
   }
   document.addEventListener("pointerdown", unlockAudio, { once: false, passive: true });
   function speakOnPhone(text, force = false) {
-    if (!text || (!force && voiceMode() === "pc")) return null;
+    if (!text || (!force && (voiceMode() === "pc" || pcSilent))) return null;
     player.src = `/api/tts?text=${encodeURIComponent(text.slice(0, 600))}`;
     // resolves when the phone has finished saying it (or couldn't: no sound within 6 s, an error)
     return new Promise((resolve) => {
@@ -1665,13 +1676,20 @@
     if (up && up.running) $("updText").textContent = up.phase === "memasang" && up.total ? `Update ${up.done}/${up.total}` : `Update: ${up.phase || "berjalan"}`;
     const st = s.status || "idle";
     pcDormant = !!s.boot_dormant;
+    pcSilent = !!s.silent_mode;
     document.body.className = `st-${st}${$("shot").classList.contains("full") ? " shot-full" : ""}${document.body.classList.contains("kb-open") ? " kb-open" : ""}`;
     $("statusText").textContent = st === "paused"
       ? (pcDormant ? "Siaga awal · ketuk Aktifkan" : "Mode senyap di PC")
-      : ({ thinking: "Sedang berpikir…", speaking: "Sedang bicara", listening: "Mendengarkan" }[st] || "Siaga aktif");
+      : (pcSilent && st === "idle" ? "Mode tanpa suara · langsung"
+         : ({ thinking: "Sedang berpikir…", speaking: "Sedang bicara", listening: "Mendengarkan" }[st] || "Siaga aktif"));
     const modeBtn = $("pcModeBtn");
     modeBtn.classList.toggle("paused", st === "paused");
     modeBtn.querySelector("span").textContent = st === "paused" ? "Aktifkan" : "Senyap";
+    const silentBtn = $("silentModeBtn");
+    if (silentBtn) {
+      silentBtn.classList.toggle("silent-on", pcSilent);
+      silentBtn.querySelector("span").textContent = pcSilent ? "Bisu ●" : "Bisu";
+    }
   }
   /* what's next, from the alarms and the agenda together */
   let timersNow = [], agendaNow = [];

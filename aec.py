@@ -18,6 +18,7 @@ thing sent to Google without the name in it, and only while Digidaw is talking a
 Linux with PipeWire or PulseAudio (pactl, parec) only; anywhere else Digidaw can only be interrupted by the hotkey or the HUD.
 """
 import array
+import bisect
 import collections
 import fcntl
 import os
@@ -45,6 +46,7 @@ except ImportError:
     _rfft, _irfft = np.fft.rfft, np.fft.irfft
 
 import config
+from digidaw import listening
 import diag
 import events
 import metrics
@@ -233,8 +235,7 @@ class Listener:
         self.on_voice = on_voice
         self.echo: collections.deque = collections.deque(maxlen=ECHO_WINDOW)
         self.room: collections.deque = collections.deque(maxlen=ROOM_FRAMES)    # what the filter leaves while Digidaw itself is quiet, with a video or music playing or not
-        self._room_cached = 0.0
-        self._room_dirty = 0
+        self._room_sorted: list[float] = []
         self.echo_share = ECHO_SHARE
         self.not_before = 0.0
         self.false_alarms = 0
@@ -256,22 +257,17 @@ class Listener:
         self.not_before = 0.0
 
     def note_room(self, level: float):
+        # Maintain the exact sliding percentile, including duplicate energy levels.
+        ordered = self._room_sorted
+        if len(self.room) == self.room.maxlen:
+            ordered.pop(bisect.bisect_left(ordered, self.room[0]))
         self.room.append(level)
-        self._room_dirty += 1
-        if self._room_dirty >= 8 or len(self.room) < 16:
-            ordered = sorted(self.room)
-            self._room_cached = ordered[len(ordered) // 3]
-            self._room_dirty = 0
+        bisect.insort(ordered, level)
 
     def room_level(self) -> float:
-        """Not the middle: the user's own command just before the answer is in here too, and it would raise the bar for "cukup" for the whole answer."""
-        if not self.room:
-            return 0.0
-        if self._room_dirty:
-            ordered = sorted(self.room)
-            self._room_cached = ordered[len(ordered) // 3]
-            self._room_dirty = 0
-        return self._room_cached
+        """The lower third of the last nine seconds, ignoring brief loud commands."""
+        ordered = self._room_sorted
+        return ordered[len(ordered) // 3] if ordered else 0.0
 
     def end_level(self) -> float:
         return max(END_LEAST, self.room_level() * END_FACTOR)
@@ -457,6 +453,8 @@ def _listen(heard: queue.Queue):
     while not _stopping.is_set():
         try:
             devices = _devices()
+            if devices[0]:
+                listening.select(devices[0], system=True)
             if not all(devices):
                 raise RuntimeError("mikrofon atau speaker tidak ditemukan")
             state["bt"] = "bluez" in devices[1].lower()
@@ -654,7 +652,10 @@ def _listen(heard: queue.Queue):
                     _ready.set()
                 if not speaking:
                     listener.note_room(level)    # something else is playing. (This wasn't counted: with TikTok on, the room stayed at 0, its sound held the speech, and the speech stayed held because it went on, 6 Nov)
+                listening.note_echo(predicted_level)
                 listener.echo_share = trust.share() if good else ECHO_SHARE
+                if good and config.ADAPTIVE_AUDIO and listener.false_alarms:
+                    listener.echo_share *= 1 + .05 * min(3, listener.false_alarms)
                 frame = np.clip(samples, -32768, 32767).astype(np.int16).tobytes()
                 if onset_grace > 0:
                     onset_grace -= 1

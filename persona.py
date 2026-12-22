@@ -1312,7 +1312,7 @@ def speak(reply: str) -> str:
     if not raw or not raw.strip(" .!?,"):
         return reply.strip()
     usual, _state["usual"] = _state["usual"], False
-    in_a_row = _in_a_row(now)
+    in_a_row = config.SPEECH_STYLE != "full" and _in_a_row(now)
     style = "terse" if in_a_row else "usual" if usual else ""
     options = _special(raw, now) or (variants(reply, style=style) if style else []) or variants(reply)
     if style and options == [raw]:
@@ -1556,12 +1556,15 @@ def warm_phrases() -> list[str]:
     """Replies worth having ready in the voice cache: the user's favourite apps and sites, workspaces and the
     everyday answers (a few wordings each)."""
     import habits
-    replies = [f"Maaf {T}, kurang jelas. Maksudnya apa?", f"Baik, {T}.", f"Sama-sama, {T}.", f"Baik, {T}, tidak jadi."]
+    replies = [f"Maaf {T}, kurang jelas. Maksudnya apa?", f"Baik, {T}.", f"Sama-sama, {T}.", f"Baik, {T}, tidak jadi.",
+               f"Mode suara aktif, {T}."]
     replies += [f"Membuka {brand(n)}, {T}." for n in habits.favourites("app", 8) + habits.favourites("web", 6)]
     replies += [f"{brand(n)} sudah ditutup, {T}." for n in habits.favourites("app", 6)]
     replies += [f"Pindah ke workspace {n}, {T}." for n in range(1, 7)]
-    replies += [f"Volume diatur ke {n} persen, {T}." for n in (10, 20, 30, 40, 50, 60, 70, 80, 100)]
-    replies += [f"Kecerahan layar diatur ke {n} persen, {T}." for n in (20, 40, 50, 60, 80, 100)]
+    replies += [f"Volume diatur ke {n} persen, {T}." for n in (5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 100)]
+    replies += [f"Kecerahan layar diatur ke {n} persen, {T}." for n in (5, 10, 20, 30, 40, 50, 60, 70, 80, 100)]
+    replies += [f"Kecepatan kipas diatur ke {n} persen, {T}." for n in (5, 10, 20, 30, 50)]
+    replies += [f"Lampu diubah ke warna merah, {T}.", f"Lampu mode santai aktif, {T}."]
     replies += [f"Melanjutkan pemutaran, {T}.", f"Media di-pause, {T}.", f"Teks sudah saya ketik, {T}.",
                 f"Mikrofon sistem dinyalakan kembali, {T}.",
                 f"Mode jangan ganggu aktif. Notifikasi disenyapkan, {T}.", f"Mode jangan ganggu dimatikan, {T}.",

@@ -216,6 +216,181 @@ def test_brief_tracking_loss_preserves_drag_but_timeout_releases_once():
     assert [a for a in resumed if a[0].startswith("left_")] == [("left_up",)]
 
 
+def test_zoom_exit_requires_a_fresh_pinch():
+    opened = _make_hand(index_pinch=0.80)
+    closed = _make_hand(index_pinch=0.18)
+    second = _make_hand(cx=0.75, index_pinch=0.18)
+    spread = _make_hand(cx=0.83, index_pinch=0.18)
+    for mode in ("absolute", "relative"):
+        for delay in (0.12, 0.46):
+            sm = gm.GestureStateMachine(cursor_mode=mode, two_hand_zoom=True)
+            sm.update(opened, 1.00)
+            sm.update(closed, 1.04, second_pts=second)
+            assert sm.update(closed, 1.08, second_pts=spread) == [("zoom_delta", 1)]
+            # One hand disappears, the other is still pinched.
+            actions = sm.update(closed, 1.12) + sm.update(closed, 1.16)
+            actions += sm.update(closed, 1.12 + delay) + sm.update(opened, 1.65)
+            assert not any(a[0].startswith("left_") for a in actions), actions
+            sm.update(closed, 1.70)
+            sm.update(closed, 1.74)
+            assert sm.update(opened, 1.78) == [("left_click",)]
+
+
+def test_yield_cancels_drag_and_preserves_live_calibration():
+    opened = _make_hand(index_pinch=0.80)
+    closed = _make_hand(index_pinch=0.18)
+    shifted = _make_hand(cx=0.63, index_pinch=0.18)
+    for drag in (False, True):
+        sm = gm.GestureStateMachine()
+        sm.update(opened, 1.00)
+        sm.update(closed, 1.04)
+        sm.update(closed, 1.08)
+        if drag:
+            assert ("left_down",) in sm.update(closed, 1.42)
+        assert sm.update(shifted, 1.46, yielded=True) == ([("left_up",)] if drag else [])
+        assert sm.update(shifted, 1.50, yielded=True) == []
+        assert sm.pose == "yield" and sm.last_aim_raw == gm.analyze_hand(shifted)["aim"]
+        actions = sm.update(shifted, 1.54) + sm.update(shifted, 1.58) + sm.update(opened, 1.62)
+        assert not any(a[0].startswith("left_") for a in actions), actions
+        sm.update(None, 1.70)
+        sm.update(None, 2.10)
+        assert sm.calibrate_center() is None
+
+
+def test_secondary_clicks_require_consecutive_contacts():
+    for ring, name in ((False, "right_click"), (True, "middle_click")):
+        sm = gm.GestureStateMachine(media_shortcuts=True)
+        opened = _make_hand(middle=True, ring=ring)
+        pinch = {"ring_pinch": 0.21} if ring else {"middle_pinch": 0.31}
+        closed = _make_hand(index=False, **pinch)
+        for i, hand in enumerate((opened, closed, opened, closed)):
+            assert (name,) not in sm.update(hand, 1.00 + 0.16 * i)
+        assert sm.update(closed, 1.64) == [(name,)]
+
+
+def test_calibration_retries_invalid_corners_without_changing_sensitivity():
+    from unittest.mock import patch
+
+    sm = gm.GestureStateMachine(mirror=True)
+    with (
+        patch.object(gm, "_sm", sm),
+        patch.object(gm, "_saved_center", [0.5, 0.45]),
+        patch.object(gm, "_cal2_tl", None),
+        patch.object(gm, "is_active", return_value=True),
+        patch.object(gm, "gesture_sensitivity") as save,
+    ):
+        sm.update(_make_hand(cx=0.70, cy=0.45), 1.0, yielded=True)
+        assert gm.calibrate_corner("tl")["ok"] and gm.status()["calibration_pending"]
+        assert not gm.calibrate_corner("br")["ok"]
+        sm.update(_make_hand(cx=0.85, cy=0.30), 1.1, yielded=True)
+        assert not gm.calibrate_corner("br")["ok"]
+        sm.update(None, 1.2)
+        assert not gm.calibrate_corner("br")["ok"]
+        save.assert_not_called()
+        sm.update(_make_hand(cx=0.35, cy=0.80), 1.3, yielded=True)
+        result = gm.calibrate_corner("br")
+        assert result["ok"] and not gm.status()["calibration_pending"]
+        save.assert_called_once_with(level=result["sensitivity"])
+        gm.calibrate_corner("tl")
+        gm.calibrate(reset=True)
+        assert not gm.status()["calibration_pending"]
+
+
+def test_magnetic_snap_discards_stale_targets():
+    from unittest.mock import patch
+
+    snapper = gm._MagneticSnapper()
+    with patch.object(gm.config, "GESTURE_MAGNETIC_SNAP", True), patch.object(gm, "time") as clock:
+        clock.monotonic.return_value = 10.0
+        snapper.set_targets([(960, 540)])
+        assert snapper.snap_norm(0.505, 0.5) == (0.5, 0.5, True)
+        clock.monotonic.return_value += snapper.MAX_TARGET_AGE + 0.1
+        assert snapper.snap_norm(0.505, 0.5) == (0.505, 0.5, False)
+        snapper.set_targets([(960, 540)])
+        with patch("linux_desktop._hypr_json", return_value={}):
+            snapper._refresh_worker()
+        assert snapper.snap_norm(0.505, 0.5) == (0.505, 0.5, False)
+
+
+def test_preview_only_encodes_requested_frames():
+    from unittest.mock import patch
+
+    sm = gm.GestureStateMachine()
+    with (
+        patch.dict(gm._preview, frame=None, jpeg=None, requested_at=-float("inf")),
+        patch.object(gm, "_render_preview", return_value=b"image") as render,
+        patch.object(gm, "time") as clock,
+    ):
+        clock.monotonic.return_value = 10.0
+        assert gm.get_preview_jpeg() == b""
+        for i in range(30):
+            clock.monotonic.return_value = 10.0 + i / 30
+            sm.pose = "point"
+            gm._publish_preview(i, None, sm, False, None)
+            sm.pose = "pause"
+            if i % 4 == 3:
+                assert gm.get_preview_jpeg() == gm.get_preview_jpeg() == b"image"
+                assert render.call_args.args[0] == i and render.call_args.args[2].pose == "point"
+        assert render.call_count == 7
+        clock.monotonic.return_value = 12.0
+        gm._publish_preview(30, None, sm, False, None)
+        assert gm._preview["frame"] is None and gm.get_preview_jpeg() == b""
+        assert render.call_count == 7
+
+
+def test_worker_guards_camera_and_discards_stopped_frames():
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import numpy as np
+
+    with (
+        patch.object(gm, "ensure_model", return_value=gm.MODEL_PATH),
+        patch.object(gm, "_open_camera") as camera,
+        patch("mediapipe.tasks.python.vision.HandLandmarker.create_from_options") as create,
+        patch.object(gm, "VirtualPointer") as pointer,
+        patch.object(gm, "_MagneticSnapper") as snapper,
+        patch.object(gm, "_active_app_context", return_value=("desktop", {})),
+        patch.object(gm, "_emit_state"),
+        patch.object(gm, "_say"),
+        patch.object(gm, "_reclaim_memory"),
+        patch.dict(gm._state),
+        patch("presence._locked") as locked,
+        patch("presence.in_call") as in_call,
+        patch("presence.is_away", return_value=False),
+        patch("presence.touch"),
+        patch("hud_server.close_gesture_pip"),
+        patch("screen_agent.running", return_value=False),
+        patch.object(gm, "_should_auto_yield", return_value=False),
+    ):
+        for locked.return_value, in_call.return_value in ((True, ""), (False, "meeting")):
+            gm._state.update(active=True, pose="starting")
+            gm._worker(gm._gen, threading.Event())
+            assert not gm.status()["active"] and gm.status()["pose"] == "off"
+            camera.assert_not_called()
+        locked.return_value, in_call.return_value = False, ""
+        stop = threading.Event()
+        cap = camera.return_value
+        cap.read.return_value = (True, np.full((32, 32, 3), 100, dtype=np.uint8))
+        hand = [SimpleNamespace(x=x, y=y, z=0.0) for x, y in _make_hand()]
+        results = iter(([], [hand]))
+
+        def detect(image, timestamp):
+            hands = next(results)
+            if hands:
+                stop.set()
+            return SimpleNamespace(hand_landmarks=hands)
+
+        create.return_value.detect_for_video.side_effect = detect
+        gm._worker(gm._gen, stop)
+        assert cap.read.call_count == 2 and not gm.status()["error"]
+        pointer.return_value.apply.assert_not_called()
+        snapper.return_value.refresh_async.assert_not_called()
+        create.return_value.close.assert_called_once()
+        cap.release.assert_called_once()
+
+
 def test_camera_read_failures_release_drag_before_shutdown():
     from itertools import count
     from unittest.mock import Mock, patch
@@ -248,7 +423,7 @@ def test_camera_read_failures_release_drag_before_shutdown():
         patch("presence.in_call", return_value=False),
         patch("hud_server.close_gesture_pip"),
     ):
-        worker_clock.time.side_effect = lambda: next(clock) / 10
+        worker_clock.monotonic.side_effect = lambda: next(clock) / 10
         gm._worker(gm._gen, stop)
         assert cap.read.call_count == 8
         pointer.return_value.apply.assert_called_once_with(("left_up",))
@@ -376,6 +551,92 @@ def test_right_click_scroll_clutch_and_shortcuts():
     a_sw = sm.update(_make_hand(cx=0.40, cy=0.65, index=True, middle=True, ring=True, pinky=False), 5.20)
     # Mirrored: raw cx 0.70 -> 0.40 means mirrored x went 0.30 -> 0.60 (rightward = +1)
     assert a_sw == [("workspace_delta", 1)], a_sw
+
+
+def _open_palm(x, y=0.65):
+    return _make_hand(cx=x, cy=y, thumb=True, middle=True, ring=True, pinky=True)
+
+
+def test_palm_swipe_direction_cooldown_and_resume():
+    for mirror in (True, False):
+        for mode in ("absolute", "relative"):
+            sm = gm.GestureStateMachine(mirror=mirror, cursor_mode=mode, media_shortcuts=False)
+            sign = -1 if mirror else 1
+            # Holding the hand still before a swipe must not expire the gesture.
+            for i in range(30):
+                assert sm.update(_open_palm(0.5), 1 + i / 30) == []
+                assert sm.pose == "pause"
+            actions = []
+            for i in range(1, 9):
+                actions += sm.update(_open_palm(0.5 + sign * 0.04 * i), 2 + i / 30)
+            assert actions == [("palm_swipe", 1)] and sm.pose == "palm_swipe"
+            # Returning the hand to the middle immediately should not undo the switch.
+            assert sm.update(_open_palm(0.5), 2.45) == []
+            assert sm.update(_open_palm(0.5), 3.30) == []
+            assert sm.update(_open_palm(0.5 - sign * 0.10), 3.40) == []
+            assert sm.update(_open_palm(0.5 - sign * 0.23), 3.50) == [("palm_swipe", -1)]
+            resumed = sm.update(_make_hand(index_pinch=0.8), 3.55)
+            assert sm.pose == "point" and all(a[0] == "move_abs" for a in resumed)
+
+
+def test_palm_swipe_rejects_noise_and_interrupted_tracking():
+    start, end = _open_palm(0.65), _open_palm(0.35)
+    for frames in (
+        [(start, 1.0), (_open_palm(0.60), 1.1), (start, 1.2)],
+        [(start, 1.0), (_open_palm(0.42, 0.35), 1.2)],
+        [(start, 1.0), (_open_palm(0.5), 1.4), (end, 1.8)],
+        [(start, 1.0), (start, 1.1), (end, 1.13), (start, 1.16)],
+        [(start, 1.0), (None, 1.1), (end, 1.2)],
+        [(start, 1.0), (_make_hand(index=False), 1.1), (end, 1.2)],
+    ):
+        sm = gm.GestureStateMachine()
+        for hand, now in frames:
+            assert sm.update(hand, now) == []
+    for interruption in ({"handedness": "Left"}, {"yielded": True}, {"second_pts": end}):
+        sm = gm.GestureStateMachine()
+        sm.update(start, 1.0)
+        assert sm.update(end, 1.1, **interruption) == []
+        assert sm.update(end, 1.2) == []
+
+
+def test_palm_swipe_uses_adjacent_workspace_in_every_profile():
+    from unittest.mock import patch
+
+    with (
+        patch.dict(gm._state, profile="browser"),
+        patch.object(gm, "_active_app_context") as profile,
+        patch.object(gm, "_play_tick") as tick,
+        patch.object(gm, "_emit_state"),
+        patch("linux_desktop.switch_workspace", return_value=True) as switch,
+    ):
+        for delta, target in ((1, "+1"), (-1, "-1")):
+            gm._run_digidaw_shortcut(("palm_swipe", delta))
+            switch.assert_called_with(target)
+        assert switch.call_count == tick.call_count == 2
+        switch.return_value = False
+        gm._run_digidaw_shortcut(("palm_swipe", -1))
+        assert gm.status()["last_action"] == "Gagal pindah workspace" and tick.call_count == 2
+        profile.assert_not_called()
+
+
+def test_palm_swipe_live_toggle_keeps_pause():
+    from unittest.mock import patch
+
+    assert "GESTURE_PALM_SWIPE" in settings.FIELD_MAP
+    with (
+        patch.object(gm.config, "GESTURE_PALM_SWIPE", False),
+        patch.object(gm, "_sm", gm._build_sm()),
+        patch.object(gm, "_emit_state"),
+        patch.dict(gm._state),
+    ):
+        gm.apply_live_settings()
+        sm = gm._sm
+        assert sm.update(_open_palm(0.7), 1.0) == []
+        assert sm.update(_open_palm(0.4), 1.2) == [] and sm.pose == "pause"
+        gm.config.GESTURE_PALM_SWIPE = True
+        gm.apply_live_settings()
+        assert sm.update(_open_palm(0.7), 1.4) == []
+        assert sm.update(_open_palm(0.4), 1.6) == [("palm_swipe", 1)]
 
 
 def test_relative_trackpad_mode():
@@ -844,6 +1105,162 @@ def test_gesture_v3_all_ten_upgrades():
     assert "gestureMobileCard" in mob_html and "/api/gesture" in mob_html
 
 
+def test_reliable_real_hand_clicks_and_relative_uinput_device():
+    """Dec 14 click reliability fixes:
+    1. VirtualPointer sends clicks/drags on _rel in relative mode and _abs in absolute mode (never cross-device drops).
+    2. Natural pad-to-pad pinch (THUMB_TIP touching INDEX_DIP while INDEX_TIP pokes past) clicks cleanly.
+    3. Curled-index pinch with relaxed middle finger near thumb clicks cleanly (while closed fist stays rejected).
+    4. Hovering poised for 1.6s before pinching + crisp relative release (+0.12 from peak) + rapid double-click all fire.
+    5. Relative trackpad mode does not jump after a click release.
+    """
+    from unittest.mock import Mock, patch
+
+    # 1. VirtualPointer routes buttons to the same UInput device driving cursor movement
+    vp = gm.VirtualPointer()
+    fake_abs = Mock()
+    fake_rel = Mock()
+    vp._abs = fake_abs
+    vp._rel = fake_rel
+    with patch.object(gm, "_play_tick"), patch.object(gm.time, "sleep"):
+        vp.apply(("move_rel", 8, -4))
+        vp.apply(("left_click",))
+        vp.apply(("right_click",))
+        vp.apply(("left_down",))
+        vp.apply(("left_up",))
+        assert fake_abs.write.call_count == 0, "Relative mode must not send clicks on idle EV_ABS tablet"
+        assert fake_rel.write.call_count >= 8, fake_rel.write.call_count
+
+        fake_abs.reset_mock()
+        fake_rel.reset_mock()
+        vp.apply(("move_abs", 0.5, 0.5))
+        vp.apply(("left_click",))
+        assert fake_rel.write.call_count == 0 and fake_abs.write.call_count >= 4
+
+    # 2. Natural pad-to-pad pinch: INDEX_TIP is 0.40*palm away, but THUMB_TIP presses INDEX_DIP at 0.20*palm
+    sm_pad = gm.GestureStateMachine(cursor_mode="relative")
+    sm_pad.update(_make_hand(index=True, index_pinch=0.75), 1.00)
+    pad_hand = list(_make_hand(index=True, index_pinch=0.40))
+    dx_dip, dy_dip = pad_hand[gm.INDEX_DIP]
+    pad_hand[gm.THUMB_TIP] = (dx_dip - 0.14 * 0.20, dy_dip)
+    # 3D monocular Z noise must not inflate left pinch either
+    pad_hand_3d = [(x, y, 0.08 if i == gm.THUMB_TIP else 0.0) for i, (x, y) in enumerate(pad_hand)]
+    sm_pad.update(pad_hand_3d, 1.05)
+    sm_pad.update(pad_hand_3d, 1.09)
+    assert sm_pad.pose == "pinch", sm_pad.pose
+    assert sm_pad.update(_make_hand(index=True, index_pinch=0.60), 1.15) == [("left_click",)]
+
+    # 3. Curled-index pinch while middle finger rests near thumb (index_relaxed=True, index=False, middle_pinch=0.22)
+    sm_curl = gm.GestureStateMachine(cursor_mode="relative")
+    sm_curl.update(_make_hand(index=True, middle=False, index_pinch=0.75), 2.00)
+    curled = list(_make_hand(index=True, middle=False, index_pinch=0.22))
+    # Bend INDEX_TIP down slightly so extended() becomes False while index_relaxed stays True, and put curled middle near thumb
+    mx, my = curled[gm.INDEX_MCP]
+    curled[gm.INDEX_PIP] = (mx, my - 0.14 * 0.35)
+    curled[gm.INDEX_DIP] = (mx, my - 0.14 * 0.26)
+    curled[gm.INDEX_TIP] = (mx, my - 0.14 * 0.20)
+    curled[gm.THUMB_TIP] = (mx - 0.14 * 0.18, my - 0.14 * 0.20)
+    curled[gm.MIDDLE_TIP] = (curled[gm.THUMB_TIP][0] + 0.14 * 0.22, curled[gm.THUMB_TIP][1])
+    h_check = gm.analyze_hand(curled)
+    assert not h_check["index"] and h_check["index_relaxed"] and h_check["middle_pinch"] < 0.30, h_check
+    sm_curl.update(curled, 2.05)
+    sm_curl.update(curled, 2.09)
+    assert sm_curl.pose == "pinch", sm_curl.pose
+    assert sm_curl.update(_make_hand(index=True, index_pinch=0.60), 2.15) == [("left_click",)]
+
+    # 4. Hover poised 1.6s at ratio 0.43 (was disarmed by old 0.46/1.05s), pinch to 0.20, release partially to 0.37 -> clicks!
+    #    Then immediately pinch again for click #2 without having to spread fingers wide -> double-click fires!
+    sm_hov = gm.GestureStateMachine(cursor_mode="relative")
+    sm_hov.update(_make_hand(index=True, index_pinch=0.70), 3.00)
+    sm_hov.update(_make_hand(index=True, index_pinch=0.43), 4.60)  # 1.6s later, still armed!
+    sm_hov.update(_make_hand(index=True, index_pinch=0.20), 4.65)
+    sm_hov.update(_make_hand(index=True, index_pinch=0.20), 4.70)
+    assert sm_hov.pose == "pinch"
+    c1 = sm_hov.update(_make_hand(index=True, index_pinch=0.37), 4.76)  # +0.17 release >= +0.12 & >= 0.35
+    assert c1 == [("left_click",)] and sm_hov.pose == "click", (c1, sm_hov.pose)
+    # Rapid second click right away (without needing >0.46 wide open!)
+    sm_hov.update(_make_hand(index=True, index_pinch=0.20), 4.82)
+    sm_hov.update(_make_hand(index=True, index_pinch=0.20), 4.86)
+    c2 = sm_hov.update(_make_hand(index=True, index_pinch=0.37), 4.92)
+    assert c2 == [("left_click",)] and sm_hov.pose == "double_click", (c2, sm_hov.pose)
+
+    # 5. Relative mode does not emit a huge jump delta on the first frame after click release
+    sm_rel = gm.GestureStateMachine(cursor_mode="relative", sensitivity=2.5)
+    sm_rel.update(_make_hand(cx=0.50, cy=0.65, index=True, index_pinch=0.75), 6.00)
+    sm_rel.update(_make_hand(cx=0.48, cy=0.65, index=True, index_pinch=0.75), 6.04)
+    sm_rel.update(_make_hand(cx=0.48, cy=0.65, index=True, index_pinch=0.20), 6.08)
+    sm_rel.update(_make_hand(cx=0.45, cy=0.65, index=True, index_pinch=0.20), 6.12)
+    assert sm_rel.update(_make_hand(cx=0.42, cy=0.65, index=True, index_pinch=0.70), 6.18) == [("left_click",)]
+    # First pointing frame after POST_CLICK_SETTLE establishes fresh relative anchor (zero jump!)
+    after = sm_rel.update(_make_hand(cx=0.42, cy=0.65, index=True, index_pinch=0.70), 6.32)
+    assert not any(a[0] == "move_rel" for a in after), f"Relative cursor jumped after click: {after}"
+
+
+def test_real_webcam_palm_swipe_biomechanics():
+    """Real webcam open-palm swipes succeed despite:
+    1. Relaxed / yaw-foreshortened thumb (thumb not splayed 90 deg laterally).
+    2. Mid-swipe motion blur dropping pinky for 1-2 frames (never drops into 3-finger Ctrl+Tab).
+    3. Raising open palm up from the desk (large vertical dy) right before swiping horizontally.
+    4. Slight wind-up in the opposite direction before sweeping across.
+    5. Desk-resting wrist pivot where WRIST barely moves while upper palm & fingers wave across.
+    6. 1-frame MediaPipe handedness label flicker along a continuous trajectory.
+    """
+    sm = gm.GestureStateMachine(cursor_mode="relative", mirror=True, media_shortcuts=True)
+
+    # 1 & 2 & 6. Relaxed thumb (thumb=False) + 1 blurred pinky frame + 1 handedness flicker mid-swipe -> rightward (+1)
+    acts = []
+    frames_1 = [
+        (_make_hand(cx=0.62, cy=0.60, thumb=False, index=True, middle=True, ring=True, pinky=True), 1.00, "Right"),
+        (_make_hand(cx=0.56, cy=0.60, thumb=False, index=True, middle=True, ring=True, pinky=False), 1.04, "Right"),  # motion-blurred pinky!
+        (_make_hand(cx=0.49, cy=0.61, thumb=False, index=True, middle=True, ring=True, pinky=True), 1.08, "Left"),    # handedness flicker!
+        (_make_hand(cx=0.43, cy=0.61, thumb=False, index=True, middle=True, ring=True, pinky=True), 1.12, "Right"),
+    ]
+    for hand, ts, lbl in frames_1:
+        acts += sm.update(hand, ts, handedness=lbl)
+    assert acts == [("palm_swipe", 1)], f"Expected palm_swipe +1 despite thumb/blur/handedness flicker, got {acts}"
+
+    # 3. Raise open palm from desk (y: 0.84 -> 0.54) then swipe left (mirrored left = raw cx increasing 0.42 -> 0.61)
+    acts.clear()
+    for hand, ts in (
+        (_open_palm(0.42, 0.84), 2.20),
+        (_open_palm(0.42, 0.68), 2.26),
+        (_open_palm(0.43, 0.54), 2.32),
+        (_open_palm(0.52, 0.54), 2.38),
+        (_open_palm(0.61, 0.55), 2.44),
+    ):
+        acts += sm.update(hand, ts)
+    assert acts == [("palm_swipe", -1)], f"Expected palm_swipe -1 after raising hand from desk, got {acts}"
+
+    # 4. Wind-up slightly left (raw cx 0.50 -> 0.58) then sweep right (raw cx 0.58 -> 0.40)
+    acts.clear()
+    for hand, ts in (
+        (_open_palm(0.50, 0.58), 3.50),
+        (_open_palm(0.58, 0.58), 3.58),
+        (_open_palm(0.49, 0.58), 3.64),
+        (_open_palm(0.40, 0.59), 3.70),
+    ):
+        acts += sm.update(hand, ts)
+    assert acts == [("palm_swipe", 1)], f"Expected palm_swipe +1 after wind-up, got {acts}"
+
+    # 5. Desk-resting wrist pivot: WRIST moves only 0.04 while upper knuckles & fingers pivot 0.18 across
+    def _pivoted_palm(wrist_x: float, tilt_dx: float):
+        pts = list(_open_palm(wrist_x, 0.68))
+        for idx, scale in (
+            (gm.INDEX_MCP, 0.55), (gm.MIDDLE_MCP, 0.60), (gm.RING_MCP, 0.55), (gm.PINKY_MCP, 0.50),
+            (gm.INDEX_PIP, 0.85), (gm.MIDDLE_PIP, 0.90), (gm.RING_PIP, 0.85), (gm.PINKY_PIP, 0.80),
+            (gm.INDEX_DIP, 1.05), (gm.MIDDLE_DIP, 1.10), (gm.RING_DIP, 1.05), (gm.PINKY_DIP, 1.00),
+            (gm.INDEX_TIP, 1.25), (gm.MIDDLE_TIP, 1.30), (gm.RING_TIP, 1.25), (gm.PINKY_TIP, 1.20),
+            (gm.THUMB_MCP, 0.35), (gm.THUMB_IP, 0.60), (gm.THUMB_TIP, 0.85),
+        ):
+            ox, oy = pts[idx]
+            pts[idx] = (ox + tilt_dx * scale, oy)
+        return pts
+
+    acts.clear()
+    for k, (wx, tilt) in enumerate(((0.52, 0.08), (0.51, 0.02), (0.49, -0.05), (0.48, -0.11))):
+        acts += sm.update(_pivoted_palm(wx, tilt), 4.80 + k * 0.04)
+    assert acts == [("palm_swipe", 1)], f"Expected wrist-pivoted palm wave to trigger +1, got {acts}"
+
+
 if __name__ == "__main__":
     for fn in (
         test_one_euro_filter_and_active_box,
@@ -854,16 +1271,29 @@ if __name__ == "__main__":
         test_lost_pinch_requires_a_fresh_open_and_close,
         test_pinch_confirmation_needs_uninterrupted_frames,
         test_brief_tracking_loss_preserves_drag_but_timeout_releases_once,
+        test_zoom_exit_requires_a_fresh_pinch,
+        test_yield_cancels_drag_and_preserves_live_calibration,
+        test_secondary_clicks_require_consecutive_contacts,
+        test_calibration_retries_invalid_corners_without_changing_sensitivity,
+        test_magnetic_snap_discards_stale_targets,
+        test_preview_only_encodes_requested_frames,
+        test_worker_guards_camera_and_discards_stopped_frames,
         test_camera_read_failures_release_drag_before_shutdown,
         test_deadzone_drop_grace_rewind_calibration_and_shaka_volume,
         test_no_spurious_clicks_from_resting_or_fist_hands,
         test_right_click_scroll_clutch_and_shortcuts,
+        test_palm_swipe_direction_cooldown_and_resume,
+        test_palm_swipe_rejects_noise_and_interrupted_tracking,
+        test_palm_swipe_uses_adjacent_workspace_in_every_profile,
+        test_palm_swipe_live_toggle_keeps_pause,
         test_relative_trackpad_mode,
         test_voice_routes_tools_and_settings_integration,
         test_ergonomic_v2_knuckle_aim_double_click_subpixel_and_low_light,
         test_tactile_tick_is_isolated_from_pygame_mixer,
         test_pointer_sensitivity_scales_both_modes_and_voice_routes,
         test_gesture_v3_all_ten_upgrades,
+        test_reliable_real_hand_clicks_and_relative_uinput_device,
+        test_real_webcam_palm_swipe_biomechanics,
     ):
         fn()
         print(f"  ✓ {fn.__name__}")

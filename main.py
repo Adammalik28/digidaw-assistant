@@ -23,7 +23,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 # Windows: started with pythonw. Linux: start_digidaw.sh (desktop entry / autostart) sets DIGIDAW_NO_CONSOLE=1.
 NO_CONSOLE = sys.stdout is None or sys.stderr is None or os.environ.get("DIGIDAW_NO_CONSOLE") == "1"
 if NO_CONSOLE:
-    log_dir = os.path.join(BASE, "logs")
+    log_dir = os.path.join(os.environ.get("DIGIDAW_RUNTIME_DIR", "").strip() or BASE, "logs")
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, "digidaw.log")
     if os.path.exists(log_path) and os.path.getsize(log_path) > 2_000_000:
@@ -49,6 +49,7 @@ faulthandler.enable(file=sys.stderr, all_threads=True)
 
 import config
 import diag
+import events
 import storage
 import hud_server
 import oscompat
@@ -218,7 +219,7 @@ def print_dashboard(voice_enabled: bool, hud_ok: bool, hotkey_ok: bool, missing:
         detector = "WebRTC VAD" if stt.stt_engine.mode == "vad" else "energy"
         table.add_row("Speech Recognition (STT)",
                       f"[green]Online ({stt.stt_engine.device_name[:22]}) · {detector} · {wake}[/green]")
-    elif stt.is_mic_working():
+    elif events.state.get("text_mode"):
         table.add_row("Speech Recognition (STT)", "[yellow]Dimatikan (mode teks)[/yellow]")
     else:
         table.add_row("Speech Recognition (STT)", "[yellow]Unavailable (Using Text Fallback)[/yellow]")
@@ -339,7 +340,6 @@ def _first_start_today() -> bool:
 def _speak_startup_briefing():
     """Right after Windows starts the network may not be up yet: wait for it (up to a minute) so the
     weather is there and the neural voice works."""
-    import events
     import local_stt
     for _ in range(30):
         if local_stt.internet_ok():
@@ -401,14 +401,13 @@ def _relaunch():
 
 def main(args=ARGS):
     dnscache.warm()         # the hosts every command needs (speech, voice, AI) looked up before the first one
-    if not args.text and not stt.is_mic_working():
+    events.state["text_mode"] = bool(args.text)
+    if not args.text and not stt.stt_engine.prepare_microphone():
         # Right after login, PipeWire / WirePlumber may still be exposing the sound card for a few seconds:
         # retry briefly so Digidaw never boots into microphone-off mode permanently.
         for _ in range(12):
             time.sleep(0.5)
-            with stt._device_scan_quiet():
-                stt.stt_engine._init_microphone()
-            if stt.is_mic_working():
+            if stt.stt_engine.prepare_microphone():
                 break
     voice_enabled = not args.text and stt.is_mic_working()
     media.start_monitor()   # keeps the "what's playing" snapshot fresh without ever blocking
@@ -451,7 +450,7 @@ def main(args=ARGS):
     metrics.start()             # how well Digidaw hears and answers, per day ("laporan kinerja")
     security_scan.start_background()
     screen_context.start()
-    if config.STT_PRIVACY_MODE or config.OFFLINE_STT:
+    if voice_enabled and (config.STT_PRIVACY_MODE or config.OFFLINE_STT):
         import local_stt
         threading.Thread(target=local_stt.ensure_models, daemon=True, name="whisper-models").start()
     threading.Thread(target=system_control._start_apps, daemon=True, name="start-apps").start()   # warm the app list
@@ -501,6 +500,8 @@ def main(args=ARGS):
     monitor.start(core.announce)
     import self_health
     self_health.start(core.announce)
+    from digidaw import resilience
+    resilience.start()
     notifications.start()
     import agent_monitor
     import automations
@@ -509,7 +510,6 @@ def main(args=ARGS):
 
     print_dashboard(voice_enabled, hud_ok, hotkey_ok, missing := missing_dependencies())
     if missing:
-        import events
         events.emit("alert", level="warning",
                     text=f"Modul belum terinstall: {', '.join(missing)}. Jalankan {SETUP_SCRIPT}.")
 
@@ -535,7 +535,6 @@ def main(args=ARGS):
         if voice_enabled:
             greeting += " Panggil saya kapan saja." if config.REQUIRE_WAKE_WORD else " Saya mendengarkan."
         console.print(f"[bold cyan]DIGIDAW:[/bold cyan] {greeting}")
-        import events
         events.emit("digidaw", text=greeting)
         tts.speak(greeting)
     # (started as the service, which is how it comes on with the laptop: otherwise the greeting above was already said)

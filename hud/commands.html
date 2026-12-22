@@ -940,6 +940,13 @@ const DATABASE = [
   },
   {
     cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "Digidaw, mode tanpa suara / matikan mode tanpa suara", run: "mode tanpa suara",
+    desc: "Digidaw tetap mendengar dan menjalankan perintah secara langsung, tetapi tidak berbicara (TTS senyap) dan langsung mengeksekusi perintah tanpa meminta persetujuan 'ya/tidak'.",
+    variations: ["aktifkan mode tanpa suara", "mode bisu", "mode eksekusi langsung", "mode bersuara", "aktifkan suara digidaw", "status mode tanpa suara"],
+    badge: "fast", badgeLabel: "Senyap Eksekusi"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
     voice: "Digidaw, mode senyap", run: "mode senyap",
     desc: "Mengunci pendengaran Digidaw secara ketat agar film, musik, atau obrolan ruangan sama sekali tidak memicu respons sampai Anda memanggil 'Digidaw, aktif'.",
     variations: ["mode diam", "istirahat dulu", "jangan dengarkan", "diam dulu"],
@@ -1678,9 +1685,9 @@ const DATABASE = [
   },
   {
     cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
-    voice: "sisa penyimpanan / bersihkan file sampah", run: "sisa penyimpanan",
-    desc: "Mengecek sisa ruang SSD/disk, memeriksa isi tempat sampah, mengosongkan Trash, atau membersihkan cache sementara.",
-    variations: ["cek tempat sampah", "kosongkan tempat sampah", "pembersihan sistem"],
+    voice: "bersihkan penyimpanan / cek sampah penyimpanan", run: "cek sampah penyimpanan",
+    desc: "Memindai & membersihkan penyimpanan secara aman: file temp (>1 hari), Tempat Sampah, cache thumbnail, cache aman aplikasi/browser/dev, bekas update AUR (yay/paru), runtime Flatpak tak terpakai, serta cache Pacman (paccache -rk2) & log systemd journal dengan pratinjau ukuran + konfirmasi.",
+    variations: ["bersihkan penyimpanan", "bersihkan cache AUR", "bersihkan cache pacman", "bersihkan log sistem", "sisa penyimpanan", "kosongkan tempat sampah"],
     badge: "fast", badgeLabel: "Disk"
   },
   {
@@ -1710,6 +1717,13 @@ const DATABASE = [
     desc: "Memeriksa jumlah pembaruan paket Arch Linux / AUR yang tersedia atau menjalankan upgrade sistem & paket AUR secara transparan di terminal.",
     variations: ["update AUR", "status update", "perbarui sistem"],
     badge: "fast", badgeLabel: "Pacman"
+  },
+  {
+    cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
+    voice: "daftar proyek / buka proyek [nama] / mode kuliah", run: "daftar proyek",
+    desc: "Kokpit developer & mode kuliah: melihat daftar proyek koding (tanpa folder sementara /tmp), cek perubahan git satu proyek, membuka terminal langsung di proyek tersebut, atau mengaktifkan Mode Kuliah (jeda media, DND, kecerahan 65%, jadwal hari ini & deadline).",
+    variations: ["status proyek digidaw", "buka proyek hyprland", "mode kuliah", "ringkas chat dari [nama]"],
+    badge: "fast", badgeLabel: "Dev & Kuliah"
   },
   {
     cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",

@@ -33,7 +33,7 @@ import diag
 import storage
 
 T = config.USER_TITLE
-DIR = Path(config.BASE_DIR) / "data" / "mind"
+DIR = config.STATE_DIR / "data" / "mind"
 HISTORY = DIR / "history.jsonl"
 STATE = DIR / "state.json"
 KEEP_DAYS = 60
@@ -680,7 +680,7 @@ def after_command(ran: list[tuple[str, dict]], reply: str, now: float | None = N
         kept.update(asked=kept.get("asked", 0) + 1, asked_at=now)
         _state.update(last_at=now, today=_state.get("today", 0) + 1)
         _save_state()
-        safety.guard(f"kebiasaan {offer['key']}", _accepted, always=True, asking=question, on_cancel=lambda: _declined(offer["id"]),
+        safety.guard(f"kebiasaan {offer['key']}", _accepted, always=True, proactive_offer=True, asking=question, on_cancel=lambda: _declined(offer["id"]),
                      on_ignore=lambda: _ignored(offer["id"]), offer=offer)
         print(f"[kebiasaan] ditawarkan: {offer['key']} ({offer['why']}, ke-{kept['asked']})")
         return question
@@ -992,7 +992,7 @@ def suggest_routine() -> str:
         return persona._pronouns(f"Rutinitas {key} sudah tersimpan dengan {len(steps)} langkah, {T}. Ucapkan mode {key} kapan saja.")
 
     decline = lambda: persona._pronouns(f"Baik, belum saya simpan sebagai rutinitas, {T}.")
-    safety.guard(f"menyimpan rutinitas {name}", _save_it, always=True, asking=asking, on_cancel=decline)
+    safety.guard(f"menyimpan rutinitas {name}", _save_it, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
     return asking
 
 

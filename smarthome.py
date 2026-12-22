@@ -30,7 +30,7 @@ import storage
 import events
 
 T = config.USER_TITLE
-DEVICES_FILE = config.BASE_DIR / "smarthome.json"
+DEVICES_FILE = config.STATE_DIR / "smarthome.json"
 TIMEOUT = 3                      # seconds per attempt: a lamp answers in well under one on the home Wi-Fi
 KEEPALIVE = 10                   # seconds between heartbeats on the open connection
 STATUS_EVERY = 60                # the full state this often (it also catches changes made in the Smart Life app)

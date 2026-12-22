@@ -308,7 +308,8 @@ def test_closing_words():
     real_speak, real_chime = core.tts.speak, core.chime
     core.tts.speak, core.chime = (lambda text: spoken.append(text)), (lambda up=True: None)
     try:
-        for word, reply in (("terima kasih", "Sama-sama, Tuan."), ("makasih ya", "Sama-sama, Tuan."), ("cukup", "Baik, Tuan."), ("sudah", "Baik, Tuan.")):
+        for word, answer in (("terima kasih", "Sama-sama"), ("makasih ya", "Sama-sama"), ("cukup", "Baik"), ("sudah", "Baik")):
+            reply = f"{answer}, {config.USER_TITLE}."
             c = core.DigidawCore(voice_enabled=False)
             c.armed_until = time.time() + 5
             spoken.clear()

@@ -241,6 +241,12 @@ ASSISTANT = [
      lambda m: ("respond_to_agent", {"decision": "reply", "agent": "" if m[1] in ("agen", "agent") else m[1], "message": m[2]})),
     (r"(?:lanjutkan|buka)(?: lagi)? (?:ngoding |koding |coding )?(?:proyek|project) (?:koding )?(?:terakhir|kemarin|tadi|yang dikerjakan agen(?: tadi)?)",
      lambda m: ("open_last_coding_project", {})),
+    (r"(?:daftar|lihat|apa saja|apa aja) (?:proyek|project)(?: (?:koding|saya|ku|yang ada))?|(?:proyek|project) apa(?: saja| aja)?",
+     lambda m: ("list_coding_projects", {})),
+    (r"(?:cek |lihat )?status (?:proyek|project) ([a-z0-9_.\- ]{2,40})",
+     lambda m: ("project_status", {"name": m[1].strip()})),
+    (r"(?:buka|lanjutkan) (?:proyek|project) (?!saya$|ku$|terakhir$|baru$)(.{2,40})",
+     lambda m: ("open_last_coding_project", {"name": m[1].strip()})),
     # ── smart automation rules ("aturan otomatis") ──
     (r"(?:daftar|lihat|cek|apa saja|apa aja) (?:aturan otomatis|otomasi|aturan otomasi)(?: saya| yang aktif)?|"
      r"(?:aturan otomatis|otomasi)(?: saya)? apa(?: saja| aja)?",
@@ -256,8 +262,15 @@ ASSISTANT = [
      lambda m: ("song_as_alarm", {})),
     (r"(?:jadikan|jadiin|pakai) (?:lagu |musik )?(.{2,60}?) (?:sebagai |jadi |untuk |menjadi )?(?:nada |suara |bunyi )?alarm(?:nya| saya|ku)?",
      lambda m: ("song_as_alarm", {"title": m[1]})),
+    (r"(?:atur |buat |set |setel |aktifkan |nyalakan )?(?:volume|suara) alarm(?:nya)? (?:selalu )?(?:100(?: ?persen| ?%)?|penuh|maksimal|maksimum|full|"
+     r"jangan (?:ikuti|mengikuti|ikut|sesuai) volume(?: (?:laptop|sistem|aktif|sekarang))?)|"
+     r"(?:aktifkan|nyalakan) (?:mode )?(?:volume|suara) alarm (?:penuh|100(?: ?persen| ?%)?|maksimal)",
+     lambda m: ("set_alarm_full_volume", {"enabled": True})),
+    (r"(?:atur |buat |set |setel )?(?:volume|suara) alarm(?:nya)? (?:ikuti|mengikuti|ikut|sesuai(?: dengan)?) volume(?: (?:laptop|sistem|aktif|sekarang|yang sedang digunakan))?|"
+     r"(?:matikan|nonaktifkan) (?:mode )?(?:volume|suara) alarm (?:penuh|100(?: ?persen| ?%)?|maksimal)",
+     lambda m: ("set_alarm_full_volume", {"enabled": False})),
     (r"(?:ganti|ubah|atur|pilih|setel|tambah|tambahkan)(?: suara| nada| bunyi| lagu| audio| musik)+ alarm(?:nya)?|"
-     r"(?:pengaturan|setelan) alarm", lambda m: ("sound_settings", {})),
+     r"(?:(?:buka|tampilkan|lihat) )?(?:pengaturan|setelan) alarm", lambda m: ("sound_settings", {})),
     # ── Digidaw quick setup, API keys, and Control Panel sections (instant, works offline) ──
     (r"(?:buka |tampilkan |mulai )?(?:panduan setup|setup cepat|setup awal|setup digidaw|pengaturan awal|wizard setup)(?: digidaw)?|"
      r"(?:atur|isi|ganti|ubah|tambah|buka pengaturan|pengaturan|setelan) (?:api key|kunci api|gemini api key|kunci gemini)(?: digidaw)?",
@@ -315,6 +328,18 @@ ASSISTANT = [
      lambda m: ("show_hud", {})),
     (r"(?:tutup|sembunyikan|minimize|minimalkan|kecilkan) (?:hud|h u d|ud|u d|uud|u u d|hut|dashboard|sistem|system|sistim|tampilan digidaw|jendela digidaw)(?:nya)?(?: (?:di|pada) (?:firefox|chrome|google chrome|brave|edge|chromium|browser))?",
      lambda m: ("hide_hud", {})),
+    (r"(?:(?:aktifkan|nyalakan|hidupkan|masuk(?: ke)?|pakai|nyalain|hidupin) )?(?:mode (?:tanpa suara|bisu|mute|silent|eksekusi langsung|cepat tanpa suara)|"
+     r"tanpa suara saja|digidaw jangan (?:bicara|berbicara|ngomong)|jangan (?:bicara|berbicara|ngomong)(?: lagi)?|"
+     r"(?:matikan|nonaktifkan|bisukan|matiin) suara digidaw)",
+     lambda m: ("set_silent_mode", {"enabled": True})),
+    (r"(?:matikan|nonaktifkan|hentikan|keluar(?: dari)?|matiin) mode (?:tanpa suara|bisu|mute|silent|eksekusi langsung|cepat tanpa suara)|"
+     r"(?:(?:aktifkan|nyalakan|hidupkan|kembali(?: ke)?|pakai) )?mode (?:bersuara|suara)|"
+     r"(?:aktifkan|nyalakan|hidupkan|nyalain|hidupin) suara digidaw|"
+     r"(?:digidaw )?(?:boleh )?(?:bicara|berbicara|ngomong|bersuara) lagi|kembali bersuara",
+     lambda m: ("set_silent_mode", {"enabled": False})),
+    (r"(?:cek |lihat )?status mode (?:tanpa suara|bisu|mute|silent|eksekusi langsung)|"
+     r"(?:apakah |apa )?mode (?:tanpa suara|bisu|mute|silent|eksekusi langsung) (?:aktif|nyala|hidup|mati)",
+     lambda m: ("set_silent_mode", {"enabled": None})),
     (r"(?:(?:aktifkan|nyalakan|hidupkan|masuk(?: ke)?|pakai) )?mode (?:senyap|privasi|diam|jeda|hening)"
      r"(?: (?:selama |untuk )?(\d+|satu|dua|tiga|lima|sepuluh|lima belas|tiga puluh) (menit|jam))?",
      lambda m: ("pause_listening", {"minutes": (_num(m[1]) or 0) * (60 if m[2] == "jam" else 1)} if m[1] else {})),
@@ -763,8 +788,26 @@ EVERYDAY = [
     (r"(?:lebih|agak|sedikit|dikit) (terang|redup|gelap)(?:an|in|kan)?(?: lagi| sedikit| dikit)?", lambda m: ("brightness_step", {"change": 15 if m[1] == "terang" else -15})),
     (r"(?:(?:nyalakan|aktifkan|pakai) )?(?:mode|tema|tampilan) gelap|dark mode", lambda m: ("dark_mode", {"on": True})),
     (r"(?:(?:pakai|aktifkan) )?(?:mode|tema|tampilan) terang|light mode|matikan (?:mode|tema) gelap", lambda m: ("dark_mode", {"on": False})),
-    (r"(?:bersihkan|kosongkan|buang|hapus)(?: isi)? (?:sampah|recycle bin|tempat sampah|trash)", lambda m: ("empty_recycle_bin", {})),
-    (r"(?:bersihkan|hapus) (?:file (?:sementara|temp|sampah)|cache|temp)", lambda m: ("clean_temp_files", {})),
+    (r"(?:bersihkan|bersihin|kosongkan|buang|hapus)(?: isi)? (?:sampah|recycle bin|tempat sampah|trash)", lambda m: ("empty_recycle_bin", {})),
+    (r"(?:cek|lihat|berapa|audit) (?:ukuran )?(?:sampah|cache|sisa sampah)(?: (?:penyimpanan|storage|disk|sistem|laptop|aur|pacman))?|"
+     r"audit (?:penyimpanan|storage|disk)|apa(?: saja| aja)? yang bisa dibersihkan(?: di (?:penyimpanan|laptop))?",
+     lambda m: ("storage_cleanup_status", {})),
+    (r"(?:bersihkan|bersihin|hapus|kosongkan) (?:penyimpanan|storage|disk|harddisk|hardisk|ssd)(?: (?:saya|laptop|ku))? (?:tanpa password|tanpa sandi|cepat|pengguna)|"
+     r"(?:bersihkan|bersihin|hapus) cache pengguna",
+     lambda m: ("system_cleanup", {"scope": "user"})),
+    (r"(?:bersihkan|bersihin|hapus|buang) (?:(?:cache|sisa|bekas)(?: (?:update|build))? )?(?:aur|yay|paru)(?:nya)?",
+     lambda m: ("system_cleanup", {"scope": "aur"})),
+    (r"(?:bersihkan|bersihin|hapus|buang) (?:(?:cache|sisa|bekas)(?: update)? )?pacman(?:nya)?",
+     lambda m: ("system_cleanup", {"scope": "pacman"})),
+    (r"(?:bersihkan|bersihin|hapus|pangkas) (?:log (?:sistem|journal|systemd)|journal(?:ctl)?)(?: lama)?",
+     lambda m: ("system_cleanup", {"scope": "journal"})),
+    (r"(?:bersihkan|bersihin|hapus|kosongkan) (?:ruang |memori )?(?:penyimpanan|storage|disk|harddisk|hardisk|hard disk|ssd|sistem)(?: (?:saya|laptop|ku|komputer|pc|lengkap|total|mendalam|semuanya|dari .+|termasuk .+))?|"
+     r"(?:pembersihan|clean) (?:penyimpanan|storage|sistem|slate)|"
+     r"(?:bersihkan|bersihin|hapus) (?:(?:semua )?(?:file )?(?:temp|sementara|sampah|cache) (?:dan|sama|serta) (?:file )?(?:temp|sementara|sampah|cache|aur|bekas update(?: aur)?).*)",
+     lambda m: ("system_cleanup", {"scope": "all"})),
+    (r"(?:bersihkan|bersihin|hapus) (?:semua )?cache(?: (?:aplikasi|browser|dev|thumbnail|laptop|sementara))?",
+     lambda m: ("system_cleanup", {"scope": "cache"})),
+    (r"(?:bersihkan|bersihin|hapus) (?:file (?:sementara|temp|sampah)|temp)", lambda m: ("clean_temp_files", {})),
     (rf"(?:apakah |apa )?bluetooth(?:nya)? (?:nyala|hidup|aktif|mati|tersambung){_REALLY}|(?:status|cek) bluetooth", lambda m: ("bluetooth", {"action": "status"})),
     (r"(?:sambungkan|hubungkan|konek\w*|connect) bluetooth", lambda m: ("bluetooth", {"action": "connect"})),
     (r"(?:sambungan|sambungkan|sambungin|hubungkan|konekin|konek|connect)(?: ke)? (keyboard|mouse|headset|earphone|earbuds|tws|speaker)(?: bluetooth)?(?: .{1,20})?",
@@ -856,6 +899,8 @@ MESSAGES = [
      r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?"
      r"(?: (?:dari|di) (.{2,40}))?",
      lambda m: ("summarize_notifications", {"app": m[1] or "", "sender": (m[2] or "").strip()})),
+    (r"(?:tolong |coba )?(?:aktifkan|nyalakan|mulai|masuk(?: ke)?|jalankan)? ?mode kuliah",
+     lambda m: ("activate_class_mode", {})),
     # notifications that came in (WhatsApp etc.): who sent it and what it says
     (r"(?:tolong )?(?:cek|lihat|baca|bacakan|bacain|periksa|tampilkan|kode|cok|cik|check|jek)(?: semua)? (?:pesan|chat)(?: yang)?(?: (?:masuk|baru|terbaru|tadi|belum dibaca))?"
      r"(?: (?:di |dari )?(whatsapp bisnis|whatsapp business|wa bisnis|wa business|wasistlos|whatsapp|wa|telegram|signal|discord|slack|gmail|email|instagram))?(?: (?:ada )?apa(?: saja)?)?|"
@@ -1311,6 +1356,10 @@ WINDOWS = [
     (r"(?:untuk|untung|utuk|tuk|youtube) (.{2,30})", lambda m: _ask_close(m[1])),
     # "pindah" heard as these ("Bina ke Firefox", "menuju Firefox"), when the rest is something that is really there
     (r"(?:indah|bina|binah|dinda|menuju|minta)(?: ke)? (.{2,30})", lambda m: _focus_known(m[1], raw_fallback=False)),
+    (r"(?:buka|tampilkan|munculkan|lihat|open) (?:(?:menu |aplikasi |jendela )?(?:pengaturan|setelan|settings)(?: (?:sistem|laptop|komputer|pc))?|hypr ?control)",
+     lambda m: ("open_application", {"name": "pengaturan"})),
+    (r"(?:buka|tampilkan|munculkan|lihat|open) (?:menu |halaman |tab )?((?:pengaturan|setelan) [a-z0-9 ]{2,32}|hypr ?control [a-z0-9_ ]{2,24})",
+     lambda m: _open_known(m[1], single=True)),
     (r"(?:buka|open) (?!.* (?:dan|sama|serta) )(.{2,30}?) (?:baru|lagi)", lambda m: ("open_application", {"name": m[1], "new_window": True})
      if (_open_known(m[1], single=True) or [""])[0] == "open_application" else None),
     (r"(?:buka|open|jalankan) (.+)", lambda m: _open_known(m[1])),

@@ -241,4 +241,50 @@ def open_editor() -> str:
     return pc_control.run_script("pengingat jadwal")
 
 
-AI_TOOLS = [list_classes]
+def activate_class_mode() -> str:
+    """Activate Class / Lecture Mode ('mode kuliah'): runs a user-defined 'kuliah' routine if present;
+    otherwise pauses media, enables Do Not Disturb, sets comfortable screen brightness (65%), and summarizes
+    today's class schedule + upcoming deadlines + cached rain hint."""
+    try:
+        import protocols
+        prots = protocols.load()
+        if "kuliah" in prots:
+            return protocols.run_protocol("kuliah")
+    except Exception:
+        pass
+    notes: list[str] = []
+    try:
+        import media
+        media.media_control("pause")
+        notes.append("media dijeda")
+    except Exception:
+        pass
+    try:
+        import pc_control
+        pc_control.do_not_disturb(on=True)
+        notes.append("Jangan Ganggu aktif")
+    except Exception:
+        pass
+    try:
+        import system_control as sc
+        sc.set_brightness(65)
+    except Exception:
+        pass
+    sched = day_sentence(datetime.date.today(), classes_only=True).removesuffix(f", {T}.")
+    rain = _rain_hint_soon()
+    deadline_note = ""
+    try:
+        import agenda
+        agenda._ensure_loaded()
+        soon = agenda.upcoming(days=3)
+        if soon:
+            deadline_note = " Agenda dekat: " + "; ".join(
+                f"{e['title']} {agenda.when_text(d)}" for d, e in soon[:2]
+            ) + "."
+    except Exception:
+        pass
+    status_part = (", ".join(notes) + ". ") if notes else ""
+    return f"Mode kuliah aktif, {T}: {status_part}{sched}.{rain}{deadline_note}"
+
+
+AI_TOOLS = [list_classes, activate_class_mode]

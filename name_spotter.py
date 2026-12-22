@@ -26,8 +26,10 @@ TAKES_FILE = MODEL_DIR / "my_voice.npz"
 ADAPT_FILE = MODEL_DIR / "live_adapt.npz"
 _REAL_ADAPT_FILE = ADAPT_FILE
 MAX_ADAPT_CLIPS = 32
+MIN_ADAPT_RMS = 400.0             # skip faint low-mic-gain / silence clips so live_adapt.npz stays crisp
 _adapt_lock = threading.Lock()
 FRAMES = 16
+FEATURE_BYTES = 1280 * 2          # minimum 80 ms at 16 kHz, mono int16
 KEEP_SECONDS = 30
 SPOT_COOLDOWN = 2.0
 SILENCE_GATE_MIN = 220.0          # minimum RMS to wake ONNX inference (skips dead silence / muted mic)
@@ -67,7 +69,8 @@ class Spotter:
         self.network = None
         self.personal = False
         self.scores: collections.deque = collections.deque(maxlen=int(KEEP_SECONDS / 0.08))
-        self.frames: collections.deque = collections.deque(maxlen=200)
+        self.frames: collections.deque = collections.deque(maxlen=67)  # ~6 s of 3 x 30 ms
+        self._pending = bytearray()
         self.wake = threading.Event()
         self.started = False
         self.lock = threading.Lock()
@@ -100,8 +103,14 @@ class Spotter:
         return True
 
     def feed(self, frame: bytes, at: float):
-        if self.started:
-            self.frames.append((frame, at))
+        if not self.started:
+            return
+        # Wake the scoring thread at exactly the same feature boundaries as before.
+        # Keep the last frame's timestamp and include the entire frame on overshoot.
+        self._pending.extend(frame)
+        if len(self._pending) >= FEATURE_BYTES:
+            self.frames.append((self._pending, at))
+            self._pending = bytearray()
             self.wake.set()
 
     def _push_score(self, at: float, score: float):
@@ -117,47 +126,43 @@ class Spotter:
                     pass
 
     def _run(self):
-        pending = []
         preroll: collections.deque = collections.deque(maxlen=PREROLL_CHUNKS)
         noise_floor = 300.0
         active_until = 0.0
         sleeping = True
         while True:
-            self.wake.wait(1.0)
+            self.wake.wait()
             self.wake.clear()
             while self.frames:
                 frame, at = self.frames.popleft()
-                pending.append(frame)
-                if sum(map(len, pending)) >= 2560:             # 80 ms
-                    audio = np.frombuffer(b"".join(pending), dtype=np.int16)
-                    pending = []
-                    # Cheap RMS energy pre-gate (~12 us): skip 12.5 Hz ONNX Mel+Embedding inference during quiet room/sleep
-                    f32 = audio.astype(np.float32)
-                    rms = float(np.sqrt(float(np.dot(f32, f32)) / max(1, len(f32))))
-                    gate = max(SILENCE_GATE_MIN, noise_floor * SILENCE_GATE_FACTOR)
-                    if rms < max(SILENCE_GATE_MIN, noise_floor * 2.5):
-                        noise_floor = max(80.0, min(1200.0, 0.97 * noise_floor + 0.03 * rms))
-                    if rms >= gate:
-                        active_until = at + SILENCE_HANGOVER
-                    if at > active_until:
-                        preroll.append(audio)
-                        sleeping = True
-                        continue
-                    try:
-                        if sleeping:
-                            sleeping = False
-                            for pre in preroll:
-                                self.features(pre)
-                            preroll.clear()
-                        new = self.features(audio)
-                        if new:
-                            with self.lock:
-                                network = self.network
-                            self._push_score(at, network.score(self.features.get_features(FRAMES)))
-                    except Exception as e:
-                        print(f"[nama] berhenti: {type(e).__name__}: {str(e)[:100]}")
-                        self.started = False
-                        return
+                audio = np.frombuffer(frame, dtype=np.int16)
+                # Cheap RMS energy pre-gate (~12 us): skip 12.5 Hz ONNX Mel+Embedding inference during quiet room/sleep
+                f32 = audio.astype(np.float32)
+                rms = float(np.sqrt(float(np.dot(f32, f32)) / max(1, len(f32))))
+                gate = max(SILENCE_GATE_MIN, noise_floor * SILENCE_GATE_FACTOR)
+                if rms < max(SILENCE_GATE_MIN, noise_floor * 2.5):
+                    noise_floor = max(80.0, min(1200.0, 0.97 * noise_floor + 0.03 * rms))
+                if rms >= gate:
+                    active_until = at + SILENCE_HANGOVER
+                if at > active_until:
+                    preroll.append(audio)
+                    sleeping = True
+                    continue
+                try:
+                    if sleeping:
+                        sleeping = False
+                        for pre in preroll:
+                            self.features(pre)
+                        preroll.clear()
+                    new = self.features(audio)
+                    if new:
+                        with self.lock:
+                            network = self.network
+                        self._push_score(at, network.score(self.features.get_features(FRAMES)))
+                except Exception as e:
+                    print(f"[nama] berhenti: {type(e).__name__}: {str(e)[:100]}")
+                    self.started = False
+                    return
 
     def score_during(self, started: float, ended: float) -> float:
         """The surest moment in this stretch: two scores in a row have to agree, one alone is often a click."""
@@ -277,6 +282,8 @@ def record_live_sample(pcm16_bytes: bytes, positive: bool) -> bool:
         return False
     samples = np.frombuffer(pcm16_bytes, dtype=np.int16)
     if samples.size < 4800 or samples.size > 40000:
+        return False
+    if float(np.sqrt(np.mean(samples.astype(np.float32) ** 2))) < MIN_ADAPT_RMS:
         return False
     with _adapt_lock:
         pos_list, neg_list = [], []

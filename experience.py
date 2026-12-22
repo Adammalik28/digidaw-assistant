@@ -105,6 +105,9 @@ def note(text: str, tool: str, args: dict | None = None):
         for item in items:
             if item["text"] == key:
                 seen = item.get("seen", 1) + 1 if item["tool"] == tool else 1    # (another answer: it starts over)
+                if item["tool"] != tool or item.get("args") != (args or {}):
+                    for field in ("corrected", "means", "alike", "pick_only", "reviewed"):
+                        item.pop(field, None)
                 item.update(tool=tool, args=args or {}, at=time.time(), seen=seen)
                 break
         else:
@@ -189,6 +192,72 @@ def note_correction(text: str, means: str, tool: str, args: dict | None = None) 
         del items[:-MAX_ITEMS]
         _schedule_save()
     return True
+
+
+_ALIAS_TARGETS = {"open_application": "name", "focus_window": "name", "open_website": "site"}
+
+
+def _alias_pair(item):
+    """Only a corrected app/site name at the end of an otherwise identical request."""
+    slot = _ALIAS_TARGETS.get(item.get("tool"))
+    if not slot or not item.get("means") or item.get("pick_only"):
+        return None
+    target = _norm(str(item.get("args", {}).get(slot, "")))
+    if not re.fullmatch(r"[a-z]{2,24}(?: [a-z]{2,24}){0,2}", target):
+        return None
+    prefix, sep, rest = item["means"].rpartition(" " + target)
+    if not sep or rest or not prefix or not item["text"].startswith(prefix + " "):
+        return None
+    heard = item["text"][len(prefix) + 1:]
+    if (heard == target or not re.fullmatch(r"[a-z]{2,24}(?: [a-z]{2,24}){0,2}", heard)
+            or _NUMBER_RE.search(heard) or _NUMBER_RE.search(target)):
+        return None
+    return heard, target
+
+
+# Failed lookups are weak evidence. Keep only names in memory, never replay these as commands.
+_lookup_pairs = {}
+
+
+def note_lookup_retry(before, after, tool, args):
+    item = dict(text=_norm(before), means=_norm(after), tool=tool, args=args)
+    pair = _alias_pair(item)
+    if not pair or _similarity(*pair) < CORRECTION_SIMILARITY:
+        return
+    with _lock:
+        _lookup_pairs[pair] = _lookup_pairs.pop(pair, 0) + 1
+        if len(_lookup_pairs) > 64:
+            del _lookup_pairs[next(iter(_lookup_pairs))]
+
+
+def alias_suggestions():
+    """Re-use local successful corrections. No new transcript storage or automatic global replacements."""
+    import habits
+    import routines
+    known = habits.aliases()
+    groups = {}
+    with _lock:
+        evidence = dict(_lookup_pairs)
+        for item in _load():
+            pair = _alias_pair(item)
+            if pair and not item.get("reviewed"):
+                evidence[pair] = evidence.get(pair, 0) + item.get("corrected", 0)
+    for (heard, target), count in evidence.items():
+        if heard in known or set(heard.split() + target.split()) & routines.PROTECTED_WORDS:
+            continue
+        groups.setdefault(heard, {})[target] = count
+    choices = [dict(heard=k, meant=v, count=n) for k, targets in groups.items() if len(targets) == 1
+               for v, n in targets.items() if n >= CORRECTED_TWICE]
+    return sorted(choices, key=lambda row: -row["count"])[:8]
+
+
+def mark_reviewed(heard: str, target: str):
+    with _lock:
+        _lookup_pairs.pop((heard, target), None)
+        for item in _load():
+            if _alias_pair(item) == (heard, target):
+                item["reviewed"] = True
+        _schedule_save()
 
 
 def meant(text: str) -> str:

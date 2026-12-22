@@ -601,16 +601,19 @@ SOUNDS = {"alarm": ["alarm-clock-elapsed.oga", "phone-incoming-call.oga"],
           "reminder": ["message-new-instant.oga", "bell.oga"]}
 
 
-def _player() -> list[str] | None:
+def _player(full_volume: bool = False) -> list[str] | None:
     if shutil.which("pw-play"):
-        return ["pw-play", "--media-role", "Notification", "-P", f"{{ application.name = {APP_NAME} }}"]
+        role = "Alarm" if full_volume else "Notification"
+        extra = ["--volume", "1.0"] if full_volume else []
+        return ["pw-play", "--media-role", role, *extra, "-P", f"{{ application.name = {APP_NAME} }}"]
     if shutil.which("paplay"):
-        return ["paplay", f"--property=application.name={APP_NAME}"]
+        extra = ["--volume=65536"] if full_volume else []
+        return ["paplay", *extra, f"--property=application.name={APP_NAME}"]
     return None
 
 
-def play_file(path: str, wait: bool = True) -> subprocess.Popen | None:
-    player = _player()
+def play_file(path: str, wait: bool = True, full_volume: bool = False) -> subprocess.Popen | None:
+    player = _player(full_volume=full_volume)
     if not player or not os.path.exists(path):
         return None
     try:
@@ -628,17 +631,17 @@ def play_file(path: str, wait: bool = True) -> subprocess.Popen | None:
 def play_audio(path: str) -> subprocess.Popen | None:
     """Any audio the user may bring (MP3, M4A, FLAC...): pw-play and paplay only know some formats."""
     if shutil.which("mpv"):
-        player = ["mpv", "--no-config", "--no-video", "--really-quiet", f"--audio-client-name={APP_NAME}"]
+        player = ["mpv", "--no-config", "--no-video", "--really-quiet", "--volume=100", f"--audio-client-name={APP_NAME}"]
     elif shutil.which("ffplay"):
-        player = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
+        player = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", "100"]
     else:
-        return play_file(path, wait=False)
+        return play_file(path, wait=False, full_volume=True)
     if not os.path.exists(path):
         return None
     try:
         return subprocess.Popen([*player, str(path)], **QUIET)
     except OSError:
-        return play_file(path, wait=False)
+        return play_file(path, wait=False, full_volume=True)
 
 
 _tone_sounds: dict = {}
@@ -705,6 +708,32 @@ def sound_for(kind: str) -> str | None:
     return None
 
 
+def _boost_stream_pid(proc, stop_event: threading.Event):
+    """Ensure PipeWire / WirePlumber per-stream volume for an alarm player process is unmuted and at 100% when ALARM_FULL_VOLUME is active."""
+    if not bool(getattr(config, "ALARM_FULL_VOLUME", True)):
+        return
+    pid = getattr(proc, "pid", None)
+    if not isinstance(pid, int) or pid <= 0 or not shutil.which("pactl"):
+        return
+
+    def worker():
+        pid_s = str(pid)
+        for _ in range(6):
+            if stop_event.is_set() or proc.poll() is not None:
+                return
+            for item in _sink_inputs():
+                if (item.get("properties") or {}).get("application.process.id") == pid_s:
+                    idx = str(item["index"])
+                    if item.get("mute"):
+                        run(["pactl", "set-sink-input-mute", idx, "0"], timeout=2)
+                    if _input_percent(item) != 100:
+                        run(["pactl", "set-sink-input-volume", idx, "100%"], timeout=2)
+                    return
+            stop_event.wait(0.06)
+
+    threading.Thread(target=worker, daemon=True, name="alarm-stream-100").start()
+
+
 class LoopingSound:
     """An alarm sound repeated until stop()."""
 
@@ -723,6 +752,7 @@ class LoopingSound:
                     continue
                 play_tones([(988, 180), (0, 70), (988, 180), (0, 400)])   # no sound theme installed
                 continue
+            _boost_stream_pid(self._proc, self._stop)
             failed = self._proc.wait() != 0 and not self._stop.is_set()
             if failed and time.time() - started < 2:      # a broken file: the alarm still has to be heard
                 path = fallback if path != fallback else None

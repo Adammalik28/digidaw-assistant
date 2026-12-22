@@ -12,7 +12,11 @@ from collections import deque
 state = {
     "status": "idle",         # idle | listening | thinking | speaking
     "voice_enabled": False,
+    "text_mode": False,
+    "online": True,
+    "voice_input": {},         # latest system microphone and recognition state, also sent on HUD reconnect
     "dictation": False,
+    "silent_mode": False,      # Mode Tanpa Suara (mute TTS + direct execution without confirmation)
     "started": time.time(),
 }
 
@@ -52,6 +56,17 @@ def set_status(status: str):
     if state["status"] != status:
         state["status"] = status
         emit("status", status=status)
+
+
+def set_voice_input(**changes):
+    """Merge independent audio and connectivity updates without flooding listeners on every probe."""
+    with _lock:
+        previous = state.get("voice_input", {})
+        current = {**previous, **changes}
+        if previous == current:
+            return
+        state["voice_input"] = current
+    emit("voice_input", **current)
 
 
 def set_dictation(active: bool):

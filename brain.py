@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.markup import escape
 
 import config
+from digidaw import workflow, performance
 import diag
 import metrics
 import events
@@ -150,11 +151,16 @@ def _logged(fn):
         except Exception as e:
             result = f"Error saat menjalankan {fn.__name__}: {e}"
         if not _is_cancelled():
+            turn = performance.current_turn()
+            if turn and not safety.has_pending() and workflow.completed_result(result):
+                turn.mark("e2e_tool")
             with _state_lock:
                 _tool_results.append(str(result))
                 _tools_used.append(fn.__name__)
                 _calls_this_turn.append((fn.__name__, dict(kwargs), str(result)))
             try:
+                if getattr(_command_local, "id", None) == _current_command and not protocols.running():
+                    workflow.note_action(fn.__name__, kwargs, str(result))
                 habits.record(fn.__name__, kwargs, str(result))
                 daily.note_tool(fn.__name__)
                 mind.record(fn.__name__, kwargs, str(result))
@@ -393,6 +399,12 @@ def _windows_hint(limit: int = 8) -> str:
     return "jendela terbuka: " + "; ".join(parts)
 
 
+def _voice_hint(text: str) -> str:
+    if performance.current_turn() and workflow.brief_voice(text):
+        return "Untuk suara, langsung jawab inti dalam satu atau dua kalimat bila cukup. Pertahankan angka, batasan, dan peringatan penting."
+    return ""
+
+
 def _dynamic_context(text: str, windows: bool | None = None, active: bool = True) -> str:
     """The changing facts for one message: time, active window, and the open windows for window commands.
     active=False leaves the active window out unless the request points at it ("ini", "halaman ini"): the small
@@ -412,6 +424,8 @@ def _dynamic_context(text: str, windows: bool | None = None, active: bool = True
         hint = _windows_hint()
         if hint:
             context.append(hint)
+    if active and (hint := _voice_hint(text)):
+        context.append(hint)
     return "[Konteks: " + " | ".join(context) + "]"
 
 
@@ -453,21 +467,21 @@ _GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
       "close_last_screenshot", "copy_screen_text", "explain_last_error", "click_here", "screen_record"}),
     (re.compile(r"\b(?:file|berkas|folder|direktori|dokumen|pdf|doc|docx|excel|xlsx|ppt|pptx|catatan|note|notepad|materi|indeks|"
                 r"clipboard|salin|copy|kopi|tempel|paste|ketik|tulis|dikte|tekan|tombol|shortcut|hapus|buang|"
-                r"pindah|rename|ganti nama|sampah|trash|recycle|bersih|cache|temp)\b", re.I),
+                r"pindah|rename|ganti nama|sampah|trash|recycle|bersih\w*|pembersihan|cache|temp|penyimpanan|storage|disk|ssd|aur|yay|paru|pacman|journal)\b", re.I),
      {"file_tools", "rag_skills", "local_rag"},
      {"open_folder", "create_folder", "find_files", "open_file", "delete_file", "open_project", "project_location",
-      "empty_recycle_bin", "recycle_bin_status", "clean_temp_files", "system_cleanup", "list_notes",
+      "empty_recycle_bin", "recycle_bin_status", "clean_temp_files", "system_cleanup", "storage_cleanup_status", "list_notes",
       "open_last_note", "close_notes_window", "delete_last_note", "append_to_last_note", "read_last_note", "get_clipboard",
       "set_clipboard", "clipboard_history", "paste_previous", "type_text", "press_keys", "start_dictation",
       "index_local_knowledge", "search_local_knowledge", "knowledge_index_status"}),
     (re.compile(r"\b(?:buka|tutup|close|keluar|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
-                r"aturan|otomasi|protokol|protocol|rutinitas|mode senyap|senyap|diam|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
+                r"aturan|otomasi|protokol|protocol|rutinitas|mode senyap|tanpa suara|mode bisu|mode mute|mode silent|bersuara|eksekusi langsung|senyap|diam|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
                 r"kipas|fan|daya|power|audio|speaker|mikrofon|mic|skrip|script|dnd|jangan ganggu|notif|"
                 r"terminal|perintah|command|bagi layar|berdampingan|rapikan|susun|gelap|terang|dark|gestur|gesture)\b", re.I),
      {"window_manager_linux", "workspace_sessions", "pc_control", "hud_server", "gesture_mouse", "protocols", "automations",
       "setup_manager", "mobile_server"},
      {"open_many", "close_many", "close_all_apps", "list_running_apps", "apps_open", "heavy_apps",
-      "close_heaviest", "dark_mode", "edit_action", "show_commands", "hide_commands", "pause_listening",
+      "close_heaviest", "dark_mode", "edit_action", "show_commands", "hide_commands", "pause_listening", "set_silent_mode",
       "close_notes_window", "search_site", "run_command"}),
     (re.compile(r"\b(?:musik|lagu|video|youtube|spotify|putar|setel|mainkan|play|pause|jeda|next|skip|ulang|"
                 r"playlist|favorit|kesukaan|suka lagu|volume|suara|keras|kecil|bisu|mute|alarm lagu|sleep timer)\b", re.I),
@@ -951,11 +965,15 @@ def ask_agent(text: str) -> str | None:
     tried, slow_failures, first, first_model = bool(models), 0, None, None
     if models:
         try:
+            started = time.monotonic()
             first_model, first = _first_response(models, _turn_contents(message), stream=stream, text=text)
+            performance.observe("gemini_first", time.monotonic() - started)
+            performance.outcome("Gemini", True)
             models = [first_model] + [m for m in models if m != first_model]
         except Cancelled:
             return None
         except Exception as e:
+            performance.outcome("Gemini", False)
             if not isinstance(e, TimeoutError):
                 console.print(f"[dim red]  [Gemini] {escape(str(e)[:120])}[/dim red]")
             models = []
@@ -1429,6 +1447,8 @@ LEAKED_THINKING_RE = re.compile(r"\b(?:user bertanya|user meminta|pertanyaan ini
 def _talk_prompt(offline: bool, text: str = "") -> str:
     """The character without the tool rules, and what it knows about the user: for answering in words."""
     prompt = _local_system_prompt(offline).split("Aturan kerja:")[0].rstrip() + "\n\n" + TALK_RULES
+    if hint := _voice_hint(text):
+        prompt += "\n" + hint
     if offline:
         prompt += "\nAI online sedang tidak bisa dipakai. Sejarah, sains, dan pengetahuan umum tetap kamu jawab; hanya berita, harga, dan hal yang berubah yang butuh internet."
     # only what the sentence is about: given everything, the small model brings it up ("aku lapar": "kamu alergi makanan manis", every chat: "mau dengar lagu favoritmu?")
@@ -1648,8 +1668,12 @@ def _routed_tool(tool: str, text: str, context: str, offline: bool) -> str | Non
         _calls_this_turn.append((tool, {}, result))
         _brain_used = "local"
         return result
-    shots = [(i["text"], i["args"]) for i in experience.similar(text, tool=tool, limit=2) if not i.get("pick_only")]
-    args = local_router.fill_args(fn, text, context, shots)
+    args = local_router.literal_args(fn, text)
+    if args is None:
+        shots = [(i["text"], i["args"]) for i in experience.similar(text, tool=tool, limit=2) if not i.get("pick_only")]
+        args = local_router.fill_args(fn, text, context, shots)
+    else:
+        performance.used("Ekstraksi tanpa AI")
     if args is None:
         console.print(f"[dim]  ↪ argumen {tool} belum jelas, diteruskan ke Gemini[/dim]")
         return None
@@ -1658,6 +1682,11 @@ def _routed_tool(tool: str, text: str, context: str, offline: bool) -> str | Non
     _brain_used = "local"
     if safety.has_pending():
         return safety.question()
+    if (tool in {"get_time", "get_date", "get_cpu", "get_ram", "get_battery", "get_weather"}
+            and QUESTION_RE.search(text) and 0 < len(result) <= 200 and "\n" not in result
+            and not re.search(r"\b(?:kenapa|mengapa|jelaskan|analisis|bandingkan|normal|aman|jika|kalau|cukup|apakah|saran|cara|ceritakan|who|why|how|explain|siapa|kapan|dimana|di mana|dan|atau|bisa|perlu|harus)\b", text, re.I)):
+        performance.used("Jawaban langsung")
+        return _combine([result])
     if tool in NEEDS_REPLY_TOOLS or QUESTION_RE.search(text):     # asked something: the answer, not the whole report
         try:
             answer = _stream_short_reply(
@@ -1806,7 +1835,7 @@ def _ask_routed(text: str, offline: bool, tools_only: bool = False) -> str | Non
             if near:
                 decline = lambda: persona._pick([f"Oke, maaf salah tangkap, {T}.", f"Baik, maksudnya apa tadi, {T}?", f"Maaf, aku keliru menebak, {T}. Maksudnya apa?",
                                                  f"Oh, bukan itu. Maaf, {T}."])
-                safety.guard(near, _run_near, always=True, asking=f"Maksudnya {near}, {T}?", on_cancel=decline, phrase=near)
+                safety.guard(near, _run_near, always=True, proactive_offer=True, asking=f"Maksudnya {near}, {T}?", on_cancel=decline, phrase=near)
                 return safety.question()
             return f"Maaf {T}, kurang jelas. Maksudnya apa?"
         if choice == local_router.CHAT or (offline and choice in NOT_LOCAL_CHOICES):
@@ -1938,12 +1967,13 @@ def _think(text: str) -> str | None:
         reply = _local_search_answer(text)             # "harga emas hari ini": searched + answered here, ~2.5 s
         if reply and not NOT_FOUND_RE.search(reply):
             return reply
-    cold_local = mode == "hybrid" and local_llm.is_cold() and bool(llm.configured_keys())
+    prefer_local = mode == "hybrid" and (performance.cooling("Gemini") or performance.slow_link("gemini_first", 6))
+    cold_local = mode == "hybrid" and not prefer_local and local_llm.is_cold() and bool(llm.configured_keys())
     if cold_local:
         local_llm.warm_in_background_if_ready()
         console.print("[dim]  ↪ otak lokal masih dingin di VRAM: langsung ke Gemini sambil dipanaskan di latar belakang[/dim]")
     elif mode != "gemini" and reason not in GEMINI_ONLY_REASONS:
-        reply = ask_local(text, tools_only=bool(reason))
+        reply = ask_local(text, offline=True, tools_only=bool(reason)) if prefer_local else ask_local(text, tools_only=bool(reason))
         if reply:
             if reason:
                 metrics.count("qwen_dulu_terjawab")   # used to wait for Gemini because of one word
@@ -1965,6 +1995,8 @@ def _think(text: str) -> str | None:
         console.print(f"[dim]  ↪ ke Gemini: {reason}[/dim]")
     elif reason and mode != "gemini":
         console.print(f"[dim]  ↪ ke Gemini: {reason}[/dim]")
+    if prefer_local and performance.cooling("Gemini") and reason not in GEMINI_ONLY_REASONS:
+        return None
     if _unsynced:                  # tell Gemini what was said while the local model answered
         _system_notes.append("percakapan sebelumnya (dijawab otak lokal): " + " / ".join(
             f"User: {t['user'][:120]} → Digidaw: {t['reply'][:160]}" for t in _unsynced[-4:]))
@@ -1979,7 +2011,7 @@ def _think(text: str) -> str | None:
             return reply
         return (f"Maaf {T}, AI online sedang lambat dan pencarian juga belum berhasil, jadi informasi terbarunya belum "
                 f"bisa saya cek. Coba tanya lagi sebentar lagi.")
-    if mode != "gemini" or local_llm.available():
+    if (mode != "gemini" or local_llm.available()) and not (prefer_local and reason not in GEMINI_ONLY_REASONS):
         reply = ask_local(text, offline=True)     # Gemini is down: the local model answers what it can
         if reply:
             return reply
@@ -2536,24 +2568,7 @@ def _alarm_in_compound(cmd: str) -> bool:
 
 
 def _run_steps(steps: list) -> str:
-    """The steps of a compound sentence, in order. One that waits for "ya" holds back the ones after it: a second question
-    would replace the first one, and "matikan port 3000 dan matikan port 4000" stopped only the last."""
-    results = []
-    for i, (name, kwargs) in enumerate(steps):
-        if name == "_alarm_handle":
-            res = alarms.handle(kwargs["text"])
-            res = res or f"Bagian '{kwargs['text']}' belum bisa saya pasang, {T}."
-            _calls_this_turn.append(("alarms", kwargs, res))
-            results.append(res)
-        else:
-            results.append(str(TOOL_MAP[name](**kwargs)))
-        if results[-1].startswith(safety.CONFIRMATION_TOKEN):
-            if steps[i + 1:]:
-                safety.then(_run_steps, steps=steps[i + 1:])
-            break
-        if i < len(steps) - 1 and name in ("open_application", "open_on_workspace", "open_website", "focus_window", "open_many"):
-            time.sleep(1.0)
-    return _combine(results)
+    return workflow.compound(steps, TOOL_MAP, _calls_this_turn, _check_cancel, _combine, _run_steps)
 
 
 def _compound(text: str) -> str | None:
@@ -2892,7 +2907,11 @@ def local_route(text: str) -> str:
     if m and protocols._resolve(m.group(1) or m.group(2), protocols.load()):
         return protocols.run_protocol(m.group(1) or m.group(2))
 
-    # Recycle bin / cleanup
+    # Recycle bin / storage cleanup
+    if has("penyimpanan", "storage", "disk", "ssd") and has("bersih", "hapus", "kosong", "clean"):
+        return sc.system_cleanup("all")
+    if has("aur", "yay", "paru") and has("bersih", "hapus", "buang") and has("cache", "bekas", "sisa"):
+        return sc.system_cleanup("aur")
     if has("recycle bin", "tempat sampah", "sampah") and has("kosong", "hapus", "bersih", "empty"):
         return sc.empty_recycle_bin()
     if has("file temp", "file sementara", "bersihkan temp"):
@@ -3088,6 +3107,7 @@ def process_command(text: str) -> tuple[str, bool]:
     _learn_from_retry(said, reply)
     try:
         self_health.note_command_outcome(fixed, list(_calls_this_turn), reply or "")
+        workflow.note_result(text, fixed, list(_calls_this_turn), reply)
     except Exception:
         pass
     if _job_stopped_now:
@@ -3180,9 +3200,19 @@ def _learn_from_retry(said: str, reply: str):
         if reply and NOT_UNDERSTOOD_RE.search(reply) and len(said.split()) >= 2:
             _puzzle.update(text=said, at=time.time())
         return
-    if puzzle and time.time() - puzzle["at"] < PUZZLE_SECONDS and len(_calls_this_turn) == 1:
-        tool, args, result = _calls_this_turn[0]
-        if not habits.FAILED_RESULT.search(str(result)) and experience.note_correction(puzzle["text"], said, tool, args):
+    if len(_calls_this_turn) != 1 or safety.has_pending():
+        return
+    tool, args, result = _calls_this_turn[0]
+    if not workflow.completed_result(result):
+        if tool in ("open_application", "focus_window", "open_website") and "tidak ditemukan" in str(result).lower():
+            _puzzle.update(text=said, at=time.time(), lookup=tool)
+        return
+    if puzzle and time.time() - puzzle["at"] < PUZZLE_SECONDS:
+        if puzzle.get("lookup"):
+            if puzzle["lookup"] == tool:
+                experience.note_lookup_retry(puzzle["text"], said, tool, args)
+            return
+        if experience.note_correction(puzzle["text"], said, tool, args):
             metrics.count("belajar_dari_koreksi")
             console.print(f"[dim]  ✎ dipelajari: \"{escape(puzzle['text'])}\" maksudnya \"{escape(said)}\"[/dim]")
 
@@ -3214,7 +3244,7 @@ def memory_question(text: str) -> str:
         return ""
     you = memory.about_you(fact)
     decline = lambda: persona._pick([f"Oke, tidak aku ingat yang itu, {T}.", f"Baik, tidak usah disimpan, {T}.", f"Baik, yang itu tidak aku simpan, {T}."])
-    safety.guard(f"mengingat bahwa {you}", memory.add, always=True, asking=f"Boleh saya ingat: {you}?", on_cancel=decline, fact=fact)
+    safety.guard(f"mengingat bahwa {you}", memory.add, always=True, proactive_offer=True, asking=f"Boleh saya ingat: {you}?", on_cancel=decline, fact=fact)
     console.print(f"[dim]  🧩 fakta baru: {escape(fact)}[/dim]")
     return persona.speak(fix_title(safety.question()))
 
@@ -3281,7 +3311,7 @@ def _expand_follow_up(text: str) -> str:
         metrics.count("lanjutan_dilengkapi")
         _understood_as = "lagu berikutnya"
         return "lagu berikutnya"
-    m_pct = re.fullmatch(r"(\d{1,3})\s*(?:%|persen)", text.strip(), re.IGNORECASE)
+    m_pct = re.fullmatch(r"(\d{1,3})\s*(?:%|persen)", cmd)
     if m_pct and 0 <= int(m_pct[1]) <= 100:
         now_t = time.time()
         pct_prefix = ""
@@ -3391,6 +3421,10 @@ def _process_command(text: str) -> tuple[str, bool]:
             _system_notes.append(f"user membatalkan '{desc}'")
             return result, False
         safety.cancel(moved_on=True)  # user moved on to something else
+
+    planned = workflow.handle(text, _dialog)
+    if planned is not None:
+        return planned, False
 
     # "coba lagi" after something that failed: the same command once more ("coba sambungkan lagi" too)
     retry = RETRY_RE.fullmatch(re.sub(r"[.,!?]", "", cmd).strip())

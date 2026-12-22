@@ -17,7 +17,7 @@ from pathlib import Path
 
 import config
 
-HEALTH_DIR = Path(config.BASE_DIR) / "data" / "health"
+HEALTH_DIR = config.STATE_DIR / "data" / "health"
 DOWNLOADS_DIR = Path.home() / "Downloads"
 T = config.USER_TITLE
 

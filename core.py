@@ -29,6 +29,7 @@ from rich.markup import escape
 import oscompat
 
 import config
+from digidaw import performance, workflow
 import diag
 import metrics
 import storage
@@ -50,6 +51,7 @@ import aec
 import hearing
 import routines
 import screen_agent
+import text_preprocessor
 
 console = Console()
 T = config.USER_TITLE
@@ -165,6 +167,14 @@ KB_LAMP_MENU_RE = re.compile(
     r"(?:(?:buka|tampilkan) )?(?:menu|pengaturan|setting|panel)(?: (?:lampu )?keyboard(?:nya)?)?",
     re.IGNORECASE,
 )
+BARE_PERCENT_RE = re.compile(r"^[+\-]?\s*(\d{1,3})\s*(?:%|persen)$", re.IGNORECASE)
+_PERCENT_TARGET_PATTERNS = (
+    (re.compile(r"^(?:(?:untuk |ke )?(?:kipas|fan|angin)(?: laptop|nya)?)$", re.IGNORECASE), "kipas"),
+    (re.compile(r"^(?:(?:untuk |ke )?(?:kecerahan |terang )?(?:layar|monitor|screen|kecerahan|brightness)(?: laptop|nya)?)$", re.IGNORECASE), "kecerahan layar"),
+    (re.compile(r"^(?:(?:untuk |ke )?(?:volume|suara|audio)(?: laptop| sistem|nya)?)$", re.IGNORECASE), "volume"),
+    (re.compile(r"^(?:(?:untuk |ke )?(?:kecerahan )?(?:lampu |rgb |backlight )?(?:keyboard|papan ketik)(?:nya)?)$", re.IGNORECASE), "kecerahan lampu keyboard"),
+    (re.compile(r"^(?:(?:untuk |ke )?(?:kecerahan )?lampu(?: kamar| ruangan|nya)?)$", re.IGNORECASE), "lampu"),
+)
 # "layarnya" alone (not right after "terlalu terang", when it means the other one): the local brain switched the screen off (20 Nov, every command tried)
 SCREEN_BARE_RE = re.compile(r"(?:(?:tolong|coba) )?(?:layar|layarnya|monitor|monitornya)(?: (?:laptop|laptopnya|ini|itu))?")
 SCREEN_VERB_FIRST_RE = re.compile(r"(?:matikan|nyalakan|hidupkan|redupkan|terangkan|redupin|terangin|gelapkan|turunkan|naikkan|kecilkan|besarkan)\b")
@@ -239,6 +249,8 @@ OUTPUT_READ_OUT_MOST = 200
 def _for_speech(reply: str) -> str:
     """A command's long output is for reading, not for hearing: a table of ports took 20 s until Esc ended it (6 Nov 15:26).
     All of it stays on the screen."""
+    if config.NATURAL_TURN and "\n" in reply and not COMMAND_OUTPUT_RE.match(reply):
+        reply = re.sub(r"(?<=[\w)])\n(?=\s*(?:[-•]|\d+[.)]))", ". ", reply)
     output = COMMAND_OUTPUT_RE.match(reply)
     if not output or len(output[2]) <= OUTPUT_READ_OUT_MOST:
         return reply
@@ -306,6 +318,67 @@ def _since_said(since: float) -> str:
     if days == 1:
         return "semalam" if then.hour >= 18 else "kemarin"
     return f"{days} hari lalu"
+
+
+_silent_osd_lock = threading.Lock()
+_silent_osd_until = 0.0
+
+
+def _desktop_osd(text: str, *, color: str = "rgb(50ebff)", ms: int = 1600):
+    """Display a lightweight, non-stacking native Hyprland OSD toast."""
+    if not text or os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return
+    global _silent_osd_until
+    try:
+        import linux_desktop as ld
+        if not ld.hyprland():
+            return
+        short = re.sub(r"\s+", " ", str(text)).strip()
+        if len(short) > 105:
+            short = short[:102].rstrip() + "…"
+        msg = f"fontsize:14  Digidaw · {short}"
+        now = time.monotonic()
+        with _silent_osd_lock:
+            replace = now < _silent_osd_until
+            _silent_osd_until = now + (ms / 1000.0)
+        if replace:
+            ld.run(["hyprctl", "dismissnotify", "1"])
+        ld.run(["hyprctl", "notify", "-1", str(int(ms)), color, msg])
+    except Exception:
+        pass
+
+
+def _silent_osd(text: str, *, level: str = "ok", ms: int = 1600):
+    """Show a crisp, non-stacking native Hyprland OSD toast while Mode Tanpa Suara is active
+    so the user gets immediate visual confirmation (or misheard warning) without any voice or extra RAM."""
+    if not text or not getattr(config, "SILENT_EXECUTION_MODE", False):
+        return
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return
+    global _silent_osd_until
+    try:
+        import linux_desktop as ld
+        if not ld.hyprland():
+            return
+        prefix, color = {
+            "ok": ("✓", "rgb(50ebff)"),
+            "warn": ("⚠", "rgb(fbbf24)"),
+            "error": ("✖", "rgb(f87171)"),
+            "alert": ("🔔", "rgb(a78bfa)"),
+        }.get(level, ("✓", "rgb(50ebff)"))
+        short = re.sub(r"\s+", " ", str(text)).strip()
+        if len(short) > 105:
+            short = short[:102].rstrip() + "…"
+        msg = f"fontsize:14  Digidaw {prefix} {short}"
+        now = time.monotonic()
+        with _silent_osd_lock:
+            replace = now < _silent_osd_until
+            _silent_osd_until = now + (ms / 1000.0)
+        if replace:
+            ld.run(["hyprctl", "dismissnotify", "1"])
+        ld.run(["hyprctl", "notify", "-1", str(int(ms)), color, msg])
+    except Exception:
+        pass
 
 
 def chime(up: bool = True):
@@ -686,6 +759,7 @@ class DigidawCore:
         _active_core = self
         self.voice_enabled = voice_enabled
         events.state["voice_enabled"] = voice_enabled
+        events.state["silent_mode"] = bool(getattr(config, "SILENT_EXECUTION_MODE", False))
         self.queue: queue.Queue = queue.Queue()
         self.shutdown = threading.Event()
         self.busy = threading.Event()
@@ -697,6 +771,7 @@ class DigidawCore:
         self._pending_lamp = 0.0      # "Lampunya mau diubah jadi apa?" was asked at
         self._pending_kb_lamp = 0.0   # "Lampu keyboardnya mau diapakan?" was asked at
         self._pending_screen = 0.0    # "Layarnya mau diapakan?" was asked at
+        self._pending_percent = None  # (pct, asked_at): "5 persen untuk kipas, layar, atau volume?" was asked at
         self._summary_held_since = 0.0  # a welcome back with messages was kept, not said: the absence it began at
         self._ting_undone = False     # Google didn't hear the name in the last chime's phrase (a chime "taken back" if
                                       # no command follows; counted once, not also as "no command")
@@ -733,6 +808,7 @@ class DigidawCore:
     def submit(self, text: str, source: str = "text") -> threading.Event:
         done = threading.Event()
         done.queued_at = time.time()
+        done.turn = performance.current_turn() if source == "voice" else None
         done.id = next(self._ids)        # the replies to this command carry it (events.working_on)
         done.reply = ""                  # Digidaw's answer, once done is set
         if source in ("hud", "text", "hp", "hp-silent") and (
@@ -800,10 +876,13 @@ class DigidawCore:
             self.resume()
         elif action == "toggle_pause":
             self.resume() if self.is_paused() else self.pause()
+        elif action == "toggle_silent_mode":
+            import system_control as sc
+            sc.set_silent_mode(not getattr(config, "SILENT_EXECUTION_MODE", False))
         elif action == "reset":
             brain.reset_conversation()
         elif action == "test_voice":
-            tts.speak(persona._pronouns(f"Halo {T}, beginilah suara saya sekarang. Semua sistem siap."))
+            tts.speak(persona._pronouns(f"Halo {T}, beginilah suara saya sekarang. Semua sistem siap."), force=True)
         elif action in ("restart", "shutdown"):
             console.print(f"[dim]· tombol {'restart' if action == 'restart' else 'matikan'} di HUD ditekan[/dim]")
             self.restart_requested = action == "restart"
@@ -812,10 +891,18 @@ class DigidawCore:
 
     def _connectivity(self, online: bool):
         """Speech recognition lost / regained the internet (e.g. right after the laptop starts)."""
-        events.emit("toast", text="Internet tersambung lagi. Perintah suara aktif." if online else
-                    "Tidak ada internet: perintah suara belum bisa dikenali. Perintah ketik untuk aplikasi tetap jalan.",
-                    level="info" if online else "warning")
         events.state["online"] = online
+        if online:
+            status = "Pengenalan suara online tersambung lagi."
+            mode = "online"
+        elif stt.offline_available():
+            status = "Pengenalan suara beralih ke Whisper di laptop. Perintah dasar tetap bisa diucapkan."
+            mode = "local"
+        else:
+            status = "Pengenalan suara terputus. Anda tetap bisa mengetik perintah."
+            mode = "unavailable"
+        events.set_voice_input(recognition=mode)
+        events.emit("toast", text=status, level="info" if online else "warning")
         if online:
             import llm
             if llm.health()["state"] in ("network", "unknown"):
@@ -861,13 +948,28 @@ class DigidawCore:
             return
         if tts.is_speaking():
             tts.stop()
-        if self.is_paused():
-            self.resume(speak=False)
+        if not stt.stt_engine.online and not stt.offline_available():
+            events.emit("toast", text="Pengenalan suara belum tersedia. Ketik perintah di HUD.", level="warning")
+            return
         try:
             import pc_control
-            pc_control.unmute_for_talking()   # "bisukan mikrofon" has no way back by voice: this is the way back
+            if how in ("hud", "tombol"):
+                pc_control.unmute_for_talking()
+                mic = events.state.get("voice_input", {})
+                volume, muted = mic.get("volume"), mic.get("muted")
+            else:
+                # An accidental gesture or Escape press must not undo a system mute.
+                volume, muted = pc_control.get_mic_status()
+            if volume == 0:
+                events.emit("toast", text="Volume mikrofon 0%. Naikkan volumenya dulu untuk bicara.", level="warning")
+                return
+            if muted:
+                events.emit("toast", text="Mikrofon dibisukan. Tekan tombol mikrofon di HUD untuk mengaktifkannya.", level="warning")
+                return
         except Exception as e:
             print(f"[mikrofon] {e}")
+        if self.is_paused():
+            self.resume(speak=False)
         self.arm(how)
 
     # ───────────────────── pause (stop listening) ─────────────────────
@@ -1248,6 +1350,11 @@ class DigidawCore:
                 if time.time() > deadline or self.shutdown.is_set():
                     return False
                 time.sleep(0.5)
+        elif not getattr(config, "SILENT_EXECUTION_MODE", False) and tts.is_speaking():
+            # Never slam into tts._lock while Digidaw is mid-sentence (avoids the 20 s lock timeout killing active speech)
+            speak_deadline = time.time() + 25.0
+            while tts.is_speaking() and time.time() < speak_deadline and not self.shutdown.is_set():
+                time.sleep(0.25)
         if callable(text):
             tts.prewarm()
             text = text()
@@ -1259,9 +1366,13 @@ class DigidawCore:
         style = "bold yellow" if level in ("warning", "reminder") else "bold cyan"
         console.print(f"[{style}]⚠ DIGIDAW:[/{style}] {text}")
         events.emit("alert", text=text, level=level, push=push)
-        tts.speak(text)
-        if listen and self.voice_enabled:
-            self.open_conversation(listen, only=SHORT_REPLY_RE)   # proactive news: listen for an answer only
+        if getattr(config, "SILENT_EXECUTION_MODE", False):
+            _silent_osd(text, level="warn" if level in ("warning", "reminder") else "alert", ms=2200)
+        else:
+            with tts.proactive_speech():
+                tts.speak(text)
+            if listen and self.voice_enabled:
+                self.open_conversation(listen, only=SHORT_REPLY_RE)   # proactive news: listen for an answer only
         return True
 
     # ───────────────────── away and back ─────────────────────
@@ -1533,6 +1644,7 @@ class DigidawCore:
         if (self._pending_verb and now - self._pending_verb[1] < QUESTION_OPEN_SECONDS) \
                 or (self._pending_lamp and now - self._pending_lamp < QUESTION_OPEN_SECONDS) \
                 or (getattr(self, "_pending_kb_lamp", 0.0) and now - getattr(self, "_pending_kb_lamp", 0.0) < QUESTION_OPEN_SECONDS) \
+                or (getattr(self, "_pending_percent", None) and now - self._pending_percent[1] < QUESTION_OPEN_SECONDS) \
                 or (self._pending_screen and now - self._pending_screen < QUESTION_OPEN_SECONDS) or notifications.offered() is not None:
             return True
         try:
@@ -1747,7 +1859,8 @@ class DigidawCore:
             self._queued_at = queued_at
             events.working_on(done.id)
             try:
-                self._process(text, source)
+                with performance.bind_turn(getattr(done, "turn", None)):
+                    self._process(text, source)
             except Exception as e:
                 console.print(f"[dim red]Error: {e}[/dim red]")
             finally:
@@ -1763,9 +1876,11 @@ class DigidawCore:
                 done.set()
 
     def _pc_speaks(self, source: str) -> bool:
-        """Should the PC say the answer out loud? Not when it came from the phone set to "HP saja", and not when
+        """Should the PC say the answer out loud? Not in Mode Tanpa Suara, not when it came from the phone set to "HP saja", and not when
         the PC's microphone caught the same sentence the phone (set to "HP saja") also heard: the user is holding
         the phone, so the answer belongs there (the phone gets the reply through the duplicate check)."""
+        if getattr(config, "SILENT_EXECUTION_MODE", False):
+            return False
         if source == "hp-silent":
             return False
         if source == "voice":
@@ -1805,8 +1920,9 @@ class DigidawCore:
             self._handle(text, source)
         finally:
             notifications.clear_offer(older_than=self._last_command_at)     # (the reply may ask again) "Mau saya bacakan?" is answered by the very next command or not at all
-        self._briefing_after_command(source)
-        self._dnd_reminder(source)
+        with performance.bind_turn(None):
+            self._briefing_after_command(source)
+            self._dnd_reminder(source)
 
     def _dnd_reminder(self, source: str):
         """Do Not Disturb left on: asked about once, after a command, when it has been on for hours. (10 Nov: switched on at 21:08 and still on the next
@@ -1830,7 +1946,7 @@ class DigidawCore:
                     return               # (switched off meanwhile)
                 asking = f"Mode jangan ganggu masih aktif sejak {_since_said(since)}, {T}. Mau saya matikan?"
                 decline = lambda: persona._pick([f"Baik, tetap aku senyapkan dulu, {T}.", f"Oke, mode jangan ganggu tetap nyala, {T}."])
-                safety.guard("mematikan mode jangan ganggu", pc_control.do_not_disturb, always=True, asking=asking, on_cancel=decline, on=False)
+                safety.guard("mematikan mode jangan ganggu", pc_control.do_not_disturb, always=True, proactive_offer=True, asking=asking, on_cancel=decline, on=False)
                 pc_control.dnd_reminded()
                 if not self.announce(asking, "reminder", listen=config.FOLLOWUP_SECONDS + 5, push=False):
                     safety.cancel()
@@ -1980,6 +2096,14 @@ class DigidawCore:
                     text = clean = f"{clean} lampu" if LAMP_VERB_FIRST_RE.match(low) else f"lampu {clean}"
                 answered_lamp = True
                 self._pending_verb = None    # ("Nyalakan" … "lampu" … "merah" became "nyalakan lampu merah": on, but not red)
+        if getattr(self, "_pending_percent", None):
+            pending_pct, asked_at = self._pending_percent
+            self._pending_percent = None
+            low = clean.lower().strip(" .,!?")
+            if time.time() - asked_at < 25 and not CLOSING_RE.fullmatch(low) and not BRIEF_CANCEL_RE.fullmatch(low):
+                target_prefix = next((prefix for pat, prefix in _PERCENT_TARGET_PATTERNS if pat.fullmatch(low)), "")
+                if target_prefix:
+                    text = clean = f"{target_prefix} {pending_pct} persen"
         if self._pending_screen:
             asked_at, self._pending_screen = self._pending_screen, 0.0
             low = clean.lower().strip(" .,!?")
@@ -2057,6 +2181,18 @@ class DigidawCore:
                 tts.speak(reply)
             self.open_conversation(config.FOLLOWUP_SECONDS + 5)
             return
+        pct_text = clean.lower().strip(" .,!?")
+        normalized_pct = text_preprocessor.normalize_command(pct_text) if pct_text.endswith(("%", "persen")) else ""
+        if normalized_pct and not safety.has_pending() and not self._pending_verb and text_preprocessor.invalid_level(normalized_pct):
+            self._say_back(text, source, f"Ulangi perintah dengan angka bulat dari 0 sampai 100 persen, {T}.", follow=True)
+            return
+        m_bare_pct = BARE_PERCENT_RE.fullmatch(normalized_pct)
+        if m_bare_pct and not safety.has_pending() and not self._pending_verb and 0 <= int(m_bare_pct[1]) <= 100:
+            if brain._expand_follow_up(clean) == clean:
+                pct_val = int(m_bare_pct[1])
+                self._pending_percent = (pct_val, time.time())
+                self._say_back(text, source, f"{pct_val} persen untuk kipas, layar, atau volume, {T}?", follow=True)
+                return
         if self._pending_verb:
             pending, asked_at = self._pending_verb
             self._pending_verb = None
@@ -2073,7 +2209,7 @@ class DigidawCore:
             # "mode senyap" heard in the open conversation, without the name (17.28 on 21 Nov, right after "lampu mode santai"): Digidaw went
             # silent for 14 minutes nobody asked for. Going silent that way is asked first; "ya" does it
             minutes = self._pause_minutes(pause)
-            safety.guard("mode senyap", lambda: self.pause(minutes), always=True, asking=f"Mau aku diam dulu, {T}?",
+            safety.guard("mode senyap", lambda: self.pause(minutes), always=True, proactive_offer=True, asking=f"Mau aku diam dulu, {T}?",
                          on_cancel=lambda: f"Baik, aku tetap mendengarkan, {T}.")
             console.print(f"[dim]· \"{clean}\" tanpa panggilan: ditanyakan dulu[/dim]")
             self._say_back(text, source, f"Mau aku diam dulu, {T}?")
@@ -2106,12 +2242,13 @@ class DigidawCore:
             console.print(f"\n[bold yellow]You ({'HP' if source.startswith('hp') else 'HUD'}):[/bold yellow] {text}")
         events.emit("user", text=text, source=source)
         events.set_status("thinking")
-        tts.prewarm()
+        if not getattr(config, "SILENT_EXECUTION_MODE", False):
+            tts.prewarm()
         filler = None
         if source == "voice":
             if config.ACK_SOUND:
                 ack()
-            if self._filler_after() > 0:
+            if self._filler_after() > 0 and not getattr(config, "SILENT_EXECUTION_MODE", False):
                 filler = threading.Timer(self._filler_after(), self._say_filler)
                 filler.daemon = True
                 filler.start()
@@ -2138,7 +2275,8 @@ class DigidawCore:
         route = {"local": "lokal", "gemini": "gemini"}.get(getattr(brain, "_brain_used", ""), "cepat")
         took = time.time() - started
         metrics.count(f"rute_{route}")
-        metrics.timing(f"proses_{route}", took)
+        performance.observe(f"proses_{route}", took)
+        performance.command(route, took, list(brain._calls_this_turn), response, source)
         console.print(f"[dim]   ⏱ diproses dalam {took:.1f} dtk · {time.strftime('%d-%m %H:%M:%S')}"
                       f"{' (diucapkan sambil ditulis)' if live is not None and live.speaking() else ''}[/dim]")
         said_filler = source == "voice" and self._filler_after() > 0 and took >= self._filler_after()
@@ -2178,7 +2316,22 @@ class DigidawCore:
             console.print(f"[bold cyan]DIGIDAW:[/bold cyan] {response}")
             events.emit("digidaw", text=response, brain=getattr(brain, "_brain_used", "") or "")
             if self._pc_speaks(source) and not hushed:     # (the phone reads it out itself when it is the one to answer)
-                tts.speak(_for_speech(response))
+                spoken = _for_speech(response)
+                rapid = time.time() - self._last_command[1] < 12
+                if not safety.has_pending() and workflow.brief_voice(text, rapid):
+                    spoken = workflow.spoken_result(spoken, brain._calls_this_turn)
+                tts.speak(spoken)
+            elif getattr(config, "SILENT_EXECUTION_MODE", False) and not hushed:
+                # In Mode Tanpa Suara, show a crisp Hyprland OSD toast so the user gets immediate silent feedback
+                # (skip redundant toast for set_silent_mode which already displayed its own toggle toast).
+                ran_tools = [c[0] for c in (brain._calls_this_turn or [])]
+                if "set_silent_mode" not in ran_tools:
+                    if unclear:
+                        _silent_osd(f'Tidak dipahami: "{text[:55]}"', level="warn", ms=1800)
+                    elif response.lower().startswith(("gagal", "error", "maaf")):
+                        _silent_osd(response, level="warn", ms=1800)
+                    else:
+                        _silent_osd(response, level="ok", ms=1500)
         events.set_status("idle")
         if should_exit:
             if brain.consume_restart():
@@ -2196,7 +2349,8 @@ class DigidawCore:
         if safety.has_pending():
             self.open_conversation(config.FOLLOWUP_SECONDS + 15)
         elif source == "voice" and config.CONVERSATION_MODE and not brain.started_background_job() and not self.paused_until:
-            self.open_conversation(config.FOLLOWUP_SECONDS)
+            extra = 3 if config.NATURAL_TURN and (question or (response or "").rstrip().endswith("?")) else 0
+            self.open_conversation(config.FOLLOWUP_SECONDS + extra)
         if self._pending_verb and source == "voice" and not safety.has_pending():
             self.open_conversation(config.FOLLOWUP_SECONDS + 5)
         if routines.teaching() and source == "voice":
@@ -2206,11 +2360,13 @@ class DigidawCore:
         """Run the brain on a helper thread so one stuck request (network, a hanging app) can never
         freeze Digidaw: after COMMAND_TIMEOUT_SECONDS it apologises and is ready for the next command."""
         box = {}
+        turn = performance.current_turn()
 
         def run():
             com_init()
             try:
-                box["result"] = brain.process_command(text)
+                with performance.bind_turn(turn):
+                    box["result"] = brain.process_command(text)
             except Exception as e:
                 box["error"] = e
 
@@ -2245,6 +2401,8 @@ class DigidawCore:
 
     def _say_filler(self):
         """The answer is taking a while (web search, slow network): let the user know. Not once it is being written: it will be heard in a moment."""
+        if getattr(config, "SILENT_EXECUTION_MODE", False):
+            return
         if self._live_answer is not None and self._live_answer.raw:
             return
         if self.busy.is_set() and not tts.is_speaking() and not tts.filler_said_within(30):
@@ -2383,6 +2541,10 @@ class DigidawCore:
                     self._paused_call_until = 0.0
                     if addressed and said:
                         console.print('[dim]· belum aktif: ucapkan "Digidaw aktif" terlebih dahulu[/dim]')
+                        now_d = time.time()
+                        if now_d - getattr(self, "_dormant_osd_at", 0.0) >= 15.0:
+                            self._dormant_osd_at = now_d
+                            _silent_osd('Siaga awal — ucapkan "Digidaw aktif"', level="alert", ms=1800) if getattr(config, "SILENT_EXECUTION_MODE", False) else _desktop_osd('Siaga awal — ucapkan "Digidaw aktif"', color="rgb(a78bfa)", ms=1800)
                 return
             if ok_call and said and _woke_from_sleep(said) and sleep_wake_voice_ok:
                 self._paused_call_until = 0.0
@@ -2538,7 +2700,7 @@ class DigidawCore:
         if sure_voice and self._sounds_like_known_command(command):
             self._learn_voice(voice_vector, voice)          # called by name, and a command Digidaw knows: the user's voice
         metrics.count("perintah_suara")
-        metrics.timing("dikenali", time.time() - ended)
+        performance.observe("dikenali", time.time() - ended)
         if self._awaiting_command and time.time() < self.armed_until + 2:
             metrics.count("ting_berhasil")
             self._awaiting_command = self._ting_undone = False       # (the chime's outcome is counted once)
@@ -2548,7 +2710,8 @@ class DigidawCore:
         self._unsure = unsure_call and not self._question_open() and not safety.has_pending() and not routines.teaching()
         if self._unsure:
             metrics.count("panggilan_belum_pasti")
-        self.submit(command, "voice").wait()
+        with performance.bind_turn(performance.VoiceTurn(ended)):
+            self.submit(command, "voice").wait()
 
     def _dictate(self, text: str):
         import system_control

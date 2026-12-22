@@ -1,9 +1,9 @@
 """
 Voice input.
 
-A capture thread keeps the microphone open and cuts the audio into phrases; a second thread sends
-each finished phrase to Google Speech Recognition. Capturing never pauses while a phrase is being
-recognized, so a command spoken right after "Digidaw ..." is still recorded.
+A capture thread keeps the microphone open and cuts the audio into phrases. A bounded pool handles
+local wake checks and recognition. Results are delivered in speaking order, even when recognition
+finishes out of order. Text mode never starts capture.
 
 Phrases are detected with WebRTC voice-activity detection (VAD): it recognises the shape of human
 speech instead of just loudness, so soft words are caught, fan/room noise is ignored, and the end
@@ -30,7 +30,9 @@ import requests
 import speech_recognition as sr
 
 import config
+from digidaw import performance, listening as input_meter
 import diag
+import logfile
 import metrics
 import name_spotter
 
@@ -54,6 +56,14 @@ SILENT_CALL_SECONDS = 3.5 # a sound Google reads nothing in, with the name detec
 REPEATED_RE = re.compile(r"^(.{3,30}?)(?:[\s.,!?]+\1){2,}[\s.,!?]*$", re.IGNORECASE)   # "Terima kasih. Terima kasih. Terima kasih": what Whisper writes for music
 SECOND_EAR_SECONDS = 0.8  # (a shorter sound in a wait is mostly nothing, and a command is at least two words)
 WAKE_LENGTH = (0.3, 1.8)  # seconds: "Digidaw" alone; the laptop's recognizer "hears" the name in longer music / TV
+
+
+def offline_available() -> bool:
+    """Whether voice commands can still be transcribed when the online service is unreachable."""
+    if not config.OFFLINE_STT:
+        return False
+    import local_stt
+    return local_stt.available(local_stt.OFFLINE_MODEL)
 
 
 def sounds_like_name(text: str) -> bool:
@@ -123,6 +133,28 @@ GOOGLE_ASK_AGAIN_AFTER = 1.5
 GOOGLE_QUIET_END_MS = 400
 
 
+def normalize_quiet_audio(audio):
+    """Gently boost quiet speech phrases (e.g. distant voice or low mic gain) up to 4x without clipping
+    before sending to Google Speech Recognition. Leaves normal/loud speech and pure silence untouched."""
+    if audio is None or getattr(audio, "sample_width", 2) != 2:
+        return audio
+    try:
+        raw = audio.frame_data
+        if not raw or len(raw) < 640:
+            return audio
+        rms = audioop.rms(raw, 2)
+        peak = audioop.max(raw, 2)
+        if rms < 40 or rms >= 1100 or peak >= 10000 or peak <= 0:
+            return audio
+        gain = min(4.0, 2200.0 / rms, 22000.0 / peak)
+        if gain <= 1.25:
+            return audio
+        boosted = audioop.mul(raw, 2, gain)
+        return sr.AudioData(boosted, audio.sample_rate, audio.sample_width)
+    except Exception:
+        return audio
+
+
 def with_quiet_end(audio):
     """The phrase with GOOGLE_QUIET_END_MS of silence after it, for Google."""
     try:
@@ -132,11 +164,52 @@ def with_quiet_end(audio):
         return audio
 
 
+_hedge_ctx = threading.local()
+
+
+def _worth_hedging_audio(audio, *, expected: bool = False) -> bool:
+    """Return True when a slow (>1.5 s) Google STT request deserves a speculative second HTTP POST (`google_ditanya_lagi`).
+    Always True during an active conversation/wake turn (`expected=True`); skips duplicate uploads on short, low-energy,
+    or unvoiced ambient room noise so clatter/fan hum never triggers double HTTP requests."""
+    if expected or audio is None:
+        return True
+    try:
+        raw = getattr(audio, "frame_data", b"") or b""
+        rate = int(getattr(audio, "sample_rate", 16000) or 16000)
+        width = int(getattr(audio, "sample_width", 2) or 2)
+        if width != 2 or rate <= 0 or not raw:
+            return True
+        duration = len(raw) / float(rate * width)
+        if duration < 0.55 or len(raw) < 640:
+            return False
+        rms = audioop.rms(raw, 2)
+        if rms < 180:
+            return False
+        if webrtcvad is not None and rate in (8000, 16000, 32000, 48000):
+            frame_bytes = int(rate * 0.03) * 2
+            if frame_bytes > 0 and len(raw) >= frame_bytes * 4:
+                vad = webrtcvad.Vad(2)
+                total_f = voiced_f = 0
+                for off in range(0, len(raw) - frame_bytes + 1, frame_bytes):
+                    total_f += 1
+                    if vad.is_speech(raw[off:off + frame_bytes], rate):
+                        voiced_f += 1
+                if total_f >= 4 and (voiced_f / float(total_f)) < 0.25:
+                    return False
+        return True
+    except Exception:
+        return True
+
+
+NON_HEDGED_TIMEOUT = 4.5   # cap non-hedged quiet/short Google STT requests so slow Wi-Fi never stalls 15 s
+
+
 def _post_to_google(url, data, headers, timeout):
     """The answer to one recognition request. Asked a second time, over a new connection, when the first hangs or its kept connection turns
     out dead ("Remote end closed connection" after sitting idle); raises the requests error when neither answers."""
     global _google_session
     answers: queue.Queue = queue.Queue()
+    allow_hedge = bool(getattr(_hedge_ctx, "allow", True))
 
     def post(session, which):
         try:
@@ -147,14 +220,17 @@ def _post_to_google(url, data, headers, timeout):
     def ask(session, which):
         threading.Thread(target=post, args=(session, which), daemon=True, name=f"stt-google-post-{which}").start()
 
+    started = time.monotonic()
+    delay = performance.retry_delay("google_stt", GOOGLE_ASK_AGAIN_AFTER)
     ask(_google_session, 1)
-    waiting, again, error, deadline = 1, False, None, time.time() + timeout + GOOGLE_ASK_AGAIN_AFTER + 2
+    eff_deadline = (time.time() + min(NON_HEDGED_TIMEOUT, timeout)) if not allow_hedge else (time.time() + timeout + GOOGLE_ASK_AGAIN_AFTER + 2)
+    waiting, again, error, deadline = 1, False, None, eff_deadline
     while waiting:
         try:
-            which, session, response, failed = answers.get(
-                timeout=max(0.05, deadline - time.time()) if again else GOOGLE_ASK_AGAIN_AFTER)
+            wait_s = max(0.05, deadline - time.time()) if (again or not allow_hedge) else delay
+            which, session, response, failed = answers.get(timeout=wait_s)
         except queue.Empty:
-            if again:
+            if again or not allow_hedge:
                 break
             again, waiting = True, waiting + 1
             metrics.count("google_ditanya_lagi")
@@ -164,6 +240,9 @@ def _post_to_google(url, data, headers, timeout):
         if response is not None:
             if which == 2:
                 _google_session = session         # the new connection is the one that works: keep it
+            duration = time.monotonic() - started
+            performance.observe("google_stt", duration)
+            performance.outcome("Google STT", duration < 2.5)
             return response
         error = error or failed
         if not again and isinstance(failed, requests.ConnectionError):
@@ -320,6 +399,7 @@ class _VadSegmenter:
         self.triggered = False
         self.frames: list[bytes] = []
         self.voiced = 0
+        self.longest_pause = 0
         self.silence_run = 0
         self.recent = collections.deque(maxlen=self.START_WINDOW)
         self.preroll = collections.deque(maxlen=self.PREROLL_MS // self.FRAME_MS)
@@ -332,9 +412,10 @@ class _VadSegmenter:
         if self._floor_age >= 10 or len(self.energies) < 15:
             self._floor_age = 0
             self._floor = sorted(self.energies)[len(self.energies) // 5]   # 20th percentile = room noise
-        if energy <= max(config.STT_MIN_ENERGY, self._floor * self.ENERGY_FACTOR):
-            return False
-        return self.vad.is_speech(frame, self.rate)
+        gate = input_meter.threshold(self._floor, self.ENERGY_FACTOR)
+        speech = energy > gate and self.vad.is_speech(frame, self.rate)
+        input_meter.note(energy, self._floor, gate, speech, audioop.max(frame, 2))
+        return speech
 
     def feed(self, frame: bytes, now: float) -> bytes | None:
         """Add one frame; returns the phrase audio when a phrase has just ended."""
@@ -353,10 +434,12 @@ class _VadSegmenter:
         self.frames.append(frame)
         if speech:
             self.voiced += 1
+            self.longest_pause = max(self.longest_pause, self.silence_run)
             self.silence_run = 0
         else:
             self.silence_run += 1
         target_end = self.fast_end_frames if (self.fast_end and self.fast_end()) else self.end_frames
+        target_end = input_meter.ending(target_end, self.end_frames, self.voiced, self.longest_pause)
         if self.silence_run >= target_end or len(self.frames) >= self.max_frames:
             return self.finish()
         return None
@@ -365,6 +448,7 @@ class _VadSegmenter:
         """End the current phrase now (returns None if it was too short to be speech)."""
         if not self.triggered:
             return None
+        self.trailing_seconds = self.silence_run * self.FRAME_MS / 1000
         extra_silence = max(0, self.silence_run - self.TRAIL_KEEP_MS // self.FRAME_MS)
         audio = b"".join(self.frames[:len(self.frames) - extra_silence])
         long_enough = self.voiced * self.FRAME_MS >= self.MIN_VOICED_MS
@@ -427,6 +511,9 @@ def _preferred_input(p) -> dict | None:
 
 
 class SpeechToText:
+    MAX_PHRASES = 8
+    RECOGNITION_WORKERS = 3
+
     def __init__(self, language=None):
         self.recognizer = sr.Recognizer()
         self.recognizer.pause_threshold = config.STT_PAUSE_THRESHOLD
@@ -435,7 +522,7 @@ class SpeechToText:
         self.microphone = None
         self.device_index = None
         self.is_available = False
-        self.device_name = "None"
+        self.device_name = ""
         self.mode = "energy"
         self.vad_microphone = None
         self.phrase_in_progress_since = None     # set while the user is mid-phrase (VAD mode)
@@ -446,15 +533,30 @@ class SpeechToText:
         self._capture_gen = 0                    # a stalled capture thread is replaced; the old one then stops
         self._segmenter = None
         self._running = threading.Event()
-        self._phrases: queue.Queue = queue.Queue()
-        with _device_scan_quiet():
-            self._init_microphone()
+        self._phrases: queue.Queue = queue.Queue(maxsize=self.MAX_PHRASES)
+        self._mic_lock = threading.Lock()
+        self._connection_lock = threading.Lock()
+        self._probe_cancel: threading.Event | None = None
+        self.gate_failed = False
+        self.offline_heard = collections.deque(maxlen=8)
+
+    def prepare_microphone(self) -> bool:
+        """Only probe audio devices on a voice request. Imports and --text must not open an input."""
+        with self._mic_lock:
+            if not self.is_available:
+                with _device_scan_quiet():
+                    self._init_microphone()
+            return self.is_available
 
     def _init_microphone(self):
         """Safely find and initialize a working microphone."""
         # First test PyAudio device availability
         p = None
         working_index = None
+        self.mode = "energy"
+        self.vad_microphone = None
+        self.device_index = None
+        self.device_name = ""
 
         try:
             p = pyaudio.PyAudio()
@@ -525,9 +627,12 @@ class SpeechToText:
     def start_background(self, on_text, is_muted=lambda: False) -> bool:
         """Listen continuously. on_text(text, started, ended) runs on the recognition thread for
         every recognized utterance; started/ended are wall-clock times of the captured audio."""
-        if not self.is_available or self._running.is_set():
+        if self._running.is_set() or not self.prepare_microphone():
             return False
         self._running.set()
+        with self._connection_lock:
+            if not self.online and self._probe_cancel is None:
+                self._start_probe()
         capture = self._capture_loop_vad if self.mode == "vad" else self._capture_loop_energy
         threading.Thread(target=capture, args=(is_muted,), daemon=True, name="stt-capture").start()
         threading.Thread(target=self._recognize_loop, args=(on_text,), daemon=True, name="stt-recognize").start()
@@ -554,12 +659,23 @@ class SpeechToText:
         import events
         started, told_level, told_stall, reported = time.time(), False, False, False
         last_tick = started
+        last_gain_check = 0.0
         while self._running.is_set():
             time.sleep(2)
+            if not self._running.is_set():
+                break
             now = time.time()
-            if now - last_tick > 30:             # the laptop slept (suspend): reopen a fresh stream on the awakened PipeWire session
+            if now - last_gain_check >= 12.0:
+                last_gain_check = now
+                try:
+                    import pc_control
+                    pc_control.ensure_mic_level()
+                except Exception:
+                    pass
+            if now - last_tick > 30:             # the laptop slept (suspend): wait briefly for PipeWire source before reopening
                 last_tick = self.last_frame_at = now
-                print("[STT] laptop bangun dari tidur: aliran mikrofon disegarkan")
+                print("[STT] laptop bangun dari tidur: menunggu audio siap lalu menyegarkan mikrofon")
+                _wait_pipewire_ready(timeout=4.0)
                 self._capture_gen += 1
                 try:
                     self.vad_microphone = _keep_portaudio(sr.Microphone(device_index=self.device_index,
@@ -600,6 +716,9 @@ class SpeechToText:
             if seg and len(seg.energies) == seg.energies.maxlen and not is_muted():
                 loudest = max(seg.energies)
                 if loudest <= self.MIC_SILENT_LEVEL and not told_level:
+                    mic = events.state.get("voice_input", {})
+                    if mic.get("muted") or mic.get("volume") == 0:
+                        continue
                     told_level = True
                     print("[STT] mikrofon hanya mengirim keheningan (mati / di-mute?): Digidaw tidak bisa mendengar")
                     events.emit("alert", text="Mikrofon hanya mengirim keheningan. Cek apakah mic di-mute.",
@@ -609,6 +728,25 @@ class SpeechToText:
 
     def stop_background(self):
         self._running.clear()
+        self._capture_gen += 1
+        self.phrase_in_progress_since = None
+        with self._connection_lock:
+            if self._probe_cancel is not None:
+                self._probe_cancel.set()
+                self._probe_cancel = None
+
+    def _enqueue_phrase(self, audio, started: float, ended: float):
+        """Keep capture moving under load. The oldest recording is the least useful one."""
+        while self._running.is_set():
+            try:
+                self._phrases.put_nowait((audio, started, ended))
+                return
+            except queue.Full:
+                try:
+                    self._phrases.get_nowait()
+                except queue.Empty:
+                    continue
+                metrics.count("frasa_antrean_penuh")
 
     _recording = None
 
@@ -623,6 +761,7 @@ class SpeechToText:
         self._recording = None
 
     def _capture_loop_vad(self, is_muted):
+        input_meter.select(self.device_name or "default")
         segmenter = _VadSegmenter(16000, fast_end=self.needs_full_text)
         self._segmenter = segmenter
         frame_samples = segmenter.frame_samples
@@ -654,9 +793,10 @@ class SpeechToText:
                         audio = segmenter.feed(frame, now)
                         self.phrase_in_progress_since = segmenter.started_at if segmenter.triggered else None
                         if audio:
+                            performance.vad_ending(now, segmenter.trailing_seconds)
                             duration = len(audio) / 32000
                             self.phrases_heard += 1
-                            self._phrases.put((sr.AudioData(audio, 16000, 2), now - duration, now))
+                            self._enqueue_phrase(sr.AudioData(audio, 16000, 2), now - duration, now)
             except Exception as e:
                 self.phrase_in_progress_since = None
                 if self._running.is_set():
@@ -679,7 +819,7 @@ class SpeechToText:
                             continue
                         ended = time.time()
                         duration = len(audio.frame_data) / float(audio.sample_rate * audio.sample_width)
-                        self._phrases.put((audio, ended - duration, ended))
+                        self._enqueue_phrase(audio, ended - duration, ended)
             except Exception as e:
                 if self._running.is_set():
                     print(f"[Microphone Error] {e} — mencoba lagi...")
@@ -690,26 +830,34 @@ class SpeechToText:
         Raises sr.UnknownValueError (nothing understood) / sr.RequestError (no connection) like the library."""
         from speech_recognition.recognizers import google
         builder = google.create_request_builder(endpoint=GOOGLE_STT_URL, language=self.language)
-        audio = with_quiet_end(audio)
+        raw_audio = audio
+        expected = bool(getattr(_hedge_ctx, "expected", False) or self.needs_full_text())
+        prev_allow = getattr(_hedge_ctx, "allow", True)
+        _hedge_ctx.allow = _worth_hedging_audio(raw_audio, expected=expected)
+        audio = with_quiet_end(normalize_quiet_audio(audio))
         url, data, headers = builder.build_url(), builder.build_data(audio), builder.build_headers(audio)
         try:
+            performance.used("Google STT")
             response = _post_to_google(url, data, headers, self.recognizer.operation_timeout)
         except requests.RequestException as e:
-            raise sr.RequestError(f"recognition connection failed: {e}")
+            # requests includes the full URL (including the recognizer key) in many errors.
+            raise sr.RequestError(f"recognition connection failed: {type(e).__name__}") from None
+        finally:
+            _hedge_ctx.allow = prev_allow
         if response.status_code >= 400:
             raise sr.RequestError(f"recognition request failed: {response.status_code} {response.reason}")
         return google.OutputParser(show_all=True, with_confidence=False).parse(response.text)
 
     def guesses(self, audio) -> list[str]:
         """All of Google's readings of a phrase, best first; the laptop's own reading when it can't be reached."""
-        try:
-            result = self._google(audio)
-            self._set_online(True)
-            return [a.get("transcript", "").strip() for a in result.get("alternative", [])] if isinstance(result, dict) else []
-        except sr.UnknownValueError:
-            return []
-        except (sr.RequestError, OSError) as e:
-            self._set_online(False, e)
+        if self.online:
+            try:
+                result = self._google(audio)
+                return [a.get("transcript", "").strip() for a in result.get("alternative", [])] if isinstance(result, dict) else []
+            except sr.UnknownValueError:
+                return []
+            except (sr.RequestError, OSError) as e:
+                self._set_online(False, e)
         import local_stt
         return [text for text in [local_stt.speech_in(audio)] if text]    # (not the prompted reading: that one "hears" the name in an echo)
 
@@ -749,7 +897,8 @@ class SpeechToText:
             except Exception as e:
                 diag.warn_once("stt.guess", "tebakan Google gagal dipilih", e)
         if chosen != guesses[0]:
-            print(f"[STT] tebakan lain dipakai: \"{chosen}\" (pilihan pertama Google: \"{guesses[0]}\")")
+            if logfile.overhearing():
+                print(f"[STT] tebakan lain dipakai: \"{chosen}\" (pilihan pertama Google: \"{guesses[0]}\")")
             try:
                 import metrics
                 metrics.count("tebakan_lain")
@@ -762,13 +911,14 @@ class SpeechToText:
         gap = config.STT_MERGE_GAP if gap is None else gap
         if next_started is not None:
             return next_started - ended <= gap
-        if not self._phrases.empty():
-            return self._phrases.queue[0][1] - ended <= gap
+        with self._phrases.mutex:
+            if self._phrases.queue:
+                return self._phrases.queue[0][1] - ended <= gap
         started = self.phrase_in_progress_since
         return started is not None and started - ended <= gap
 
     online = True
-    offline_heard: collections.deque = collections.deque(maxlen=8)    # recognized by Whisper while offline (core: no sure call)
+    offline_heard: collections.deque    # recognized by Whisper while offline (core: no sure call)
     on_connectivity = None     # set by core: called with True/False when internet comes back / drops
     needs_full_text = staticmethod(lambda: False)   # set by core: Digidaw is listening (armed / follow-up / brief)
     media_playing = staticmethod(lambda: False)     # set by core: short phrases may be "pause" / "next"
@@ -953,9 +1103,16 @@ class SpeechToText:
 
     def _recognize_smart(self, audio, duration: float, spot: float = 0.0, own: float | None = None,
                          started: float | None = None, ended: float | None = None) -> str:
-        """Local-first recognition: see local_stt. Falls back to Google-only if no local model."""
+        """Local-first recognition. In private mode, a failed wake check is not permission to upload."""
         import local_stt
-        if not self.online and config.OFFLINE_STT and local_stt.available(local_stt.OFFLINE_MODEL):
+        if self.online and performance.cooling("Google STT") and offline_available():
+            # Preserve the private gate and try online recognition again after the cooldown.
+            self._guesses.items = []
+            metrics.count("stt_lokal_adaptif")
+            return self._recognize_offline(audio, duration, spot, own, started, ended)
+        if not self.online:
+            if not offline_available():
+                return ""  # the connectivity probe handles recovery, without retrying with each recording
             return self._recognize_offline(audio, duration, spot, own, started, ended)
         chimed = False
         fast_wake = False
@@ -965,26 +1122,34 @@ class SpeechToText:
             spot_sure = False             # the detector scores the voices in a video as high as the user's (0.9-1.0 in the 11 Nov false chimes)
             metrics.count("nama_diragukan_suara_laptop")
             print(f"[nama] skor {spot:.2f}, tapi {own:.0%} suara dari speaker laptop: tunggu Google")
-        expected = self.needs_full_text() or spot_sure
+        listening = self.needs_full_text()
+        not_owner = bool(not listening and started is not None and ended is not None and self._not_the_users_voice(started, ended))
+        owner_ok = bool(not listening and not not_owner and started is not None and ended is not None and self._confirmed_users_voice(started, ended))
+        speaker_bleed = bool(not listening and own is not None and own >= 0.25 and not owner_ok)
+        expected = listening or (spot_sure and not not_owner and not speaker_bleed)
         self._guesses.items = []
         google_job = None
         google_box = {"heard": "", "guesses": [], "err": None}
-        if config.STT_PRIVACY_MODE and local_stt.available(local_stt.GATE_MODEL) and not self.needs_full_text():
-            if spot_sure and not self.max_phrase_seconds:
+        if config.STT_PRIVACY_MODE and not listening:
+            if spot_sure and not self.max_phrase_seconds and not not_owner and not speaker_bleed:
                 # Personal wake spotter confirmed our wake word while active: overlap Google STT in parallel immediately.
-                # (While paused in Mode Senyap, local Whisper gate runs first so 30+ conversation phrases don't hit Google.)
+                # (While paused in Mode Senyap, or when voiceprint/speaker bleed doubts ownership, run local Whisper gate first.)
                 self._call(self.on_phrase_for_us)
 
-                def _bg_google():
+                def _bg_google(exp_flag=expected):
+                    prev_exp = getattr(_hedge_ctx, "expected", False)
+                    _hedge_ctx.expected = exp_flag
                     try:
                         google_box["heard"] = self._recognize(audio)
                         google_box["guesses"] = list(getattr(self._guesses, "items", []))
                     except Exception as exc:
                         google_box["err"] = exc
+                    finally:
+                        _hedge_ctx.expected = prev_exp
 
                 google_job = threading.Thread(target=_bg_google, daemon=True, name="stt-google-parallel")
                 google_job.start()
-                if WAKE_LENGTH[0] <= duration <= WAKE_LENGTH[1] and self._confirmed_users_voice(started, ended):
+                if WAKE_LENGTH[0] <= duration <= WAKE_LENGTH[1] and owner_ok:
                     # Sub-150ms fast wake: personal wake model + CAM++ owner voiceprint both agree — chime right now
                     # without waiting 350-500 ms for local CPU Whisper gate!
                     fast_wake = True
@@ -993,22 +1158,42 @@ class SpeechToText:
                     metrics.count("ting_cepat_spotter")
             if not fast_wake:
                 try:
-                    local = local_stt.transcribe(self._tail(audio, duration), local_stt.GATE_MODEL)
+                    if local_stt.available(local_stt.GATE_MODEL):
+                        local = local_stt.transcribe(self._tail(audio, duration), local_stt.GATE_MODEL)
                 except Exception as e:
-                    print(f"[STT lokal] {e}")
-                    local = None
+                    diag.warn_once("stt.gate", "pemeriksaan panggilan lokal gagal", e)
+                if self.gate_failed != (local is None):
+                    import events
+                    self.gate_failed = local is None
+                    if self.online and self is stt_engine:
+                        events.set_voice_input(recognition="manual" if self.gate_failed else "online")
+                if local is None and google_job is None:
+                    self.gated += 1
+                    metrics.count("gerbang_lokal_tidak_siap")
+                    return ""
                 if local is not None:
-                    short_media = duration <= 2.5 and self.media_playing()
                     wake = local_stt.mentions_wake(local)
                     if self.max_phrase_seconds and not wake and not WAKE_PHRASE_RE.search(local) and duration > WAKE_LENGTH[1]:
                         self.gated += 1
                         return local          # paused & longer non-wake chatter: stay silent without calling Google
-                    if not wake and not short_media and not spot_sure:
+                    if not wake and not spot_sure:
                         self.gated += 1
-                        return local          # not for Digidaw: stays on this PC, Digidaw ignores it
+                        # Core can handle "pause" / "next" locally. Playing music must not
+                        # send every short conversation around the laptop to Google.
+                        return local
                     if wake and not spot_sure and self._speakers_loud(own):
-                        metrics.count("whisper_nama_suara_laptop")   # Whisper "hears" Digidaw in a video's voices: no early chime, Google decides
-                    elif (wake or spot_sure) and WAKE_LENGTH[0] <= duration <= WAKE_LENGTH[1] and self._not_the_users_voice(started, ended):
+                        # Whisper hallucinated "Digidaw" in loud speaker/video audio while acoustic wake spotter stayed silent:
+                        # drop locally without wasting a Google STT upload or retry.
+                        metrics.count("whisper_nama_suara_laptop")
+                        self.gated += 1
+                        return ""
+                    if not wake and spot_sure and (not_owner or speaker_bleed):
+                        # Acoustic spotter fired on another person's voice or speaker bleed while local Whisper heard no wake word:
+                        # drop locally instead of uploading 190+ non-owner/video clips a day to Google STT.
+                        metrics.count("ting_awal_ditahan_suara_lain")
+                        self.gated += 1
+                        return ""
+                    if (wake or spot_sure) and WAKE_LENGTH[0] <= duration <= WAKE_LENGTH[1] and not_owner:
                         metrics.count("ting_awal_ditahan_suara_lain")      # someone else's voice: no early chime, Google decides
                     elif (wake or spot_sure) and WAKE_LENGTH[0] <= duration <= WAKE_LENGTH[1]:
                         self.hint_by_sound = not wake     # only the name detector heard it: core keeps the call unsure (39% of those led to a command)
@@ -1022,7 +1207,12 @@ class SpeechToText:
             self._guesses.items = google_box["guesses"]
             raw_heard = google_box["heard"]
         else:
-            raw_heard = self._recognize(audio)
+            prev_exp = getattr(_hedge_ctx, "expected", False)
+            _hedge_ctx.expected = expected
+            try:
+                raw_heard = self._recognize(audio)
+            finally:
+                _hedge_ctx.expected = prev_exp
         heard = confirm_alias(local, raw_heard)
         if not heard and expected and self.online and duration >= SECOND_EAR_SECONDS and not self._speakers_loud(own):
             # (with the speakers loud Whisper reads a command into the song: "Oke, kembali" went back a page, 11 Nov 21:08)
@@ -1045,10 +1235,11 @@ class SpeechToText:
         # the early chime stands when Google heard the name or something like it ("pigi chord"), or when the user's
         # personal voiceprint detector confirmed a silent-to-Google call; other words still undo an imagined wake
         if chimed and not (spot_sure and not heard) and not any(sounds_like_name(g) for g in [text, *getattr(self._guesses, "items", [])]):
-            self._call(self.on_wake_unconfirmed)
-            if WAKE_LENGTH[0] <= duration <= 2.5:
-                name_spotter.record_live_sample(self._voice_sound(audio), positive=False)
-        if not text and not self.online and config.OFFLINE_STT and local_stt.available(local_stt.OFFLINE_MODEL):
+            if not (fast_wake and len(heard.split()) <= 2):
+                self._call(self.on_wake_unconfirmed)
+                if not fast_wake and WAKE_LENGTH[0] <= duration <= 2.5:
+                    name_spotter.record_live_sample(self._voice_sound(audio), positive=False)
+        if not text and not self.online and offline_available():
             text = self._offline_text(local_stt.transcribe(audio, local_stt.OFFLINE_MODEL), audio)   # Google just failed: use the local one
         return text
 
@@ -1062,37 +1253,52 @@ class SpeechToText:
         text = local_stt.clean_offline_text(text)
         if not text:
             return ""
-        if not confirmed_wake and local_stt.prompt_echo(text) and not (audio is not None and local_stt.speech_in(audio)):
-            print(f"[STT] (offline) \"{text}\" hanya gema prompt Whisper: diabaikan")
+        if local_stt.repeated_prompt(text):
+            metrics.count("whisper_mengulang")
             return ""
-        print(f"[STT] (offline, dikenali di laptop) {text}")
+        if not confirmed_wake and local_stt.prompt_echo(text) and not (audio is not None and local_stt.speech_in(audio)):
+            metrics.count("whisper_gema_prompt")
+            return ""
+        if logfile.overhearing():
+            print(f"[STT] (offline, dikenali di laptop) {text}")
         if not confirmed_wake:
             self.offline_heard.append(text)
         return text
 
-    def _probe_until_online(self):
-        import local_stt
-        while not self.online:
-            time.sleep(4)
-            if local_stt.internet_ok(timeout=1.5):
-                self._set_online(True)
+    def _start_probe(self):
+        """Called under the connection lock. A probe belongs to one outage only."""
+        self._probe_cancel = threading.Event()
+        threading.Thread(target=self._probe_until_online, args=(self._probe_cancel,),
+                         daemon=True, name="stt-probe").start()
 
-    def _set_online(self, online: bool, error=None):
-        if online == self.online:
-            return
-        self.online = online
+    def _probe_until_online(self, cancel: threading.Event):
+        import local_stt
+        while not cancel.wait(4):
+            if local_stt.internet_ok(timeout=1.5):
+                self._set_online(True, probe=cancel)
+                return
+
+    def _set_online(self, online: bool, error=None, *, probe=None):
+        with self._connection_lock:
+            if online == self.online or (probe is not None and probe is not self._probe_cancel):
+                return
+            self.online = online
+            if online:
+                print("[STT] Internet tersambung lagi; pengenalan suara normal.")
+                if self._probe_cancel is not None:
+                    self._probe_cancel.set()
+                    self._probe_cancel = None
+            else:
+                print(f"[STT] Pengenalan suara online terputus ({error}).")
+                self._start_probe()
+            if self.on_connectivity:
+                try:
+                    self.on_connectivity(online)
+                except Exception as e:
+                    diag.warn_once("stt.connectivity", "kabar internet putus/tersambung gagal diteruskan", e)
         if online:
-            print("[STT] Internet tersambung lagi; pengenalan suara normal.")
             import local_stt
-            local_stt.unload(local_stt.OFFLINE_MODEL)   # ~0.5 GB that was only needed while offline
-        else:
-            print(f"[STT] Tidak ada internet untuk pengenalan suara ({error}). Memakai pengenalan di laptop…")
-            threading.Thread(target=self._probe_until_online, daemon=True, name="stt-probe").start()
-        if self.on_connectivity:
-            try:
-                self.on_connectivity(online)
-            except Exception as e:
-                diag.warn_once("stt.connectivity", "kabar internet putus/tersambung gagal diteruskan", e)
+            local_stt.unload(local_stt.OFFLINE_MODEL)   # free the CPU fallback outside the connection lock
 
     max_phrase_seconds = 0.0   # >0 while Digidaw is paused: longer phrases are dropped without being sent anywhere
 
@@ -1160,72 +1366,98 @@ class SpeechToText:
     def _recognize_loop(self, on_text):
         """Phrases are sent to Google in parallel (one slow request no longer holds up the next
         phrase), and delivered strictly in the order they were spoken without stalling recognition."""
-        pending = None                  # (text, started, ended) held back while the user is still talking
+        pending = None                  # (text, started, ended) while the user is still talking
         inflight = collections.deque()  # (future, started, ended), oldest first
         deliver_q: queue.Queue = queue.Queue()
-        pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="stt-google")
+        pool = ThreadPoolExecutor(max_workers=self.RECOGNITION_WORKERS, thread_name_prefix="stt-google")
         voice_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stt-voice")
 
         def deliver_worker():
             while self._running.is_set():
-                try:
-                    try:
-                        item = deliver_q.get(timeout=0.1)
-                    except queue.Empty:
-                        continue
-                    if item is None:
-                        break
-                    if len(item) > 2 and time.time() - item[2] > 25:
-                        continue            # went stale behind a long turn: never run ancient audio
+                item = deliver_q.get()
+                if item is None or not self._running.is_set():
+                    break
+                if time.time() - item[2] <= 25:   # never run ancient audio behind a long turn
                     self._deliver(on_text, item)
-                except Exception as e:
-                    diag.warn_once("stt.deliver_worker", "kesalahan pengiriman STT", e)
+
+        def submit(audio, started, ended):
+            if time.time() - ended > (20 if self.online else 8):
+                metrics.count("frasa_kedaluwarsa")
+                return
+            if self.max_phrase_seconds and ended - started > self.max_phrase_seconds:
+                return
+            own = self._own_sound(started, ended)
+            self._score_voice(audio, started, ended, own, voice_pool)
+            if own is not None and own >= OWN_SOUND_SHARE:
+                metrics.count("suara_laptop_diabaikan")
+                return
+            spot = name_spotter.spotter.score_during(started, ended)
+            future = pool.submit(self._recognize_smart, audio, ended - started, spot, own, started, ended)
+            inflight.append((future, started, ended))
 
         threading.Thread(target=deliver_worker, daemon=True, name="stt-deliver").start()
-        while self._running.is_set():
-            try:
-                audio, started, ended = self._phrases.get(timeout=0.03)
-                stale_limit = 8 if not self.online else 20
-                stale = time.time() - ended > stale_limit and not pending and not inflight
-                too_long = self.max_phrase_seconds and ended - started > self.max_phrase_seconds
-                own = self._own_sound(started, ended) if not stale and not too_long else None
-                if not stale and not too_long:
-                    self._score_voice(audio, started, ended, own, voice_pool)
-                if own is not None and own >= OWN_SOUND_SHARE:
-                    metrics.count("suara_laptop_diabaikan")
-                    print(f"· suara dari speaker laptop sendiri ({own:.0%}), diabaikan")
-                elif not stale and not too_long:
-                    spot = name_spotter.spotter.score_during(started, ended)
-                    inflight.append((pool.submit(self._recognize_smart, audio, ended - started, spot, own, started, ended), started, ended))
-            except queue.Empty:
-                pass
-            while inflight and inflight[0][0].done():
-                future, started, ended = inflight.popleft()
-                text = future.result()
-                if not text and __import__("logfile").overhearing():
-                    print(f"· frasa {ended - started:.1f} dtk tidak terbaca")
-                if text:
+        try:
+            while self._running.is_set():
+                # Leave excess work in the bounded capture queue, not in the executor's unbounded queue.
+                if len(inflight) < self.RECOGNITION_WORKERS:
+                    try:
+                        phrase = self._phrases.get(timeout=0.03 if inflight or pending else 0.25)
+                        if not self._running.is_set():
+                            break
+                        submit(*phrase)
+                    except queue.Empty:
+                        pass
+                    except Exception as e:
+                        diag.warn_once("stt.capture", "frasa tidak bisa diproses", e)
+                elif not inflight[0][0].done():
+                    time.sleep(0.03)
+
+                while inflight:
+                    future, started, ended = inflight[0]
+                    if pending:
+                        gap = DANGLING_HOLD if dangling(pending[0]) else None
+                        if not self._user_kept_talking(pending[2], started, gap):
+                            deliver_q.put(pending)
+                            pending = None
+                    if time.time() - ended > 20:
+                        inflight.popleft()
+                        future.cancel()
+                        metrics.count("frasa_kedaluwarsa")
+                        continue
+                    if not future.done():
+                        break
+                    inflight.popleft()
+                    try:
+                        text = future.result()
+                    except Exception as e:
+                        # A failed transcription must not kill the only thread that drains the mic.
+                        metrics.count("pengenalan_gagal")
+                        diag.warn_once("stt.recognize", "satu frasa gagal dikenali", e)
+                        continue
+                    if not text:
+                        if logfile.overhearing():
+                            print(f"· frasa {ended - started:.1f} dtk tidak terbaca")
+                        continue
                     try:
                         import presence
                         presence.note_voice(ended)    # someone talks in the room (for the lamp, not for "here")
                     except Exception:
                         pass
-                if pending:
-                    pending = (f"{pending[0]} {text}".strip(), pending[1], ended)
-                elif text:
-                    pending = (text, started, ended)
-                gap = DANGLING_HOLD if pending and dangling(pending[0]) else None
-                if pending and inflight and not self._user_kept_talking(pending[2], inflight[0][1], gap):
-                    deliver_q.put(pending)            # the next phrase is a new sentence
-                    pending = None
-            if pending and not inflight:
-                unfinished = dangling(pending[0])
-                if not self._user_kept_talking(pending[2], gap=DANGLING_HOLD if unfinished else None) and not (
-                        unfinished and time.time() - pending[2] < DANGLING_HOLD):
-                    deliver_q.put(pending)            # ("lebih" … "terang": one sentence, said with a pause)
-                    pending = None
-        deliver_q.put(None)
-        pool.shutdown(wait=False)
+                    if pending:
+                        pending = (f"{pending[0]} {text}".strip(), pending[1], ended)
+                    else:
+                        pending = (text, started, ended)
+
+                if pending and not inflight:
+                    unfinished = dangling(pending[0])
+                    if not self._user_kept_talking(pending[2], gap=DANGLING_HOLD if unfinished else None) and not (
+                            unfinished and time.time() - pending[2] < DANGLING_HOLD):
+                        deliver_q.put(pending)       # ("lebih" … "terang": one sentence, said with a pause)
+                        pending = None
+        finally:
+            deliver_q.put(None)
+            pool.shutdown(wait=False, cancel_futures=True)
+            voice_pool.shutdown(wait=False, cancel_futures=True)
 
     @staticmethod
     def _deliver(on_text, item):
@@ -1241,7 +1473,7 @@ class SpeechToText:
         Listen to microphone and return transcribed text.
         Returns empty string if timed out or microphone unavailable.
         """
-        if not self.is_available or not self.microphone:
+        if not self.prepare_microphone() or not self.microphone:
             return ""
 
         try:
@@ -1259,6 +1491,26 @@ class SpeechToText:
             return ""
         except Exception:
             return ""
+
+
+def _wait_pipewire_ready(timeout: float = 4.0) -> bool:
+    """Wait briefly after resume-from-sleep until PipeWire/WirePlumber exposes a default audio source."""
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return True
+    deadline = time.time() + max(0.5, timeout)
+    time.sleep(1.2)
+    while time.time() < deadline:
+        try:
+            r = subprocess.run(
+                ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"],
+                capture_output=True, text=True, timeout=1.5, stdin=subprocess.DEVNULL,
+            )
+            if r.returncode == 0 and "volume" in (r.stdout or "").lower():
+                return True
+        except Exception:
+            return True
+        time.sleep(0.4)
+    return False
 
 
 # Global instance

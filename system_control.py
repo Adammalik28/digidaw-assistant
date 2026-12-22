@@ -186,6 +186,11 @@ WEBSITES = {
 _EDITORS = list(ld.TEXT_EDITORS)
 _FILE_MANAGERS = ["thunar", "nautilus", "dolphin", "nemo", "pcmanfm-qt", "pcmanfm", "caja"]
 _TERMINAL = ld.terminal() or "xterm"
+HYPRCONTROL_DIR = Path.home() / "Project" / "hyprland"
+HYPRCONTROL_MAIN = HYPRCONTROL_DIR / "main.py"
+HYPRCONTROL_CLASS = "com.adam.hyprcontrol"
+_FALLBACK_SETTINGS = ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"]
+_SYSTEM_SETTINGS = ["HYPRCONTROL", *_FALLBACK_SETTINGS]
 APPS = {
     "spotify": ["spotify", "spotify-launcher"],
     "chrome": ["google-chrome-stable", "google-chrome", "chromium"],
@@ -204,10 +209,138 @@ APPS = {
     "task manager": ["missioncenter", "gnome-system-monitor", "plasma-systemmonitor", "TERM:btop", "TERM:htop"],
     "system monitor": ["missioncenter", "gnome-system-monitor", "plasma-systemmonitor", "TERM:btop", "TERM:htop"],
     "terminal": [_TERMINAL], "cmd": [_TERMINAL], "command prompt": [_TERMINAL], "powershell": [_TERMINAL],
-    "settings": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-    "pengaturan": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-    "control panel": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
-    "panel kontrol": ["gnome-control-center", "systemsettings", "xfce4-settings-manager", "nwg-look"],
+    "settings": _SYSTEM_SETTINGS,
+    "pengaturan": _SYSTEM_SETTINGS,
+    "setelan": _SYSTEM_SETTINGS,
+    "pengaturan sistem": _SYSTEM_SETTINGS,
+    "setelan sistem": _SYSTEM_SETTINGS,
+    "pengaturan laptop": _SYSTEM_SETTINGS,
+    "setelan laptop": _SYSTEM_SETTINGS,
+    "hyprcontrol": ["HYPRCONTROL"],
+    "hypr control": ["HYPRCONTROL"],
+    # All 15 HyprControl v3.0 (--page <id>) tabs mapped to natural Indonesian voice aliases:
+    # 1. overview (Monitor Sistem)
+    "hyprcontrol overview": ["HYPRCONTROL:overview"],
+    "hyprcontrol monitor": ["HYPRCONTROL:overview"],
+    "pengaturan monitor sistem": ["HYPRCONTROL:overview", *_FALLBACK_SETTINGS],
+    "setelan monitor sistem": ["HYPRCONTROL:overview", *_FALLBACK_SETTINGS],
+    # 2. power (Baterai & Kipas)
+    "pengaturan daya": ["HYPRCONTROL:power", *_FALLBACK_SETTINGS],
+    "setelan daya": ["HYPRCONTROL:power", *_FALLBACK_SETTINGS],
+    "pengaturan baterai": ["HYPRCONTROL:power", *_FALLBACK_SETTINGS],
+    "setelan baterai": ["HYPRCONTROL:power", *_FALLBACK_SETTINGS],
+    "pengaturan kipas": ["HYPRCONTROL:power", *_FALLBACK_SETTINGS],
+    "setelan kipas": ["HYPRCONTROL:power", *_FALLBACK_SETTINGS],
+    "hyprcontrol power": ["HYPRCONTROL:power"],
+    # 3. nitrosense (NitroSense & RGB)
+    "pengaturan nitrosense": ["HYPRCONTROL:nitrosense", *_FALLBACK_SETTINGS],
+    "setelan nitrosense": ["HYPRCONTROL:nitrosense", *_FALLBACK_SETTINGS],
+    "nitrosense": ["HYPRCONTROL:nitrosense"],
+    "hyprcontrol nitrosense": ["HYPRCONTROL:nitrosense"],
+    # 4. kernel (Kernel, ZRAM & Log)
+    "pengaturan kernel": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "setelan kernel": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "pengaturan zram": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "setelan zram": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "pengaturan log": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "pengaturan log sistem": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "setelan log sistem": ["HYPRCONTROL:kernel", *_FALLBACK_SETTINGS],
+    "hyprcontrol kernel": ["HYPRCONTROL:kernel"],
+    # 5. display (Layar & Refresh Rate)
+    "pengaturan layar": ["HYPRCONTROL:display", *_FALLBACK_SETTINGS],
+    "setelan layar": ["HYPRCONTROL:display", *_FALLBACK_SETTINGS],
+    "pengaturan display": ["HYPRCONTROL:display", *_FALLBACK_SETTINGS],
+    "pengaturan monitor": ["HYPRCONTROL:display", *_FALLBACK_SETTINGS],
+    "pengaturan refresh rate": ["HYPRCONTROL:display", *_FALLBACK_SETTINGS],
+    "setelan refresh rate": ["HYPRCONTROL:display", *_FALLBACK_SETTINGS],
+    "hyprcontrol display": ["HYPRCONTROL:display"],
+    # 6. hyprland (Hyprland & Mode)
+    "pengaturan hyprland": ["HYPRCONTROL:hyprland", *_FALLBACK_SETTINGS],
+    "setelan hyprland": ["HYPRCONTROL:hyprland", *_FALLBACK_SETTINGS],
+    "pengaturan animasi": ["HYPRCONTROL:hyprland", *_FALLBACK_SETTINGS],
+    "setelan animasi": ["HYPRCONTROL:hyprland", *_FALLBACK_SETTINGS],
+    "hyprcontrol hyprland": ["HYPRCONTROL:hyprland"],
+    # 7. theming (Tema & Wallpaper)
+    "pengaturan tema": ["HYPRCONTROL:theming", *_FALLBACK_SETTINGS],
+    "setelan tema": ["HYPRCONTROL:theming", *_FALLBACK_SETTINGS],
+    "pengaturan wallpaper": ["HYPRCONTROL:theming", *_FALLBACK_SETTINGS],
+    "setelan wallpaper": ["HYPRCONTROL:theming", *_FALLBACK_SETTINGS],
+    "pengaturan tampilan": ["HYPRCONTROL:theming", *_FALLBACK_SETTINGS],
+    "setelan tampilan": ["HYPRCONTROL:theming", *_FALLBACK_SETTINGS],
+    "hyprcontrol theming": ["HYPRCONTROL:theming"],
+    # 8. keyboard (Keyboard & Input — note: "pengaturan keyboard" stays on Digidaw's 4-zone RGB window)
+    "hyprcontrol keyboard": ["HYPRCONTROL:keyboard"],
+    "hypr control keyboard": ["HYPRCONTROL:keyboard"],
+    "pengaturan touchpad": ["HYPRCONTROL:keyboard", *_FALLBACK_SETTINGS],
+    "setelan touchpad": ["HYPRCONTROL:keyboard", *_FALLBACK_SETTINGS],
+    "pengaturan keybind": ["HYPRCONTROL:keyboard", *_FALLBACK_SETTINGS],
+    "setelan keybind": ["HYPRCONTROL:keyboard", *_FALLBACK_SETTINGS],
+    "pengaturan input": ["HYPRCONTROL:keyboard", *_FALLBACK_SETTINGS],
+    "setelan input": ["HYPRCONTROL:keyboard", *_FALLBACK_SETTINGS],
+    # 9. ports (Port & Konektivitas)
+    "pengaturan wifi": ["HYPRCONTROL:ports", "nm-connection-editor", *_FALLBACK_SETTINGS],
+    "setelan wifi": ["HYPRCONTROL:ports", "nm-connection-editor", *_FALLBACK_SETTINGS],
+    "pengaturan jaringan": ["HYPRCONTROL:ports", "nm-connection-editor", *_FALLBACK_SETTINGS],
+    "setelan jaringan": ["HYPRCONTROL:ports", "nm-connection-editor", *_FALLBACK_SETTINGS],
+    "pengaturan port": ["HYPRCONTROL:ports", *_FALLBACK_SETTINGS],
+    "setelan port": ["HYPRCONTROL:ports", *_FALLBACK_SETTINGS],
+    "pengaturan konektivitas": ["HYPRCONTROL:ports", *_FALLBACK_SETTINGS],
+    "hyprcontrol ports": ["HYPRCONTROL:ports"],
+    # 10. security (Keamanan & Privasi)
+    "pengaturan keamanan": ["HYPRCONTROL:security", *_FALLBACK_SETTINGS],
+    "setelan keamanan": ["HYPRCONTROL:security", *_FALLBACK_SETTINGS],
+    "pengaturan privasi": ["HYPRCONTROL:security", *_FALLBACK_SETTINGS],
+    "setelan privasi": ["HYPRCONTROL:security", *_FALLBACK_SETTINGS],
+    "pengaturan firewall": ["HYPRCONTROL:security", *_FALLBACK_SETTINGS],
+    "setelan firewall": ["HYPRCONTROL:security", *_FALLBACK_SETTINGS],
+    "hyprcontrol security": ["HYPRCONTROL:security"],
+    # 11. storage (Penyimpanan & Sampah)
+    "pengaturan penyimpanan": ["HYPRCONTROL:storage", *_FALLBACK_SETTINGS],
+    "setelan penyimpanan": ["HYPRCONTROL:storage", *_FALLBACK_SETTINGS],
+    "pengaturan disk": ["HYPRCONTROL:storage", *_FALLBACK_SETTINGS],
+    "setelan disk": ["HYPRCONTROL:storage", *_FALLBACK_SETTINGS],
+    "pembersih sampah sistem": ["HYPRCONTROL:storage", *_FALLBACK_SETTINGS],
+    "hyprcontrol storage": ["HYPRCONTROL:storage"],
+    # 12. maintenance (Maintenance & Disk)
+    "pengaturan pemeliharaan": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "setelan pemeliharaan": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "pengaturan maintenance": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "setelan maintenance": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "pengaturan update": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "setelan update": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "pengaturan systemd": ["HYPRCONTROL:maintenance", *_FALLBACK_SETTINGS],
+    "hyprcontrol maintenance": ["HYPRCONTROL:maintenance"],
+    # 13. ai_android (AI Lokal & Android)
+    "pengaturan android": ["HYPRCONTROL:ai_android", *_FALLBACK_SETTINGS],
+    "setelan android": ["HYPRCONTROL:ai_android", *_FALLBACK_SETTINGS],
+    "pengaturan scrcpy": ["HYPRCONTROL:ai_android", *_FALLBACK_SETTINGS],
+    "pengaturan adb": ["HYPRCONTROL:ai_android", *_FALLBACK_SETTINGS],
+    "pengaturan ai lokal": ["HYPRCONTROL:ai_android", *_FALLBACK_SETTINGS],
+    "setelan ai lokal": ["HYPRCONTROL:ai_android", *_FALLBACK_SETTINGS],
+    "hyprcontrol android": ["HYPRCONTROL:ai_android"],
+    "hyprcontrol ai": ["HYPRCONTROL:ai_android"],
+    # 14. productivity (Jadwal, SSH & Backup)
+    "pengaturan produktivitas": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "setelan produktivitas": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "pengaturan backup": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "setelan backup": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "pengaturan ssh": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "setelan ssh": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "pengaturan dotfiles": ["HYPRCONTROL:productivity", *_FALLBACK_SETTINGS],
+    "hyprcontrol productivity": ["HYPRCONTROL:productivity"],
+    # 15. containers (Docker & VM)
+    "pengaturan docker": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "setelan docker": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "pengaturan kontainer": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "setelan kontainer": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "pengaturan container": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "pengaturan vm": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "setelan vm": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "pengaturan virtual machine": ["HYPRCONTROL:containers", *_FALLBACK_SETTINGS],
+    "hyprcontrol docker": ["HYPRCONTROL:containers"],
+    "hyprcontrol containers": ["HYPRCONTROL:containers"],
+    "control panel": _SYSTEM_SETTINGS,
+    "panel kontrol": _SYSTEM_SETTINGS,
     "pengaturan suara": ["pavucontrol", "pwvucontrol"], "sound settings": ["pavucontrol", "pwvucontrol"],
     "bluetooth": ["blueman-manager", "overskride", "blueberry", "gnome-control-center bluetooth"],
     "pengaturan bluetooth": ["blueman-manager", "overskride", "blueberry", "gnome-control-center bluetooth"],
@@ -246,6 +379,19 @@ PROCESS_ALIASES = {
     "file manager": _fm_proc, "explorer": _fm_proc, "file explorer": _fm_proc,
     "bluetooth": "blueman-manager", "pengaturan bluetooth": "blueman-manager",
     "bluetooth manager": "blueman-manager", "bluetooth settings": "blueman-manager",
+    "pengaturan": HYPRCONTROL_CLASS, "setelan": HYPRCONTROL_CLASS, "settings": HYPRCONTROL_CLASS,
+    "pengaturan sistem": HYPRCONTROL_CLASS, "setelan sistem": HYPRCONTROL_CLASS,
+    "pengaturan laptop": HYPRCONTROL_CLASS, "setelan laptop": HYPRCONTROL_CLASS,
+    "pengaturan hyprland": HYPRCONTROL_CLASS, "setelan hyprland": HYPRCONTROL_CLASS,
+    "hyprcontrol": HYPRCONTROL_CLASS, "hypr control": HYPRCONTROL_CLASS,
+    "nitrosense": HYPRCONTROL_CLASS, "pengaturan nitrosense": HYPRCONTROL_CLASS,
+    "pengaturan kernel": HYPRCONTROL_CLASS, "pengaturan pemeliharaan": HYPRCONTROL_CLASS,
+    "pengaturan maintenance": HYPRCONTROL_CLASS, "pengaturan docker": HYPRCONTROL_CLASS,
+    "pengaturan kontainer": HYPRCONTROL_CLASS, "pengaturan android": HYPRCONTROL_CLASS,
+    "pengaturan produktivitas": HYPRCONTROL_CLASS, "pengaturan layar": HYPRCONTROL_CLASS,
+    "pengaturan daya": HYPRCONTROL_CLASS, "pengaturan baterai": HYPRCONTROL_CLASS,
+    "pengaturan tema": HYPRCONTROL_CLASS, "pengaturan penyimpanan": HYPRCONTROL_CLASS,
+    "pengaturan keamanan": HYPRCONTROL_CLASS, "pengaturan jaringan": HYPRCONTROL_CLASS,
 }
 PROTECTED_PROCESSES = {
     "systemd", "init", "kthreadd", "hyprland", "xwayland", "pipewire", "pipewire-pulse", "wireplumber",
@@ -259,8 +405,34 @@ def _protected(process_name: str) -> bool:
     return process_name.lower() in PROTECTED_PROCESSES
 
 
+def _launch_hyprcontrol(page: str = "") -> str | None:
+    """Launch ~/Project/hyprland (HyprControl GTK4/Libadwaita app) with system Python outside Digidaw's venv."""
+    if not HYPRCONTROL_MAIN.is_file():
+        return None
+    py = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else (shutil.which("python3") or "python3")
+    argv = [py, str(HYPRCONTROL_MAIN), *(["--page", page] if page else [])]
+    workspace = getattr(ld._opening, "workspace", "")
+    if workspace and ld.hyprland():
+        cmd = " ".join(["env", "-u", "VIRTUAL_ENV", "-u", "PYTHONHOME", "-u", "PYTHONPATH", *map(shlex.quote, argv)])
+        if ld.dispatch("exec", f"[workspace {workspace} silent] {cmd}"):
+            return HYPRCONTROL_CLASS
+    opts = oscompat.detached()
+    env = dict(opts["env"])
+    for key in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
+        env.pop(key, None)
+    opts["env"] = env
+    try:
+        subprocess.Popen(oscompat.scope_cmd(argv), cwd=str(HYPRCONTROL_DIR), **opts)
+        return HYPRCONTROL_CLASS
+    except OSError:
+        return None
+
+
 def _linux_launch(target: str, cwd: str | None = None) -> str | None:
     """Start one Linux app candidate; returns the program that was started (None if not installed)."""
+    if target == "HYPRCONTROL" or target.startswith("HYPRCONTROL:"):
+        page = target.partition(":")[2].strip()
+        return _launch_hyprcontrol(page)
     if target.startswith(("http://", "https://")):
         oscompat.open_url(target)
         return "browser"
@@ -410,13 +582,16 @@ def _open_application_linux(name: str, new_window: bool = False) -> str:
     leaving = _closing.pop(name.lower().strip(), None)
     if leaving:                        # "tutup firefox, buka firefox": it first has to be gone
         leaving.join(CLOSE_GRACE_SECONDS * 2 + 2)
+    key = _match_key(name, APPS)
+    hypr_page = next((c.partition(":")[2].strip() for c in APPS.get(key or "", ()) if str(c).startswith("HYPRCONTROL:")), "")
     open_window = (window_manager.find_app(name) or getattr(window_manager, "find_minimized_app", lambda _: None)(name)) if not new_window else None
     if open_window:
+        if hypr_page and HYPRCONTROL_MAIN.is_file():
+            _launch_hyprcontrol(hypr_page)       # single-instance Adw.Application switches directly to the requested tab
         if ld.opening_quietly():         # a routine run twice doesn't open everything twice
             return f"{name} sudah terbuka, {T}."
-        if name.lower().strip() not in SEVERAL_WINDOWS and (_match_key(name, APPS) or "") not in SEVERAL_WINDOWS:
+        if name.lower().strip() not in SEVERAL_WINDOWS and (key or "") not in SEVERAL_WINDOWS:
             return window_manager.focus_window(name)      # "buka Firefox" three times is one Firefox, in front
-    key = _match_key(name, APPS)
     if key:
         before = _hwnds()
         for candidate in APPS[key]:
@@ -706,7 +881,7 @@ def _quit_processes(procs: list[psutil.Process]) -> tuple[list[psutil.Process], 
 
 
 PROCESS_SAID = {"soffice": "LibreOffice", "oosplash": "LibreOffice", "thunar": "File Manager", "wasistlos": "WhatsApp Bisnis",
-                "whatsie": "WhatsApp"}
+                "whatsie": "WhatsApp", "com.adam.hyprcontrol": "HyprControl", "hyprcontrol": "HyprControl"}
 
 
 def _process_said(process: str) -> str:
@@ -799,6 +974,11 @@ def close_application(name: str, force: bool = False) -> str:
         except psutil.Error:
             return f"Tidak ada aplikasi '{name}' yang sedang berjalan, {T}."
         if _protected(procs[0].info["name"]):
+            if not window_manager._is_digidaw(w) and w.get("hwnd"):
+                window_manager.close_window(w)
+                cls_label = PROCESS_SAID.get((w.get("class") or "").lower(), "")
+                label = name.strip().capitalize() if len(name.strip()) >= 3 else (cls_label or w.get("title") or "Jendela")
+                return f"{label} sudah ditutup, {T}."
             return f"{procs[0].info['name']} adalah proses sistem; tidak saya tutup, {T}."
     names = ", ".join(sorted({_process_said(p.info["name"]) for p in procs}))
     if "," not in names and len(name.strip()) >= 4 and name.lower().replace(" ", "") not in names.lower().replace(" ", ""):
@@ -992,7 +1172,9 @@ def raised_level(level: int, current: int | None) -> int:
     """"naikkan volume ke 8" with the volume above 8: eighty, its zero not heard. (13 Nov: "naikkan volume ke 8" twice, 8 percent twice; the day
     before "naikkan volume Chrome ke 7", then "ke-70".) Nobody raises a volume to something lower."""
     said = _last_command.get("text", "").lower() if time.time() - _last_command.get("at", 0.0) < 3.0 else ""
-    if 1 <= level <= 10 and current is not None and current > level and RAISE_SAID_RE.search(said):
+    # Only a bare single digit can be a clipped "eighty". An explicit percentage is exact.
+    if (1 <= level < 10 and current is not None and current > level and RAISE_SAID_RE.search(said)
+            and not re.search(r"%|\bpersen\b|\d[.,]\d", said)):
         return level * 10
     return level
 
@@ -1261,7 +1443,7 @@ def start_dictation() -> str:
 # ─────────────────────────── notes & files ───────────────────────────
 
 def _notes_dir() -> Path:
-    folder = Path(config.NOTES_DIR) if config.NOTES_DIR else _known_folder("documents") / "Digidaw Notes"
+    folder = Path(config.NOTES_DIR).expanduser() if config.NOTES_DIR else _known_folder("documents") / "Digidaw Notes"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -1566,6 +1748,118 @@ def recycle_bin_status() -> str:
 # Linux /tmp entries that belong to running sessions (sockets, tmux, ssh agents, systemd) are never touched
 _KEEP_TEMP = re.compile(r"^(?:\.|tmux-|ssh-|systemd-|pulse-|claude|hypr|xdg-|krb5|dbus-|digidaw)", re.IGNORECASE)
 
+# Strictly allow-listed regenerable subdirectories under ~/.cache (NEVER touches digidaw, huggingface,
+# cliphist, hyprland, wasistlos/ktechpit WhatsApp sessions, antigravity, claude, or user logins)
+SAFE_CACHE_DIRS = (
+    "mozilla", "chromium", "google-chrome", "BraveSoftware", "vivaldi",
+    "mesa_shader_cache", "mesa_shader_cache_db", "nvidia", "fontconfig",
+    "pip", "uv", "npm", "yarn", "pnpm", "go-build", "typescript", "electron",
+    "spotify", "discord", "vesktop", "Code", "JetBrains",
+    "gstreamer-1.0", "winetricks", "debuginfod_client", "mpv", "jedi", "matplotlib",
+)
+AUR_CACHE_DIRS = ("yay", "paru")
+_CLEANUP_HOME: Path | None = None              # None -> Path.home() (overridable in tests)
+_CLEANUP_TEMP_DIR: Path | None = None          # None -> Path(tempfile.gettempdir()) (overridable in tests)
+_CLEANUP_PACMAN_DIR = Path("/var/cache/pacman/pkg")
+_CLEANUP_JOURNAL_DIR = Path("/var/log/journal")
+_PACMAN_AUTO_MIN_BYTES = 20 * 1024 * 1024      # include pacman cache in 'all' when >= 20 MB
+_JOURNAL_AUTO_MIN_BYTES = 120 * 1024 * 1024    # include journal vacuum in 'all' when >= 120 MB
+_DIR_NOFOLLOW_FLAGS = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+_storage_sys_lock = threading.Lock()
+_storage_sys_running = False
+
+
+def _cleanup_home() -> Path:
+    return _CLEANUP_HOME if _CLEANUP_HOME is not None else Path.home()
+
+
+def _cleanup_temp_dir() -> Path:
+    if _CLEANUP_TEMP_DIR is not None:
+        return _CLEANUP_TEMP_DIR
+    import tempfile
+    return Path(tempfile.gettempdir())
+
+
+def _dir_size_nofollow(path: str | Path, max_depth: int = 8, *, dir_fd: int | None = None) -> int:
+    """Measure directory byte size without following symlinks."""
+    if max_depth < 0:
+        return 0
+    total = 0
+    try:
+        fd = os.open(str(path), _DIR_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+        try:
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                        elif entry.is_dir(follow_symlinks=False):
+                            total += _dir_size_nofollow(entry.name, max_depth - 1, dir_fd=fd)
+                    except OSError:
+                        continue
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    return total
+
+
+def _open_subpath_nofollow(root: Path, parts: tuple[str, ...]) -> int:
+    """Open a descendant directory of `root` component-by-component without following symlinks."""
+    fd = os.open(str(root), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            if part in ("", ".", ".."):
+                raise ValueError("Lokasi pembersihan tidak valid")
+            child = os.open(part, _DIR_NOFOLLOW_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _subpath_size_nofollow(root: Path, parts: tuple[str, ...]) -> int:
+    try:
+        fd = _open_subpath_nofollow(root, parts)
+    except OSError:
+        return 0
+    try:
+        return _dir_size_nofollow(".", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def _clear_subpath_nofollow(root: Path, parts: tuple[str, ...]) -> tuple[int, int, int]:
+    """Safely delete contents inside `root / parts` without following symlinks. Returns (freed_bytes, deleted_count, err_count)."""
+    freed = count = errs = 0
+    try:
+        fd = _open_subpath_nofollow(root, parts)
+    except FileNotFoundError:
+        return 0, 0, 0
+    except OSError:
+        return 0, 0, 1
+    try:
+        with os.scandir(fd) as entries:
+            for entry in list(entries):
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        size = _dir_size_nofollow(entry.name, dir_fd=fd)
+                        shutil.rmtree(entry.name, dir_fd=fd)
+                        freed += size
+                        count += 1
+                    elif entry.is_symlink() or entry.is_file(follow_symlinks=False):
+                        size = 0 if entry.is_symlink() else entry.stat(follow_symlinks=False).st_size
+                        os.unlink(entry.name, dir_fd=fd)
+                        freed += size
+                        count += 1
+                except OSError:
+                    errs += 1
+    finally:
+        os.close(fd)
+    return freed, count, errs
+
 
 def _newest_mtime(item: Path) -> float:
     newest = item.lstat().st_mtime
@@ -1578,9 +1872,39 @@ def _newest_mtime(item: Path) -> float:
     return newest
 
 
-def _do_clean_temp_files() -> str:
-    import tempfile
-    temp = Path(tempfile.gettempdir())
+def _scan_old_temp_files() -> tuple[int, int]:
+    """Return (item_count, total_bytes) of user-owned old (>24h) deletable entries in temp dir."""
+    temp = _cleanup_temp_dir()
+    if not temp.is_dir():
+        return 0, 0
+    cutoff = time.time() - 24 * 3600
+    uid = os.getuid()
+    count = total = 0
+    try:
+        entries = list(temp.iterdir())
+    except OSError:
+        return 0, 0
+    for item in entries:
+        try:
+            st = item.lstat()
+            if st.st_uid != uid or _KEEP_TEMP.match(item.name) or \
+                    not (item.is_file() or item.is_dir()) or item.is_symlink() or _newest_mtime(item) > cutoff:
+                continue
+            if st.st_mtime > cutoff:
+                continue
+            size = _dir_size_nofollow(item) if item.is_dir() else st.st_size
+            total += size
+            count += 1
+        except OSError:
+            continue
+    return count, total
+
+
+def _clean_temp_raw() -> tuple[int, int]:
+    """Delete user-owned old (>24h) temp entries. Returns (deleted_count, freed_bytes)."""
+    temp = _cleanup_temp_dir()
+    if not temp.is_dir():
+        return 0, 0
     cutoff = time.time() - 24 * 3600  # keep anything touched in the last day
     freed, count = 0, 0
     uid = os.getuid()
@@ -1593,7 +1917,7 @@ def _do_clean_temp_files() -> str:
             if item.stat().st_mtime > cutoff:
                 continue
             if item.is_dir():
-                size = sum(f.stat().st_size for f in item.rglob("*") if f.is_file())
+                size = _dir_size_nofollow(item)
                 shutil.rmtree(item)
             else:
                 size = item.stat().st_size
@@ -1602,6 +1926,11 @@ def _do_clean_temp_files() -> str:
             count += 1
         except Exception:
             continue  # file in use or access denied
+    return count, freed
+
+
+def _do_clean_temp_files() -> str:
+    count, freed = _clean_temp_raw()
     return f"Pembersihan selesai: {count} item sementara dihapus, {_fmt_size(freed)} ruang dibebaskan, {T}."
 
 
@@ -1610,18 +1939,323 @@ def clean_temp_files() -> str:
     return safety.guard("hapus file sementara (temp) yang berumur lebih dari 1 hari", _do_clean_temp_files)
 
 
-def _do_system_cleanup() -> str:
-    temp = _do_clean_temp_files().removesuffix(f", {T}.")
-    items, _ = _recycle_bin_info()
-    bin_result = _do_empty_recycle_bin() if items else f"{BIN} sudah kosong."
-    return f"Clean Slate selesai. {temp}. {bin_result}"
+_PACCACHE_SAVED_RE = re.compile(
+    r"finished:\s*(\d+)\s+packages?\s+removed\s*\(disk space saved:\s*([\d.]+)\s*([KMG]?i?B)\)",
+    re.IGNORECASE,
+)
 
 
-def system_cleanup() -> str:
-    """'Clean Slate': delete old temp files AND empty the Trash / Tempat Sampah in one go (one confirmation)."""
-    items, size = _recycle_bin_info()
-    return safety.guard(f"bersihkan file temp dan kosongkan {BIN} ({items} item, {_fmt_size(size)})",
-                        _do_system_cleanup)
+def _parse_size_to_bytes(val: float, unit: str) -> int:
+    mul = {
+        "b": 1, "kb": 1000, "kib": 1024, "mb": 1000 ** 2, "mib": 1024 ** 2,
+        "gb": 1000 ** 3, "gib": 1024 ** 3,
+    }.get((unit or "b").lower(), 1)
+    return int(round(val * mul))
+
+
+def _pacman_prunable_bytes() -> tuple[int, int]:
+    """Return `(prunable_bytes, candidate_packages)` using non-root `paccache -dk2` + `paccache -duk0` dry-run
+    so Digidaw never prompts for a root password when Pacman cache only holds the 2 kept rollback versions."""
+    if not _CLEANUP_PACMAN_DIR.is_dir():
+        return 0, 0
+    # In isolated temp-dir unit tests (non-default path), measure the fake directory directly
+    if _CLEANUP_PACMAN_DIR != Path("/var/cache/pacman/pkg"):
+        sz = _dir_size_nofollow(_CLEANUP_PACMAN_DIR, max_depth=2)
+        return sz, (1 if sz > 0 else 0)
+    if shutil.which("paccache"):
+        total_b = total_n = 0
+        ok_any = False
+        for flag in ("-dk2", "-duk0"):
+            try:
+                r = subprocess.run(
+                    ["paccache", flag], capture_output=True, text=True, timeout=4.0, stdin=subprocess.DEVNULL
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            out = (r.stdout or "") + "\n" + (r.stderr or "")
+            if r.returncode == 0 or "no candidate packages" in out.lower():
+                ok_any = True
+                m = _PACCACHE_SAVED_RE.search(out)
+                if m:
+                    total_n += int(m.group(1))
+                    total_b += _parse_size_to_bytes(float(m.group(2)), m.group(3))
+        if ok_any:
+            return total_b, total_n
+    sz = _dir_size_nofollow(_CLEANUP_PACMAN_DIR, max_depth=2)
+    return sz, (1 if sz > 0 else 0)
+
+
+def _scan_storage_targets() -> dict[str, dict]:
+    """Read-only size scan across all safe user-space and Arch Linux system cleanup categories."""
+    home = _cleanup_home()
+    temp_count, temp_bytes = _scan_old_temp_files()
+    trash_items, trash_bytes = _recycle_bin_info()
+    thumb_bytes = _subpath_size_nofollow(home, (".cache", "thumbnails"))
+    aur_bytes = sum(_subpath_size_nofollow(home, (".cache", d)) for d in AUR_CACHE_DIRS)
+    app_cache_bytes = sum(_subpath_size_nofollow(home, (".cache", d)) for d in SAFE_CACHE_DIRS)
+    pacman_bytes, pacman_candidates = _pacman_prunable_bytes()
+    journal_bytes = _dir_size_nofollow(_CLEANUP_JOURNAL_DIR, max_depth=3) if _CLEANUP_JOURNAL_DIR.is_dir() else 0
+    return {
+        "temp": {"label": "file temp", "bytes": temp_bytes, "items": temp_count, "root": False},
+        "trash": {"label": BIN, "bytes": trash_bytes, "items": trash_items, "root": False},
+        "thumbnails": {"label": "cache thumbnail", "bytes": thumb_bytes, "root": False},
+        "aur": {"label": "bekas update AUR", "bytes": aur_bytes, "root": False},
+        "app_cache": {"label": "cache aplikasi & browser", "bytes": app_cache_bytes, "root": False},
+        "pacman": {"label": "cache paket Pacman", "bytes": pacman_bytes, "items": pacman_candidates, "root": True},
+        "journal": {"label": "log sistem journal", "bytes": journal_bytes, "root": True},
+    }
+
+
+def _normalize_cleanup_scope(scope: str) -> str:
+    low = (scope or "all").strip().lower()
+    if low in ("aur", "yay", "paru", "bekas aur", "cache aur"):
+        return "aur"
+    if low in ("cache", "caches", "browser", "aplikasi", "thumbnail"):
+        return "cache"
+    if low in ("pacman", "pkg", "paket"):
+        return "pacman"
+    if low in ("journal", "log", "logs", "systemd"):
+        return "journal"
+    if low in ("system", "sistem", "root"):
+        return "system"
+    if low in ("user", "pengguna", "cepat", "tanpa password", "no_root"):
+        return "user"
+    return "all"
+
+
+def _selected_cleanup_keys(scope: str, scan: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """Return `(user_keys, system_keys)` to clean for `scope`."""
+    sc_norm = _normalize_cleanup_scope(scope)
+    if sc_norm == "aur":
+        return ["aur"], []
+    if sc_norm == "cache":
+        return ["app_cache", "thumbnails", "aur"], []
+    if sc_norm == "user":
+        return ["temp", "trash", "thumbnails", "aur", "app_cache"], []
+    if sc_norm == "pacman":
+        return [], ["pacman"]
+    if sc_norm == "journal":
+        return [], ["journal"]
+    if sc_norm == "system":
+        return [], ["pacman", "journal"]
+    # scope == "all": all user targets + system targets when pkexec exists & size is meaningful
+    user_keys = ["temp", "trash", "thumbnails", "aur", "app_cache"]
+    sys_keys: list[str] = []
+    if shutil.which("pkexec"):
+        if (shutil.which("paccache") or shutil.which("pacman")) and scan["pacman"]["bytes"] >= _PACMAN_AUTO_MIN_BYTES:
+            sys_keys.append("pacman")
+        if shutil.which("journalctl") and scan["journal"]["bytes"] >= _JOURNAL_AUTO_MIN_BYTES:
+            sys_keys.append("journal")
+    return user_keys, sys_keys
+
+
+def _cleanup_details_text(scan: dict[str, dict], keys: list[str]) -> str:
+    ranked = sorted(keys, key=lambda k: scan[k]["bytes"], reverse=True)
+    parts = [f"{scan[k]['label']} {_fmt_size(scan[k]['bytes'])}" for k in ranked if scan[k]["bytes"] > 0]
+    if not parts:
+        return "Semua kategori saat ini sudah hampir kosong."
+    return "Rinciannya: " + ", ".join(parts) + "."
+
+
+def _announce_storage(text: str, level: str = "info"):
+    print(f"[penyimpanan] {text}")
+    try:
+        import core
+        active = core.get_active()
+        if active is not None:
+            active.announce(text, level, wait=35)
+    except Exception:
+        pass
+
+
+def _free_disk_text() -> str:
+    try:
+        free_gb = psutil.disk_usage("/").free / (1024 ** 3)
+        return f"Sisa penyimpanan sekarang {_gb(free_gb)} GB"
+    except OSError:
+        return ""
+
+
+def _run_system_storage_cleanup_job(sys_keys: list[str]):
+    """Run root Arch cleanup (paccache -rk2 / -ruk0 and/or journalctl vacuum) in a single pkexec prompt."""
+    global _storage_sys_running
+    cmds: list[str] = []
+    labels: list[str] = []
+    before_pac = _dir_size_nofollow(_CLEANUP_PACMAN_DIR, max_depth=2) if "pacman" in sys_keys else 0
+    before_jrn = _dir_size_nofollow(_CLEANUP_JOURNAL_DIR, max_depth=3) if "journal" in sys_keys else 0
+    if "pacman" in sys_keys:
+        if shutil.which("paccache"):
+            cmds.append("paccache -rk2 >/dev/null 2>&1; paccache -ruk0 >/dev/null 2>&1 || true")
+        elif shutil.which("pacman"):
+            cmds.append("pacman -Sc --noconfirm >/dev/null 2>&1")
+        labels.append("cache Pacman")
+    if "journal" in sys_keys and shutil.which("journalctl"):
+        cmds.append("journalctl --vacuum-size=100M --vacuum-time=7d >/dev/null 2>&1")
+        labels.append("log sistem")
+    if not cmds:
+        with _storage_sys_lock:
+            _storage_sys_running = False
+        return
+    try:
+        ok, out = run_elevated(" && ".join(cmds), timeout=120)
+        if not ok:
+            if "tidak diberikan" in (out or "").lower():
+                _announce_storage(f"Pembersihan {' dan '.join(labels)} dilewati karena kata sandi tidak diisi, {T}.", "info")
+            else:
+                _announce_storage(f"Pembersihan {' dan '.join(labels)} belum berhasil ({out}), {T}.", "warning")
+            return
+        after_pac = _dir_size_nofollow(_CLEANUP_PACMAN_DIR, max_depth=2) if "pacman" in sys_keys else 0
+        after_jrn = _dir_size_nofollow(_CLEANUP_JOURNAL_DIR, max_depth=3) if "journal" in sys_keys else 0
+        freed_sys = max(0, before_pac - after_pac) + max(0, before_jrn - after_jrn)
+        free_note = _free_disk_text()
+        tail = f" {free_note}." if free_note else ""
+        if freed_sys > 0:
+            _announce_storage(
+                f"Pembersihan sistem selesai, {T}: {_fmt_size(freed_sys)} tambahan dibebaskan ({' dan '.join(labels)}).{tail}",
+                "info",
+            )
+        else:
+            _announce_storage(
+                f"Pembersihan {' dan '.join(labels)} selesai, {T}. Versi cadangan aman tetap dipertahankan.{tail}",
+                "info",
+            )
+    finally:
+        with _storage_sys_lock:
+            _storage_sys_running = False
+
+
+def _do_system_cleanup(scope: str = "all") -> str:
+    global _storage_sys_running
+    home = _cleanup_home()
+    scan = _scan_storage_targets()
+    user_keys, sys_keys = _selected_cleanup_keys(scope, scan)
+    freed_total = 0
+    cleaned_labels: list[str] = []
+
+    if "temp" in user_keys:
+        cnt, freed = _clean_temp_raw()
+        if cnt or freed:
+            freed_total += freed
+            cleaned_labels.append("file temp")
+    if "trash" in user_keys:
+        items, size = _recycle_bin_info()
+        if items > 0 and ld.empty_trash():
+            freed_total += size
+            cleaned_labels.append(BIN)
+    if "thumbnails" in user_keys:
+        freed, cnt, _ = _clear_subpath_nofollow(home, (".cache", "thumbnails"))
+        if cnt or freed:
+            freed_total += freed
+            cleaned_labels.append("thumbnail")
+    if "aur" in user_keys:
+        aur_freed = aur_cnt = 0
+        for helper in AUR_CACHE_DIRS:
+            f_b, c_n, _ = _clear_subpath_nofollow(home, (".cache", helper))
+            aur_freed += f_b
+            aur_cnt += c_n
+        if aur_cnt or aur_freed:
+            freed_total += aur_freed
+            cleaned_labels.append("bekas update AUR")
+    if "app_cache" in user_keys:
+        app_freed = app_cnt = 0
+        for sub in SAFE_CACHE_DIRS:
+            f_b, c_n, _ = _clear_subpath_nofollow(home, (".cache", sub))
+            app_freed += f_b
+            app_cnt += c_n
+        if app_cnt or app_freed:
+            freed_total += app_freed
+            cleaned_labels.append("cache aplikasi & browser")
+    # Also prune unused Flatpak runtimes silently in user-space when cleaning "all" or "user"
+    if _normalize_cleanup_scope(scope) in ("all", "user") and shutil.which("flatpak") and _CLEANUP_HOME is None:
+        try:
+            fp = subprocess.run(["flatpak", "uninstall", "--unused", "-y"], capture_output=True, text=True,
+                                timeout=25, stdin=subprocess.DEVNULL)
+            if fp.returncode == 0 and fp.stdout and "nothing unused" not in fp.stdout.lower():
+                cleaned_labels.append("runtime Flatpak tak terpakai")
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    # System-level cleanup (Pacman cache & Systemd journal) runs asynchronously via one pkexec prompt
+    sys_started = False
+    if sys_keys and shutil.which("pkexec"):
+        with _storage_sys_lock:
+            if not _storage_sys_running:
+                _storage_sys_running = True
+                sys_started = True
+        if sys_started:
+            threading.Thread(
+                target=_run_system_storage_cleanup_job,
+                args=(list(sys_keys),),
+                daemon=True,
+                name="storage-system-cleanup",
+            ).start()
+    elif sys_keys and not user_keys:
+        return f"pkexec tidak tersedia untuk membersihkan cache sistem, {T}."
+
+    if sys_started:
+        sys_names = " dan ".join(scan[k]["label"] for k in sys_keys)
+        if user_keys:
+            user_part = (
+                f"Ruang pengguna sudah dibersihkan ({_fmt_size(freed_total)} dibebaskan: {', '.join(cleaned_labels)}). "
+                if cleaned_labels
+                else "Ruang pengguna sudah bersih. "
+            )
+            return (f"{user_part}Silakan isi kata sandi di jendela laptop untuk membersihkan {sys_names}, "
+                    f"hasilnya saya kabari, {T}.")
+        return f"Silakan isi kata sandi di jendela laptop untuk membersihkan {sys_names}, hasilnya saya kabari, {T}."
+
+    free_note = _free_disk_text()
+    tail = f" {free_note}," if free_note else ""
+    if cleaned_labels:
+        return (f"Pembersihan penyimpanan selesai: {_fmt_size(freed_total)} dibebaskan "
+                f"({', '.join(cleaned_labels)}).{tail} {T}.").replace(", .", ".")
+    return f"Penyimpanan sudah bersih, tidak ada file sampah baru yang terhapus.{tail} {T}."
+
+
+def storage_cleanup_status() -> str:
+    """Read-only scan of cleanable disk space (temp files, Trash, thumbnails, app/browser/dev caches, AUR build leftovers, Pacman cache, and systemd journal logs)."""
+    scan = _scan_storage_targets()
+    user_keys = ["app_cache", "aur", "thumbnails", "trash", "temp"]
+    sys_keys = ["pacman", "journal"]
+    user_total = sum(scan[k]["bytes"] for k in user_keys)
+    sys_total = sum(scan[k]["bytes"] for k in sys_keys)
+    grand = user_total + sys_total
+    if grand < 1024 * 1024:
+        return f"Penyimpanan masih sangat bersih, total cache dan sampah di bawah 1 MB, {T}."
+    details = _cleanup_details_text(scan, user_keys + sys_keys)
+    return (f"Total sekitar {_fmt_size(grand)} bisa dibersihkan ({_fmt_size(user_total)} ruang pengguna, "
+            f"{_fmt_size(sys_total)} cache & log sistem). {details} "
+            f"Bilang 'bersihkan penyimpanan' kalau mau saya bersihkan sekarang, {T}.")
+
+
+def system_cleanup(scope: str = "all") -> str:
+    """Clean storage safely: old /tmp files, Trash, thumbnails, safe app/browser/dev caches, AUR build leftovers (yay/paru),
+    and optionally Arch Pacman cache (paccache -rk2) + systemd journal logs (asks for confirmation first).
+    scope: 'all' (default), 'user' (no root), 'aur', 'cache', 'pacman', 'journal', or 'system'."""
+    sc_norm = _normalize_cleanup_scope(scope)
+    scan = _scan_storage_targets()
+    user_keys, sys_keys = _selected_cleanup_keys(sc_norm, scan)
+    all_keys = user_keys + sys_keys
+    total_bytes = sum(scan[k]["bytes"] for k in all_keys)
+    if sc_norm in ("aur", "cache", "user") and total_bytes == 0:
+        what = {"aur": "bekas update AUR", "cache": "cache aplikasi dan AUR", "user": "file temp dan cache pengguna"}[sc_norm]
+        return f"Tidak ada yang perlu dibersihkan: {what} sudah kosong, {T}."
+    if sc_norm == "all" and total_bytes == 0 and not sys_keys:
+        return f"Penyimpanan sudah bersih, tidak ada file temp, cache, atau bekas update AUR yang perlu dihapus, {T}."
+
+    non_empty = [scan[k]["label"] for k in all_keys if scan[k]["bytes"] > 0]
+    scope_desc = ", ".join(non_empty[:5]) if non_empty else ", ".join(scan[k]["label"] for k in all_keys)
+    size_part = f" sekitar {_fmt_size(total_bytes)}" if total_bytes > 0 else ""
+    pwd_note = "; butuh kata sandi admin" if sys_keys else ""
+    asking = f"Siap membersihkan{size_part} ({scope_desc}{pwd_note}). Lanjut sekarang, {T}?"
+    return safety.guard(
+        f"bersihkan penyimpanan ({scope_desc})",
+        _do_system_cleanup,
+        asking=asking,
+        details=_cleanup_details_text(scan, all_keys),
+        on_cancel=lambda: f"Baik, pembersihan penyimpanan dibatalkan, {T}.",
+        scope=sc_norm,
+    )
 
 
 # ─────────────────────────── system & power ───────────────────────────
@@ -2226,6 +2860,33 @@ def recall_memories() -> str:
     return memory.as_text() + ("" if learned.startswith("Saya belum") else " " + learned)
 
 
+def set_silent_mode(enabled: bool | None = None) -> str:
+    """Toggle Mode Tanpa Suara (SILENT_EXECUTION_MODE): Digidaw stays listening and executes commands directly
+    without speaking (TTS muted) and without asking 'ya/tidak' confirmation for user commands.
+    Pass enabled=None to query current status."""
+    cur = bool(getattr(config, "SILENT_EXECUTION_MODE", False))
+    if enabled is None:
+        if cur:
+            return f"Mode tanpa suara sedang aktif, {T}."
+        return f"Mode suara sedang aktif, {T}."
+    flag = bool(enabled)
+    import events
+    import settings
+    settings.save({"SILENT_EXECUTION_MODE": flag})
+    events.emit("settings", changed=["SILENT_EXECUTION_MODE"])
+    if os.environ.get("SDL_AUDIODRIVER") != "dummy" and ld.hyprland():
+        try:
+            msg = ("fontsize:14  Digidaw · Mode Tanpa Suara AKTIF (Eksekusi Langsung)" if flag
+                   else "fontsize:14  Digidaw · Mode Suara Aktif")
+            color = "rgb(a78bfa)" if flag else "rgb(50ebff)"
+            ld.run(["hyprctl", "notify", "-1", "1200", color, msg])
+        except Exception:
+            pass
+    if flag:
+        return f"Mode tanpa suara aktif, {T}."
+    return f"Mode suara aktif, {T}."
+
+
 # Skills exposed to Gemini function calling (media/window/AI skills live in their own modules)
 AI_TOOLS = [
     get_battery, open_first_result, open_application, open_many, close_application, close_many, close_all_apps, list_running_apps, open_website, google_search, project_location,
@@ -2234,7 +2895,7 @@ AI_TOOLS = [
     type_text, press_keys, get_clipboard, set_clipboard, start_dictation,
     write_note, append_to_last_note, read_last_note,
     open_folder, create_folder, find_files, open_file, delete_file, open_project,
-    empty_recycle_bin, recycle_bin_status, clean_temp_files, system_cleanup,
+    empty_recycle_bin, recycle_bin_status, clean_temp_files, system_cleanup, storage_cleanup_status, set_silent_mode,
     get_ram, get_cpu, get_gpu, get_system_status, get_temperature, get_network_info, get_time, get_date, lock_workstation, unlock_screen, calculate,
     shutdown_pc, restart_pc, sleep_pc, log_off, cancel_shutdown, run_command,
     get_weather, sleep_timer,

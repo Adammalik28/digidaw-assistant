@@ -464,6 +464,9 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path in ("/", "/index.html"):
             page = HUD_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if parsed.path == "/studio":
+            page = (HUD_FILE.parent / "studio.html").read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if parsed.path == "/agenda":
             page = AGENDA_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
@@ -499,6 +502,17 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/keyboard-light":
             import keyboard_light
             return self._json(200, keyboard_light.status())
+        if parsed.path == "/api/studio":
+            from digidaw import studio
+            section = query.get("view", ["overview"])[0]
+            views = {"overview": studio.overview, "memory": studio.context,
+                     "meter": studio.listening.snapshot, "versions": studio.resilience.versions}
+            if section not in views:
+                return self._json(400, {"error": "Bagian tidak dikenal."})
+            try:
+                return self._json(200, {"data": views[section]()})
+            except (ValueError, TypeError, KeyError, OSError):
+                return self._json(500, {"error": "Data belum bisa dibaca. Jalankan pemeriksaan."})
         if parsed.path == "/api/settings":
             import settings
             return self._json(200, {"fields": settings.schema(), "base_dir": str(config.BASE_DIR)})
@@ -514,6 +528,18 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/workspace-sessions":
             import workspace_sessions
             return self._json(200, {"items": workspace_sessions.snapshot()})
+        if parsed.path == "/api/memory":
+            import agent_monitor
+            import memory
+            facts = memory.all_facts()
+            projects = agent_monitor._discover_projects()[:12]
+            return self._json(200, {
+                "facts": facts,
+                "projects": projects,
+                "project_dir": str(config.PROJECT_DIR or ""),
+                "projects_root": str(config.PROJECTS_ROOT or ""),
+                "priority_contacts": list(getattr(config, "PRIORITY_CONTACTS", []) or []),
+            })
         if parsed.path == "/api/alarm-sounds":
             import alarm_sounds
             return self._json(200, {"sounds": alarm_sounds.listing(), "current": config.ALARM_SOUND,
@@ -570,6 +596,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad json"})
         if not isinstance(data, dict):
             return self._json(400, {"error": "bad json"})
+        if path == "/api/studio":
+            from digidaw import studio
+            try:
+                return self._json(200, {"ok": True, **studio.change(data)})
+            except ValueError as error:
+                return self._json(400, {"error": str(error)})
+            except OSError:
+                return self._json(500, {"error": "Penyimpanan gagal. Periksa ruang dan izin folder."})
         if path == "/api/notes/create":
             return self._json(200, _create_note(data))
         if path == "/api/notes/save":
@@ -579,9 +613,13 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/notes/open_external":
             return self._json(200, _open_note_external(data))
         if path == "/api/command":
-            text = str(data.get("text", "")).strip()[:2000]
-            if text and _handlers["command"]:
-                _handlers["command"](text, "hud")
+            text = data.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text.strip()) > 2000:
+                return self._json(400, {"ok": False, "error": "Isi perintah sepanjang 1–2000 karakter."})
+            handler = _handlers["command"]
+            if not handler:
+                return self._json(503, {"ok": False, "error": "Digidaw belum siap menerima perintah."})
+            handler(text.strip(), "hud")
             return self._json(200, {"ok": True})
         if path == "/api/action":
             action = str(data.get("action", ""))[:80]
@@ -677,6 +715,22 @@ class _Handler(BaseHTTPRequestHandler):
                 snap = self_health.snapshot(force=True)
                 self_health.emit_hud(force=False)
                 return self._json(200, {"ok": True, "removed": removed, "self_health": snap})
+            elif action.startswith("self_health:dismiss:"):
+                import diag
+                import self_health
+                ok = diag.resolve_by_id(action.split(":", 2)[2])
+                snap = self_health.snapshot(force=True)
+                self_health.emit_hud(force=False)
+                return self._json(200, {"ok": ok, "self_health": snap})
+            elif action.startswith("open_project_path:"):
+                import agent_monitor
+                import pc_control
+                target = action.split(":", 1)[1].strip()
+                allowed = {str(p["path"]) for p in agent_monitor._discover_projects()}
+                if target in allowed and os.path.isdir(target):
+                    pc_control.open_terminal_in(target)
+                    return self._json(200, {"ok": True})
+                return self._json(400, {"ok": False, "error": "folder tidak diizinkan"})
             elif action == "self_health:antigravity":
                 import self_health
                 msg = self_health.diagnose_digidaw_with_antigravity()
@@ -687,14 +741,36 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             import settings
             try:
-                vals = data.get("values") if isinstance(data.get("values"), dict) else data
-                result = settings.save(vals or {})
+                result = settings.save(data.get("values", data), clear_mobile_pin=data.get("clear_mobile_pin", False))
             except (ValueError, TypeError) as e:
                 return self._json(400, {"error": str(e)})
+            except OSError:
+                return self._json(500, {"error": "Pengaturan gagal disimpan. Periksa izin folder dan ruang disk."})
             events.emit("settings", changed=result["changed"])
             return self._json(200, {"ok": True, **result, "fields": settings.schema()})
         if path == "/api/agenda":
             return self._json(200, self._agenda_change(data))
+        if path == "/api/memory":
+            import memory
+            import settings
+            op = str(data.get("op") or "")
+            if op == "add":
+                fact = str(data.get("fact") or "").strip()[:300]
+                if not fact:
+                    return self._json(400, {"ok": False, "error": "Isi fakta tidak boleh kosong."})
+                msg = memory.add(fact)
+                return self._json(200, {"ok": True, "message": msg, "facts": memory.all_facts()})
+            if op == "delete":
+                fact = str(data.get("fact") or "").strip()
+                ok = bool(memory.change_exact(fact, deleting=True)) if fact else False
+                return self._json(200, {"ok": ok, "facts": memory.all_facts()})
+            if op == "set_project_dir":
+                pdir = str(data.get("path") or "").strip()
+                if pdir and not os.path.isdir(os.path.expanduser(pdir)):
+                    return self._json(400, {"ok": False, "error": "Folder proyek tidak ditemukan."})
+                settings.save({"PROJECT_DIR": pdir})
+                return self._json(200, {"ok": True, "project_dir": pdir})
+            return self._json(400, {"ok": False, "error": "Operasi memori tidak dikenal."})
         if path == "/api/keyboard-light":
             import keyboard_light
             return self._json(200, keyboard_light.apply_config(data))
@@ -759,6 +835,8 @@ class _Handler(BaseHTTPRequestHandler):
                 result = setup_manager.apply_quick_setup(data)
             except (ValueError, TypeError) as e:
                 return self._json(400, {"ok": False, "error": str(e)})
+            except OSError:
+                return self._json(500, {"ok": False, "error": "Setup gagal disimpan. Periksa izin folder dan ruang disk."})
             events.emit("settings", changed=result["changed"])
             return self._json(200, result)
         if self.path == "/api/setup/test-gemini":
@@ -770,6 +848,8 @@ class _Handler(BaseHTTPRequestHandler):
                 res = setup_manager.save_gemini_keys(str(data.get("key") or ""), mode=str(data.get("mode") or "replace"))
             except (ValueError, TypeError) as e:
                 return self._json(400, {"ok": False, "error": str(e)})
+            except OSError:
+                return self._json(500, {"ok": False, "error": "API key gagal disimpan. Periksa izin folder dan ruang disk."})
             events.emit("settings", changed=["GEMINI_API_KEY"])
             return self._json(200, res)
         if self.path == "/api/setup/test-ollama":

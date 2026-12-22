@@ -20,6 +20,7 @@ import time
 
 import config
 import diag
+import events
 import linux_desktop as ld
 import safety
 
@@ -768,9 +769,9 @@ def run_script(name: str, unsure: bool = False) -> str:
     close = difflib.get_close_matches(said, scripts, n=1, cutoff=0.7) if said else []
     if close:      # a misheard name must not start a script by itself: the user says which
         file = scripts[close[0]]
-        return safety.guard(f"menjalankan skrip {file}", _start_script, asking=f"Maksudnya skrip {_spoken(file)}?",
+        return safety.guard(f"menjalankan skrip {file}", _start_script, proactive_offer=True, asking=f"Maksudnya skrip {_spoken(file)}?",
                             on_cancel=lambda: f"Oke, maaf salah tangkap, {T}.", file=file)
-    return safety.guard("membuka daftar skrip", open_script_manager,
+    return safety.guard("membuka daftar skrip", open_script_manager, proactive_offer=True,
                         asking=f"Skrip {name} tidak ada, {T}. Mau saya bukakan daftarnya?",
                         on_cancel=lambda: f"Baik, belum aku buka dulu daftarnya, {T}.")
 
@@ -1255,14 +1256,11 @@ def answer_which_audio_app(cmd: str) -> str | None:
 
 def _set_mic_mute(muted: bool) -> bool:
     flag = "1" if muted else "0"
-    return _ok(ld.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", flag] if shutil.which("wpctl")
-                      else ["pactl", "set-source-mute", "@DEFAULT_SOURCE@", flag]))
-
-
-def _mic_is_muted() -> bool:
-    if shutil.which("wpctl"):
-        return "MUTED" in ld.out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]).upper()
-    return "yes" in ld.out(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"]).lower()
+    ok = _ok(ld.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", flag] if shutil.which("wpctl")
+                    else ["pactl", "set-source-mute", "@DEFAULT_SOURCE@", flag]))
+    if ok:
+        events.set_voice_input(muted=muted)
+    return ok
 
 
 def _mute_mic() -> str:
@@ -1272,24 +1270,90 @@ def _mute_mic() -> str:
 
 
 def unmute_for_talking() -> bool:
-    """The talk hotkey / HUD mic was pressed: whoever does that wants to be heard. True when the mic was muted and now isn't."""
-    if not _mic_is_muted() or not _set_mic_mute(False):
+    """A deliberate talk request may release mute, but never leave a silent 0% input unmuted."""
+    volume, muted = get_mic_status()
+    if not muted or volume == 0 or not _set_mic_mute(False):
         return False
     print("[mikrofon] tombol bicara ditekan: mikrofon dinyalakan lagi")
     return True
 
 
+_user_mic_volume: int | None = None   # set when user explicitly chose a mic volume via Digidaw
+_mic_level_lock = threading.Lock()    # serialize the watchdog, self-health and manual volume changes
+MIC_MIN_HEALTHY_PCT = 55
+MIC_RESTORE_PCT = 80
+
+
+def get_mic_status() -> tuple[int | None, bool]:
+    """Return `(volume_percent, muted)` for the default system microphone, or `(None, False)` if unreadable."""
+    level, muted = _read_mic_status()
+    events.set_voice_input(volume=level, muted=muted if level is not None or muted else None)
+    return level, muted
+
+
+def _read_mic_status() -> tuple[int | None, bool]:
+    if shutil.which("wpctl"):
+        out = ld.out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"], timeout=1)
+        m = re.fullmatch(r"Volume:\s*(\d+(?:[.,]\d+)?)\s*(\[MUTED\])?", out.strip(), re.I)
+        if m:
+            return round(float(m[1].replace(",", ".")) * 100), bool(m[2])
+    if not shutil.which("pactl"):
+        return None, False
+    mute_out = ld.out(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"], timeout=1)
+    mute = mute_out.rpartition(":")[-1].strip().lower()
+    if mute not in ("yes", "no", "ya", "tidak"):
+        return None, False  # an unknown mute state must not trigger automatic gain changes
+    vol_out = ld.out(["pactl", "get-source-volume", "@DEFAULT_SOURCE@"], timeout=1)
+    m = re.search(r"(\d+)\s*%", vol_out)
+    return (int(m[1]) if m else None), mute in ("yes", "ya")
+
+
+def set_mic_volume(pct: int) -> bool:
+    pct = max(0, min(100, int(pct)))
+    r = ld.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{pct}%"] if shutil.which("wpctl")
+               else ["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{pct}%"])
+    if not _ok(r):
+        return False
+    events.set_voice_input(volume=pct)
+    return True
+
+
+def mic_needs_restore(pct: int | None, muted: bool, min_pct: int = MIC_MIN_HEALTHY_PCT) -> bool:
+    """Only low, non-zero input gain is recoverable. A muted mic is an intentional state."""
+    if (not config.MIC_AUTO_RESTORE or muted or pct is None or not 0 < pct < min_pct
+            or (_user_mic_volume is not None and _user_mic_volume < min_pct)):
+        return False
+    try:
+        import presence
+        return not presence.in_call()
+    except Exception:
+        return False
+
+
+def ensure_mic_level(min_pct: int = MIC_MIN_HEALTHY_PCT, target_pct: int = MIC_RESTORE_PCT) -> tuple[bool, int | None]:
+    """Recover low gain after e.g. a browser call. Never change the mute switch."""
+    if os.environ.get("SDL_AUDIODRIVER") == "dummy":
+        return False, None
+    with _mic_level_lock:
+        # The HUD still needs the mute/volume state while auto-restore is disabled.
+        pct, muted = get_mic_status()
+        if mic_needs_restore(pct, muted, min_pct) and set_mic_volume(target_pct):
+            print(f"[mikrofon] volume terlalu kecil ({pct}%): dikembalikan ke {target_pct}%")
+            return True, pct
+        return False, pct
+
+
 def mic_control(action: str = "status", level: int = -1) -> str:
     """Mute, unmute, set volume, or check status of the system microphone ('bisukan mikrofon', 'nyalakan mikrofon',
     'volume mikrofon 80 persen', 'status mikrofon'). action: 'mute', 'unmute', 'status'. level: 0-100 (optional)."""
+    global _user_mic_volume
     act = (action or "status").strip().lower()
     if level >= 0:
         pct = max(0, min(100, int(level)))
-        _set_mic_mute(False)
-        r = ld.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{pct}%"] if shutil.which("wpctl")
-                   else ["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{pct}%"])
-        if not _ok(r):
-            return f"Volume mikrofon tidak bisa diatur, {T}."
+        with _mic_level_lock:
+            if not set_mic_volume(pct):
+                return f"Volume mikrofon tidak bisa diatur, {T}."
+            _user_mic_volume = pct
         return f"Volume mikrofon diatur ke {pct} persen, {T}."
     if act in ("mute", "off", "bisu", "bisukan", "matikan"):
         # always asked: Digidaw hears through this microphone, so a misheard "matikan mic" would leave it deaf with no
@@ -1301,17 +1365,9 @@ def mic_control(action: str = "status", level: int = -1) -> str:
         if not _set_mic_mute(False):
             return f"Mikrofon tidak bisa dinyalakan, {T}."
         return f"Mikrofon sistem dinyalakan kembali, {T}."
-    out = ld.out(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]) if shutil.which("wpctl") else ""
-    if out:
-        muted = "MUTED" in out.upper()
-        m = re.search(r"(\d+(?:\.\d+)?)", out)
-        pct = round(float(m[1]) * 100) if m else 100
-        return f"Mikrofon {'sedang dibisukan' if muted else 'aktif'}, volume {pct} persen, {T}."
-    vol_out = ld.out(["pactl", "get-source-volume", "@DEFAULT_SOURCE@"])
-    mute_out = ld.out(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"])
-    m = re.search(r"(\d+)\s*%", vol_out)
-    pct = int(m[1]) if m else 100
-    muted = "yes" in mute_out.lower()
+    pct, muted = get_mic_status()
+    if pct is None:
+        return f"Mikrofon sedang dibisukan, {T}." if muted else f"Status mikrofon belum bisa saya baca, {T}."
     return f"Mikrofon {'sedang dibisukan' if muted else 'aktif'}, volume {pct} persen, {T}."
 
 

@@ -8,6 +8,7 @@ import sys
 import json
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import config
@@ -36,6 +37,16 @@ FIELDS = [
      {"help": "Digidaw mulai diam-diam di latar belakang; panggil namanya atau tekan hotkey HUD."}),
     ("Umum", "BOOT_STANDBY", "Siaga senyap saat laptop baru menyala (tunggu \"Digidaw aktif\")", "bool",
      {"help": "Saat laptop dinyalakan, Digidaw berjalan diam tanpa menyapa atau merespons perintah apa pun sampai Anda mengucapkan \"Digidaw aktif\"."}),
+    ("Umum", "SMART_FOCUS", "Fokus otomatis saat bekerja", "bool",
+     {"help": "Tunda pembacaan pesan biasa saat editor atau presentasi aktif. Panggilan dan kontak prioritas tetap mengikuti pengaturan Anda."}),
+    ("Umum", "AUTO_SESSION", "Simpan sesi kerja otomatis", "bool",
+     {"help": "Simpan susunan aplikasi dan folder lokal setiap 10 menit ke sesi Lanjut otomatis. Ucapkan lanjutkan sesi terakhir untuk memulihkan."}),
+    ("Pendengaran", "ADAPTIVE_AUDIO", "Kalibrasi adaptif dan profil mikrofon", "bool",
+     {"help": "Sesuaikan ambang suara dan beri waktu tambahan setelah jeda panjang. Profil perangkat ada di Studio."}),
+    ("Pendengaran", "NATURAL_TURN", "Jeda percakapan alami", "bool",
+     {"help": "Beri waktu tambahan tiga detik untuk menjawab pertanyaan. Sesuaikan intonasi dan tempo Edge saat membacakan angka."}),
+    ("AI", "ADAPTIVE_LATENCY", "Sesuaikan waktu tunggu dengan kinerja layanan", "bool",
+     {"help": "Sesuaikan percobaan ulang suara dan batas tunggu permintaan lokal singkat. Istirahatkan layanan yang berulang kali gagal."}),
     ("Umum", "MORNING_NEWS", "Laporan pagi disertai berita", "bool",
      {"help": "Berita umum dan topik pilihan Anda. Ubah topiknya lewat suara: \"tambah topik berita bola\"."}),
     ("Umum", "STARTUP_BRIEFING", "Ringkasan harian saat pertama memanggil \"Digidaw\"", "bool",
@@ -45,10 +56,13 @@ FIELDS = [
      {"help": "Tambahkan audio Anda sendiri (lagu, nada dering, rekaman). Yang dipilih langsung dipakai."}),
     ("Alarm", "ALARM_SOUND_FOR_ALL", "Pakai juga untuk timer dan pengingat", "bool",
      {"help": "Mati = hanya alarm yang memakai suara pilihan; timer dan pengingat memakai bunyi pendek bawaan."}),
+    ("Alarm", "ALARM_FULL_VOLUME", "Suara alarm selalu 100% (tidak mengikuti volume aktif)", "bool",
+     {"help": "Aktif: alarm selalu berbunyi 100% penuh lalu mengembalikan volume semula setelah selesai. "
+              "Mati: suara alarm mengikuti volume laptop yang sedang digunakan."}),
     ("Alarm", "ALARM_RISE_SECONDS", "Volume naik perlahan (detik, 0 = langsung penuh)", "int",
-     {"min": 0, "max": 120, "help": "Alarm mulai pelan lalu naik sampai volume penuh, supaya tidak mengagetkan."}),
-    ("Alarm", "ALARM_MIN_VOLUME", "Volume alarm paling kecil (%)", "int",
-     {"min": 20, "max": 100, "help": "Alarm tetap terdengar walau volume laptop sedang kecil atau dibisukan."}),
+     {"min": 0, "max": 120, "help": "0 = suara alarm langsung penuh sejak awal. Isi > 0 jika ingin naik bertahap."}),
+    ("Alarm", "ALARM_MIN_VOLUME", "Volume cadangan bila laptop dibisukan (%, 0 = tetap bisu)", "int",
+     {"min": 0, "max": 100, "help": "Berlaku saat opsi 100% di atas dimatikan dan speaker laptop sedang mute / 0%."}),
     ("Alarm", "ALARM_RING_SECONDS", "Lama alarm berbunyi (detik)", "int",
      {"min": 10, "max": 600, "help": "Alarm berhenti sendiri setelah ini kalau tidak dimatikan / ditunda."}),
     ("Alarm", "ALARM_SNOOZE_MINUTES", "Tunda alarm (menit)", "int", {"min": 1, "max": 60}),
@@ -89,10 +103,13 @@ FIELDS = [
       "help": "Hanya saat jendela HUD Digidaw aktif (di aplikasi lain Esc tetap normal). Esc: Digidaw langsung "
               "mendengarkan tanpa perlu dipanggil. Esc lagi: batal mendengarkan / hentikan bicaranya."}),
     ("Pendengaran", "STT_PRIVACY_MODE", "Mode privat (pengenalan di laptop dulu)", "bool",
-     {"help": "Obrolan yang tidak memanggil \"Digidaw\" dikenali di laptop dan tidak pernah dikirim ke Google. "
-              "Menambah ±0,4 detik saat Anda memanggil Digidaw.", "restart": True}),
+     {"help": "Saat siaga, panggilan diperiksa di laptop. Jika model belum siap, gunakan tombol mikrofon atau ketik perintah. "
+              "Panggilan yang terdeteksi, perintah saat mendengarkan, dan interupsi bisa diproses Google.", "restart": True}),
     ("Pendengaran", "OFFLINE_STT", "Perintah suara tetap jalan tanpa internet", "bool",
      {"help": "Tanpa internet, perintah dikenali di laptop (kurang akurat dibanding Google, cukup untuk perintah dasar)."}),
+    ("Pendengaran", "MIC_AUTO_RESTORE", "Pulihkan volume mikrofon yang terlalu rendah", "bool",
+     {"help": "Di luar panggilan, volume 1–54% dikembalikan ke 80%. Mikrofon yang dibisukan, volume 0%, "
+              "dan volume rendah yang Anda pilih lewat Digidaw selama sesi ini dipertahankan. Matikan jika Anda mengatur volume sendiri."}),
     ("Pendengaran", "MEDIA_WORDS_WITHOUT_WAKE", "Kontrol musik tanpa menyebut \"Digidaw\"", "bool",
      {"help": "Saat musik diputar, cukup ucapkan \"pause\", \"stop\", atau \"next\"."}),
     ("Pendengaran", "LOG_OVERHEARD", "Catat obrolan yang diabaikan ke file log", "bool",
@@ -121,6 +138,9 @@ FIELDS = [
               "jelas juga dianggap \"stop\". Suara Digidaw, aplikasi lain, dan mikrofon sehari-hari tidak diubah.",
       "restart": True}),
 
+    ("Suara", "SPEECH_STYLE", "Panjang respons suara", "choice",
+     {"options": [("auto", "Otomatis"), ("brief", "Singkat"), ("full", "Lengkap")],
+      "help": "Otomatis mempersingkat konfirmasi saat mode fokus atau perintah beruntun. Hasil lengkap tetap ada di HUD."}),
     ("Suara", "TTS_ENGINE", "Mesin suara", "choice",
      {"options": [("edge", "Edge Neural (online, paling natural)"), ("piper", "Piper Neural (100% lokal / offline, instan)"), ("gtts", "Google TTS (online)"), ("sapi", "espeak-ng (offline darurat)")]}),
     ("Suara", "EDGE_VOICE_ID", "Suara bahasa Indonesia", "choice", {"options": VOICES_ID}),
@@ -162,13 +182,15 @@ FIELDS = [
 
     ("HUD di HP", "MOBILE_HUD", "Aktifkan HUD untuk HP (Wi-Fi rumah)", "bool",
      {"restart": True, "help": "Buka dari HP di Wi-Fi yang sama. Ucapkan \"alamat HUD HP\" untuk QR-nya."}),
-    ("HUD di HP", "MOBILE_PIN", "PIN masuk HP", "text",
-     {"help": "4-12 angka. Mengganti PIN mengeluarkan semua HP yang sudah masuk."}),
+    ("HUD di HP", "MOBILE_PIN", "PIN masuk HP", "pin",
+     {"help": "Gunakan 4–12 angka. Kosongkan untuk mempertahankan PIN. Mengganti atau menghapus PIN mengeluarkan semua HP."}),
     ("HUD di HP", "MOBILE_SCREEN", "Izinkan HP melihat layar & mengendalikan mouse/keyboard", "bool",
      {"help": "Siapa pun yang tahu PIN di Wi-Fi rumah bisa melihat layar dan mengetik di PC. PC memberi tanda setiap "
               "kali dipakai. Matikan bila tidak perlu."}),
     ("Keamanan & Sistem", "CONFIRM_DANGEROUS_ACTIONS", "Minta konfirmasi untuk aksi berbahaya", "bool",
      {"help": "Shutdown, kosongkan Tempat Sampah, jalankan perintah terminal, dll."}),
+    ("Keamanan & Sistem", "SILENT_EXECUTION_MODE", "Mode Tanpa Suara (senyap TTS + eksekusi langsung tanpa konfirmasi)", "bool",
+     {"help": "Digidaw tetap mendengar dan mengeksekusi perintah, tetapi tidak berbicara (tanpa TTS) serta langsung menjalankan perintah yang biasanya meminta persetujuan."}),
     ("Keamanan & Sistem", "PROACTIVE_ALERTS", "Peringatan otomatis (baterai, CPU, RAM, disk)", "bool", {}),
     ("Keamanan & Sistem", "FAN_SAFE_CELSIUS", "Kipas kembali otomatis kalau CPU sepanas ini (°C, 0 = mati)", "int",
      {"min": 0, "max": 95, "help": "Berlaku saat kipas diatur manual, karena mode manual tidak mengikuti suhu. Sesudah itu kipas tetap otomatis sampai diatur lagi."}),
@@ -228,14 +250,20 @@ FIELDS = [
      {"min": 6, "max": 32, "help": "Semakin besar angkanya, semakin kecil gerakan tangan yang dibutuhkan untuk menjangkau sudut layar."}),
     ("Gestur Kamera", "GESTURE_IDLE_OFF_MINUTES", "Matikan kamera otomatis bila tidak ada tangan (menit, 0 = tidak)", "int",
      {"min": 0, "max": 60, "help": "Menjaga privasi & hemat daya: LED kamera otomatis mati jika tidak dipakai."}),
+    ("Gestur Kamera", "GESTURE_PALM_SWIPE", "Geser telapak untuk pindah workspace", "bool",
+     {"help": "Buka kelima jari lalu geser cepat ke kanan atau kiri untuk pindah satu workspace di semua aplikasi. Telapak diam menjeda kursor."}),
     ("Gestur Kamera", "GESTURE_MEDIA_SHORTCUTS", "Pintasan gestur media, volume & 3 jari", "bool",
      {"help": "Peace tahan = Play/Pause · 3 jari kiri/kanan = workspace/tab/slide · 3 jari atas/bawah = fullscreen/kembali · Shaka = volume."}),
     ("Gestur Kamera", "GESTURE_VOICE_TRIGGER", "Gestur 4 jari untuk panggil suara Digidaw", "bool",
      {"help": "Nonaktif secara default agar telapak tangan terbuka tidak tak sengaja memicu Digidaw. Aktifkan bila ingin menahan 4 jari (jempol dilipat) untuk mulai bicara."}),
     ("Gestur Kamera", "GESTURE_FEEDBACK_SOUND", "Bunyi klik halus saat gestur terpicu", "bool",
      {"help": "Memberi bunyi tik pelan saat cubit klik kiri, klik kanan, klik tengah, atau pintasan gestur berhasil terbaca."}),
+    ("Gestur Kamera", "GESTURE_OSD", "Notifikasi OSD singkat di layar saat gestur aksi", "bool",
+     {"help": "Menampilkan indikator OSD ringan (~0,9 detik) di sudut Hyprland saat pindah workspace, Play/Pause, atau ubah volume."}),
     ("Gestur Kamera", "GESTURE_AUTO_YIELD", "Jeda otomatis saat memakai mouse/keyboard fisik", "bool",
      {"help": "Menjeda kursor gestur selama ~1,5 detik saat Anda sedang mengetik atau menggerakkan mouse fisik agar tidak rebutan kursor."}),
+    ("Gestur Kamera", "GESTURE_PAUSE_FULLSCREEN", "Jeda otomatis saat aplikasi/game layar penuh", "bool",
+     {"help": "Mengistirahatkan deteksi tangan dan kursor saat game layar penuh sedang aktif (tetap aktif untuk slide presentasi, browser, & media)."}),
     ("Gestur Kamera", "GESTURE_MAGNETIC_SNAP", "Magnet bidik halus ke tombol kecil (AT-SPI2)", "bool",
      {"help": "Saat membidik sebelum klik, kursor otomatis menempel halus ke pusat tombol/tab terdekat dalam radius ~20 piksel."}),
     ("Gestur Kamera", "GESTURE_TWO_HAND_ZOOM", "Zoom cubit dua tangan (Pinch-to-Zoom)", "bool",
@@ -263,6 +291,8 @@ def schema() -> list[dict]:
             item["value"], item["has_value"] = "", bool(keys)
             item["count"] = len(keys)
             item["masked"] = [setup_manager.mask_secret(k) for k in keys]
+        elif kind == "pin":
+            item["value"], item["has_value"] = "", bool(value)
         elif kind == "list":
             item["value"] = ", ".join(value or [])
         else:
@@ -284,9 +314,13 @@ def _validate(key: str, value):
             raise ValueError("PIN harus 4-12 angka")
         return pin
     if kind == "bool":
-        return bool(value)
+        return config.parse_bool(value, label)
     if kind == "int":
-        return max(extra.get("min", -10**9), min(extra.get("max", 10**9), int(float(value))))
+        try:
+            number = int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"Masukkan angka yang valid untuk {label}") from None
+        return max(extra.get("min", -10**9), min(extra.get("max", 10**9), number))
     if kind == "choice":
         for option, _ in extra["options"]:
             if str(option) == str(value):
@@ -326,32 +360,52 @@ def _saved() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _save_api_key(key: str):
-    import setup_manager
-    setup_manager.save_gemini_keys(key, mode="replace")
+_save_lock = threading.RLock()
 
 
-def save(values: dict) -> dict:
-    """Validate, apply live and persist. Returns {"changed": [...], "restart": [labels]}."""
-    stored = _saved()
-    changed, restart = [], []
-    for key, raw in values.items():
-        if key not in FIELD_MAP:
-            continue
-        kind, label, extra = FIELD_MAP[key][3], FIELD_MAP[key][2], FIELD_MAP[key][4]
-        if kind == "secret":
-            if raw:
-                _save_api_key(str(raw).strip())
-                changed.append(key)
-            continue
-        value = _validate(key, raw)
-        if value == getattr(config, key, None):
-            continue
-        setattr(config, key, value)
-        stored[key] = value
-        changed.append(key)
-        if extra.get("restart"):
-            restart.append(label)
+def save(values: dict, *, mark_completed: bool = False, gemini_mode: str = "replace",
+         clear_mobile_pin: bool = False) -> dict:
+    """Validate an entire panel submission before changing any live preferences or credentials."""
+    if not isinstance(values, dict):
+        raise ValueError("Daftar pengaturan tidak valid")
+    if gemini_mode not in ("replace", "append", "clear"):
+        raise ValueError("Pilihan penyimpanan API key tidak valid")
+    mark_completed = config.parse_bool(mark_completed, "penyelesaian setup")
+    clear_mobile_pin = config.parse_bool(clear_mobile_pin, "penghapusan PIN")
+    validated = {key: _validate(key, raw) for key, raw in values.items()
+                 if key in FIELD_MAP and FIELD_MAP[key][3] != "secret"}
+    if clear_mobile_pin:
+        if validated.get("MOBILE_PIN"):
+            raise ValueError("Pilih ganti atau hapus PIN, satu per satu.")
+        validated["MOBILE_PIN"] = ""
+    elif not validated.get("MOBILE_PIN"):
+        validated.pop("MOBILE_PIN", None)
+    api_key = str(values.get("GEMINI_API_KEY") or "").strip()
+    with _save_lock:
+        updates = {key: value for key, value in validated.items() if value != getattr(config, key, None)}
+        changed = list(updates)
+        restart = [FIELD_MAP[key][2] for key in changed if FIELD_MAP[key][4].get("restart")]
+        previous = _saved()
+        if mark_completed and not previous.get("SETUP_COMPLETED"):
+            updates["SETUP_COMPLETED"] = True
+        if updates:
+            storage.save_json(config.SETTINGS_FILE, {**previous, **updates}, backup=True, mode=storage.PRIVATE, indent=2)
+        if api_key or gemini_mode == "clear":
+            import setup_manager
+            try:
+                setup_manager.save_gemini_keys(api_key, mode=gemini_mode)
+            except Exception:
+                if updates:
+                    storage.save_json(config.SETTINGS_FILE, previous, mode=storage.PRIVATE, indent=2)
+                raise
+            changed.append("GEMINI_API_KEY")
+        for key, value in updates.items():
+            setattr(config, key, value)
+    _apply_live(changed)
+    return {"changed": changed, "restart": restart}
+
+
+def _apply_live(changed: list[str]):
     if "MOBILE_PIN" in changed:
         import mobile_server
         mobile_server.logout_all()          # a new PIN: every phone has to log in again
@@ -359,14 +413,30 @@ def save(values: dict) -> dict:
         config.apply_model_preference()
     if "START_WITH_WINDOWS" in changed:
         set_autostart(config.START_WITH_WINDOWS)
+    if "SILENT_EXECUTION_MODE" in changed:
+        try:
+            import events
+            import tts
+            flag = bool(getattr(config, "SILENT_EXECUTION_MODE", False))
+            events.state["silent_mode"] = flag
+            events.emit("silent_mode", active=flag)
+            if flag:
+                tts.stop()
+            else:
+                tts.prewarm()
+            events.emit(
+                "toast",
+                text="Mode Tanpa Suara aktif · eksekusi langsung tanpa suara & konfirmasi" if flag else "Mode suara aktif",
+                level="info",
+            )
+        except Exception:
+            pass
     if any(k.startswith("GESTURE_") for k in changed):
         try:
             import gesture_mouse
             gesture_mouse.apply_live_settings()
         except Exception:
             pass
-    storage.save_json(config.SETTINGS_FILE, stored, backup=True, mode=storage.PRIVATE, indent=2)
-    return {"changed": changed, "restart": restart}
 
 
 # ───────────────────────────── helpers ─────────────────────────────

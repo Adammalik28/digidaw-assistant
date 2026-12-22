@@ -6,7 +6,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
@@ -184,6 +186,129 @@ def test_quick_setup_apply_and_readiness_status():
                 os.environ["GEMINI_API_KEY"] = old_env
             import llm
             llm.reset_keys()
+
+
+def test_failed_settings_are_not_applied_to_the_running_session():
+    import config
+    import settings
+    import setup_manager
+
+    with tempfile.TemporaryDirectory() as tmp, \
+         replaced(config, SETTINGS_FILE=Path(tmp) / "settings.json", ENV_FILE=Path(tmp) / ".env",
+                  GEMINI_API_KEY="old", MIC_AUTO_RESTORE=True, SETUP_COMPLETED=False), \
+         patch.dict(os.environ, GEMINI_API_KEY="old"), patch.object(setup_manager, "readiness_status", return_value={}):
+        config.SETTINGS_FILE.write_text('{"USER_TITLE":"Test"}')
+        config.ENV_FILE.write_text("GEMINI_API_KEY=old\n")
+        before = config.SETTINGS_FILE.read_bytes()
+        for invalid in [{"MOBILE_PIN": "wrong"}, {"STT_PRIVACY_MODE": "maybe"}, {"FOLLOWUP_SECONDS": "inf"}]:
+            try:
+                setup_manager.apply_quick_setup({
+                    "gemini_api_key": "temporary",
+                    "values": {"MIC_AUTO_RESTORE": "false", **invalid},
+                })
+                raise AssertionError("invalid form accepted")
+            except ValueError:
+                pass
+            assert config.SETTINGS_FILE.read_bytes() == before
+            assert config.ENV_FILE.read_text() == "GEMINI_API_KEY=old\n"
+            assert config.MIC_AUTO_RESTORE and not config.SETUP_COMPLETED
+            assert config.GEMINI_API_KEY == os.environ["GEMINI_API_KEY"] == "old"
+        with patch("storage.save_json", side_effect=OSError("disk full")):
+            try:
+                settings.save({"MIC_AUTO_RESTORE": False})
+                raise AssertionError("disk failure ignored")
+            except OSError:
+                pass
+            assert config.MIC_AUTO_RESTORE
+        with patch.object(setup_manager, "_write_env_lines", side_effect=OSError("disk full")):
+            try:
+                setup_manager.apply_quick_setup({"gemini_api_key": "temporary", "values": {"MIC_AUTO_RESTORE": False}})
+                raise AssertionError("credential write failure ignored")
+            except OSError:
+                pass
+            assert json.loads(config.SETTINGS_FILE.read_text()) == json.loads(before)
+            assert config.GEMINI_API_KEY == os.environ["GEMINI_API_KEY"] == "old"
+            assert config.MIC_AUTO_RESTORE and not config.SETUP_COMPLETED
+
+
+def test_pin_is_write_only_and_can_only_be_removed_explicitly():
+    import config
+    import settings
+    import setup_manager
+
+    with tempfile.TemporaryDirectory() as tmp, \
+         replaced(config, SETTINGS_FILE=Path(tmp) / "settings.json", SETUP_COMPLETED=False, MOBILE_PIN="051286"), \
+         patch.object(setup_manager, "readiness_status", return_value={}), patch("mobile_server.logout_all") as logout:
+        field = next(item for item in settings.schema() if item["key"] == "MOBILE_PIN")
+        assert field["type"] == "pin" and field["has_value"] and field["value"] == ""
+        assert config.MOBILE_PIN not in json.dumps(field)
+        for blank in (None, "", " "):
+            setup_manager.apply_quick_setup({"values": {"MOBILE_PIN": blank}, "mark_completed": "false",
+                                             "clear_mobile_pin": "false"})
+            assert config.MOBILE_PIN == "051286" and not config.SETUP_COMPLETED
+        logout.assert_not_called()
+        settings.save({"MOBILE_PIN": "006789"})
+        assert config.MOBILE_PIN == "006789" and logout.call_count == 1
+        settings.save({"MOBILE_PIN": None}, clear_mobile_pin=True)
+        assert config.MOBILE_PIN == "" and logout.call_count == 2
+        assert not next(f for f in settings.schema() if f["key"] == "MOBILE_PIN")["has_value"]
+
+
+def test_reloading_switches_preserves_profile_paths_and_ignores_bad_flags():
+    import config
+
+    with tempfile.TemporaryDirectory() as tmp, \
+         replaced(config, SETTINGS_FILE=Path(tmp) / "settings.json", STT_PRIVACY_MODE=True, MIC_AUTO_RESTORE=True,
+                  ENV_FILE=Path(tmp) / ".env"):
+        config.SETTINGS_FILE.write_text(json.dumps({"MIC_AUTO_RESTORE": "false", "STT_PRIVACY_MODE": "?", "ENV_FILE": "/bad"}))
+        config._load_user_settings()
+        assert config.MIC_AUTO_RESTORE is False and config.STT_PRIVACY_MODE is True
+        assert config.ENV_FILE == Path(tmp) / ".env"
+
+
+def test_custom_runtime_starts_clean_and_only_loads_its_own_settings():
+    # Copy just the configuration module, with synthetic installation data beside it.
+    # The test must also work on a machine with no Digidaw settings or API keys.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        profile = root / "profile"
+        (root / "config.py").write_bytes((ROOT / "config.py").read_bytes())
+        (root / ".env").write_text("GEMINI_API_KEY=installation-key\n")
+        (root / "settings.json").write_text('{"USER_TITLE":"Installation"}')
+        (root / "habits.json").write_text('{"app":"example"}')
+        env = {"DIGIDAW_RUNTIME_DIR": str(profile), "PYTHONPATH": str(ROOT), "HOME": str(root)}
+
+        def read_profile():
+            code = ("import config, json; print(json.dumps([config.USER_TITLE, config.GEMINI_API_KEY, "
+                    "str(config.SETTINGS_FILE.parent), str(config.ENV_FILE.parent)]))")
+            return json.loads(subprocess.check_output([sys.executable, "-c", code], cwd=root, env=env, text=True))
+
+        assert read_profile() == ["Sir", "", str(profile), str(profile)]
+        assert not (profile / "settings.json").exists() and not (profile / "habits.json").exists()
+        (profile / ".env").write_text("GEMINI_API_KEY=profile-key\n")
+        (profile / "settings.json").write_text('{"USER_TITLE":"Kak"}')
+        assert read_profile() == ["Kak", "profile-key", str(profile), str(profile)]
+
+
+def test_parallel_control_panel_updates_and_private_backups():
+    import config
+    import settings
+
+    with tempfile.TemporaryDirectory() as tmp, \
+         replaced(config, SETTINGS_FILE=Path(tmp) / "settings.json", MIC_AUTO_RESTORE=True,
+                  STT_PRIVACY_MODE=False, OFFLINE_STT=True):
+        file = config.SETTINGS_FILE
+        edits = [{"MIC_AUTO_RESTORE": "false"}, {"STT_PRIVACY_MODE": "true"}, {"OFFLINE_STT": 0}]
+        with ThreadPoolExecutor(max_workers=len(edits)) as pool:
+            results = list(pool.map(settings.save, edits))
+        assert [result["changed"] for result in results] == [list(edit) for edit in edits]
+        assert config.MIC_AUTO_RESTORE is False and config.STT_PRIVACY_MODE is True and config.OFFLINE_STT is False
+        assert json.loads(file.read_text()) == {"MIC_AUTO_RESTORE": False, "STT_PRIVACY_MODE": True, "OFFLINE_STT": False}
+        backup = file.with_name(file.name + ".bak")
+        assert stat.S_IMODE(file.stat().st_mode) == stat.S_IMODE(backup.stat().st_mode) == 0o600
+        assert len(json.loads(backup.read_text())) == 2
+        settings.save({"MIC_AUTO_RESTORE": "off"})
+        assert len(json.loads(backup.read_text())) == 2, "saving unchanged preferences replaced the useful backup"
 
 
 def test_voice_routes_and_tools_registered():

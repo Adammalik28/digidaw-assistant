@@ -167,7 +167,8 @@ def test_after_kurang_jelas_a_command_that_works_says_it_understood():
         c._run_with_deadline = opened
         c._unclear_at = time.time() - 10                  # "Maaf, kurang jelas" ten seconds ago
         c._handle("buka terminal", "voice")
-        assert spoken and spoken[-1].split(".")[0] + "." in persona.UNDERSTOOD_NOW and "Terminal sudah terbuka" in spoken[-1], spoken
+        prefixes = tuple(persona._pronouns(line) for line in persona.UNDERSTOOD_NOW)
+        assert spoken and spoken[-1].startswith(prefixes) and "Terminal sudah terbuka" in spoken[-1], spoken
         assert "Oke, Terminal" not in spoken[-1], "one way of saying 'understood' is enough"
         c._handle("buka terminal", "voice")                # no "kurang jelas" before it: just the answer
         assert spoken[-1] == f"Oke, Terminal sudah terbuka, {T}.", spoken

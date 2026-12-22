@@ -284,7 +284,7 @@ def _media_playing() -> bool:
 def _locked() -> bool:
     try:
         import psutil
-        return any(p.info["name"] in LOCKERS for p in psutil.process_iter(["name"]))
+        return any((getattr(p, "info", None) or {}).get("name") in LOCKERS for p in psutil.process_iter(["name"]))
     except Exception:
         return False
 

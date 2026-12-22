@@ -902,10 +902,11 @@
     scroll: "GULIR (SCROLL)",
     peace: "PLAY / PAUSE",
     swipe: "GESER 3 JARI",
+    palm_swipe: "GESER TELAPAK",
     voice: "PANGGIL SUARA",
     volume: "VOLUME",
     zoom: "ZOOM 2 TANGAN",
-    yield: "MENGALAH (MOUSE)",
+    yield: "JEDA OTOMATIS",
     pause: "JEDA (ISTIRAHAT)",
     idle: "CARI TANGAN…",
     ready: "SIAGA",
@@ -977,6 +978,12 @@
       desc: "Gulir vertikal & horizontal halus dengan momentum seperti trackpad dan stabilisasi buku jari."
     },
     {
+      cat: "nav", poses: ["palm_swipe"], icon: "swipe",
+      name: "Pindah Workspace", badge: "Telapak", optKey: "GESTURE_PALM_SWIPE",
+      pose: "Buka telapak tangan (4–5 jari) lalu usap ke kanan atau kiri",
+      desc: "Usap ke kanan untuk workspace berikutnya, ke kiri untuk workspace sebelumnya. Tetap berfungsi meski pergelangan bertumpu di meja dan berlaku di semua aplikasi."
+    },
+    {
       cat: "nav", poses: ["swipe"], icon: "swipe",
       name: "Geser 3 Jari (4 Arah Kontekstual)", badge: "v3", badgeKind: "v3",
       pose: "3 jari (Telunjuk + Tengah + Manis) → sapu cepat",
@@ -998,13 +1005,13 @@
       cat: "shortcut", poses: ["zoom"], icon: "zoom",
       name: "Zoom Cubit 2 Tangan", badge: "v3", badgeKind: "v3",
       pose: "Cubit kedua tangan → renggangkan / rapatkan",
-      desc: "Mengirim Ctrl + Scroll untuk zoom in/out halus di browser, PDF, dan penampil gambar."
+      desc: "Mengirim Ctrl + Scroll untuk memperbesar atau memperkecil tampilan. Setelah zoom, buka cubitan sebelum mengeklik lagi."
     },
     {
       cat: "safety", poses: ["pause", "yield"], icon: "pause",
       name: "Jeda Ratchet & Auto-Mengalah", badge: "Keamanan",
-      pose: "Telapak terbuka (4–5 jari) / kepal · atau mouse fisik",
-      desc: "Jeda kursor lalu pindahkan tangan ke posisi nyaman: saat menunjuk lagi kursor lanjut tanpa melompat!"
+      pose: "Telapak terbuka diam, tangan mengepal, atau mouse fisik",
+      desc: "Kepalkan tangan saat mengatur ulang posisi agar workspace tetap sama. Gestur juga dijeda saat Digidaw mengendalikan layar."
     },
     {
       cat: "shortcut", poses: ["voice"], icon: "voice",
@@ -1030,12 +1037,15 @@
   ];
 
   const TOGGLE_DEFS = [
+    { key: "GESTURE_PALM_SWIPE", label: "Geser Telapak untuk Pindah Workspace", sub: "Geser lima jari terbuka ke kanan atau kiri di semua aplikasi." },
     { key: "GESTURE_MEDIA_SHORTCUTS", label: "Pintasan Media, 3 Jari & Volume", sub: "Peace, Geser 3 jari 4 arah, dan Shaka volume." },
     { key: "GESTURE_AUTO_YIELD", label: "Auto-Mengalah ke Mouse/Keyboard", sub: "Jeda ~1 dtk saat mouse/keyboard fisik dipakai." },
     { key: "GESTURE_MAGNETIC_SNAP", label: "Magnet Bidik Tombol (AT-SPI2)", sub: "Tarik halus kursor ke tombol kecil dalam radius 20 px." },
     { key: "GESTURE_DEPTH_COMPENSATION", label: "Kompensasi Jarak Tangan", sub: "Kecepatan kursor tetap konsisten saat duduk jauh/dekat." },
     { key: "GESTURE_TWO_HAND_ZOOM", label: "Zoom Cubit 2 Tangan", sub: "Deteksi 2 tangan untuk zoom in/out (Ctrl+Scroll)." },
     { key: "GESTURE_FEEDBACK_SOUND", label: "Bunyi Tik Klik Halus", sub: "Tik audio pelan saat klik atau pintasan terbaca." },
+    { key: "GESTURE_OSD", label: "Notifikasi OSD di Layar", sub: "Toast OSD singkat (~0,9 dtk) saat pindah workspace, media, atau volume." },
+    { key: "GESTURE_PAUSE_FULLSCREEN", label: "Auto-Jeda di Game Layar Penuh", sub: "Hemat CPU & cegah salah gerak saat game fullscreen aktif." },
     { key: "GESTURE_VOICE_TRIGGER", label: "Gestur 4 Jari Panggil Suara", sub: "Nonaktif default; aktifkan bila ingin 4 jari memicu Digidaw bicara." },
   ];
 
@@ -1314,6 +1324,10 @@
     pill.classList.toggle("on", on);
     pill.classList.toggle("off", !on);
     $("powerLabel").textContent = on ? "GESTUR AKTIF" : "GESTUR MATI";
+    const pending = on && curGesture.calibration_pending;
+    const calBtn = $("cal2Btn");
+    calBtn.textContent = pending ? "Rekam Kanan-Bawah (2/2)" : "Kalibrasi 2-Titik";
+    calBtn.style.borderColor = calBtn.style.color = pending ? "var(--amber)" : "";
 
     const poseKey = on ? (curGesture.pose || "ready") : "off";
     const badge = $("livePoseBadge");
@@ -1322,7 +1336,7 @@
       !on || poseKey === "idle" || poseKey === "pause" || poseKey === "yield" ? "hit-muted" :
       ["pinch", "click", "double_click", "drag", "right_click", "middle_click"].includes(poseKey) ? "hit-green" :
       ["scroll", "volume"].includes(poseKey) ? "hit-amber" :
-      ["zoom", "swipe", "peace", "voice"].includes(poseKey) ? "hit-purple" : ""
+      ["zoom", "swipe", "palm_swipe", "peace", "voice"].includes(poseKey) ? "hit-purple" : ""
     );
 
     $("camEmpty").hidden = on;
@@ -1442,25 +1456,12 @@
   $("powerPill").addEventListener("click", () => sendAction("toggle_gesture"));
   $("startFromPreview").addEventListener("click", () => sendAction("toggle_gesture"));
   $("calBtn").addEventListener("click", () => sendAction("gesture:calibrate"));
-  let cal2Stage = 0;
   $("cal2Btn").addEventListener("click", async () => {
     const btn = $("cal2Btn");
-    if (cal2Stage === 0) {
-      const res = await sendAction("gesture:cal_tl");
-      if (res && res.ok) {
-        cal2Stage = 1;
-        btn.textContent = "Rekam Kanan-Bawah (2/2)";
-        btn.style.borderColor = "var(--amber)";
-        btn.style.color = "var(--amber)";
-      }
-    } else {
-      const res = await sendAction("gesture:cal_br");
-      cal2Stage = 0;
-      btn.textContent = "Kalibrasi 2-Titik";
-      btn.style.borderColor = "";
-      btn.style.color = "";
-      if (res && res.ok) loadSettings();
-    }
+    btn.disabled = true;
+    const res = await sendAction(curGesture.calibration_pending ? "gesture:cal_br" : "gesture:cal_tl");
+    btn.disabled = false;
+    if (res?.ok && res.step === "done") loadSettings();
   });
   $("resetCalBtn").addEventListener("click", () => sendAction("gesture:reset_cal"));
   $("pipBtn").addEventListener("click", () => sendAction("gesture:pip"));
@@ -1522,6 +1523,7 @@
       GESTURE_IDLE_OFF_MINUTES: 5,
       GESTURE_DOMINANT_HAND: "auto",
       GESTURE_MEDIA_SHORTCUTS: true,
+      GESTURE_PALM_SWIPE: true,
       GESTURE_AUTO_YIELD: true,
       GESTURE_MAGNETIC_SNAP: true,
       GESTURE_DEPTH_COMPENSATION: true,

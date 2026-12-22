@@ -267,8 +267,9 @@ def _matching_processes(name: str) -> list:
     found = []
     for p in psutil.process_iter(["name", "cmdline"]):
         try:
-            pname = (p.info["name"] or "").lower().removesuffix(".exe")
-            cmd = " ".join(p.info["cmdline"] or [])[:300].lower()
+            info = getattr(p, "info", None) or {}
+            pname = str(info.get("name") or "").lower().removesuffix(".exe")
+            cmd = " ".join(info.get("cmdline") or [])[:300].lower()
         except Exception:
             continue
         if key == pname or (len(key) >= 4 and (key in pname or re.search(rf"(?:^|[/\s]){re.escape(key)}(?:\s|$)", cmd))):

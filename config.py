@@ -7,7 +7,7 @@ _RUNTIME_ENV = os.environ.get("DIGIDAW_RUNTIME_DIR", "").strip()
 RUNTIME_DIR = Path(_RUNTIME_ENV).resolve() if _RUNTIME_ENV else BASE_DIR
 STATE_DIR = RUNTIME_DIR
 AUDIO_DIR = STATE_DIR / "temp_audio"
-AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+AUDIO_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
 
 # User Profile
 USER_TITLE = "Sir"
@@ -23,6 +23,12 @@ EDGE_PITCH = "-2Hz"
 DEFAULT_VOICE = "espeak-ng"                # offline espeak-ng fallback voice
 
 # ── Voice input (STT) ───────────────────────────────────────────────
+ADAPTIVE_AUDIO = True
+ADAPTIVE_LATENCY = True
+SMART_FOCUS = False
+AUTO_SESSION = False
+NATURAL_TURN = True
+SPEECH_STYLE = "auto"
 STT_LANGUAGE = "id-ID"
 WAKE_WORDS = ["digidaw", "hey digidaw", "halo digidaw", "hai digidaw", "oy digidaw"]
 # How Google often mis-hears "Digidaw". Counted as a call only at the start or end of a sentence.
@@ -42,6 +48,7 @@ STT_END_SILENCE_MS = 400       # silence that ends a sentence (VAD mode: 400 ms 
 STT_MERGE_GAP = 0.8            # keep talking within this many seconds and it's still one sentence
 STT_PAUSE_THRESHOLD = 1.0      # silence that ends a phrase (fallback energy mode)
 STT_MIN_ENERGY = 100           # lowest microphone energy that can count as speech
+MIC_AUTO_RESTORE = True        # recover low gain after a call, without unmuting or overriding zero volume
 ACK_SOUND = True               # short "tik" the moment a voice command is understood
 QUICK_ACK_SECONDS = 1.2        # a short "Sebentar." this soon when the deed or the answer isn't there yet (it stops the moment the answer comes; 0 = only the one below)
 THINKING_FILLER_SECONDS = 3.0  # say "Sebentar, Sir." if an answer takes longer (0 = never)
@@ -79,9 +86,12 @@ GESTURE_SENSITIVITY = 22               # 5 .. 40 (x0.1 scale for absolute/relati
 GESTURE_ACTIVE_MARGIN = 16             # % horizontal margin of camera frame mapped to full screen width
 GESTURE_IDLE_OFF_MINUTES = 5           # auto-stop camera after this many minutes with no hand seen (0 = never)
 GESTURE_MEDIA_SHORTCUTS = True         # Peace/V hold = Play/Pause, 3-finger swipe = workspace/slide/fullscreen, Shaka = volume
+GESTURE_PALM_SWIPE = True              # Open palm left/right = adjacent workspace in every app
 GESTURE_VOICE_TRIGGER = False          # 4-finger steady hold (thumb tucked) -> push-to-talk (OFF by default to prevent accidental wakes)
 GESTURE_FEEDBACK_SOUND = True          # subtle short tactile tick on pinch click / right-click / gesture action
+GESTURE_OSD = True                     # brief native Hyprland OSD toast (~0.9s) on workspace swipe / media / volume gestures
 GESTURE_AUTO_YIELD = True              # pause gesture pointer briefly while user uses physical mouse/keyboard
+GESTURE_PAUSE_FULLSCREEN = True        # suspend hand inference & pointer while a fullscreen game/app is focused
 GESTURE_MAGNETIC_SNAP = True           # subtle AT-SPI2 snap (~20px) onto nearby clickable buttons during aim-lock
 GESTURE_TWO_HAND_ZOOM = True           # track up to 2 hands for two-hand pinch-to-zoom (Ctrl+Scroll)
 GESTURE_DEPTH_COMPENSATION = True      # adapt pointer gain subtly when leaning closer/further from webcam
@@ -94,7 +104,7 @@ PROJECT_EDITOR = "vscode"      # open the project with: vscode | explorer | term
 NOTES_DIR = ""                 # "" = ~/Documents/Digidaw Notes
 SCREENSHOT_DIR = ""            # "" = ~/Pictures/Screenshots
 LOG_DIR = STATE_DIR / "logs"
-LOG_DIR.mkdir(parents=True, exist_ok=True)
+LOG_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
 try:
     os.chmod(LOG_DIR, 0o700)
 except OSError:
@@ -109,7 +119,8 @@ BUILD_TIMEOUT_MINUTES = 30
 BRIEF_SILENCE_SECONDS = 20     # while describing a project, this much silence means "done"
 QUIET_WELCOME_HOURS = (23, 6)  # back at the computer from..until these hours: no "selamat datang kembali", small news keeps; unread messages are still told
 ALARM_RING_SECONDS = 60        # an alarm rings this long unless stopped / snoozed
-ALARM_MIN_VOLUME = 60            # % — an alarm is never quieter than this ("mode tidur" leaves the volume at 10)
+ALARM_FULL_VOLUME = True       # True = alarm always rings at 100% and restores previous volume; False = follows active laptop volume
+ALARM_MIN_VOLUME = 60          # % — fallback volume when ALARM_FULL_VOLUME is False and laptop speaker is muted/0% (0 = keep muted)
 ALARM_KEEP_AWAKE_HOURS = 16     # an alarm due within this many hours: "sleep" only turns the screen off
 ALARM_SNOOZE_MINUTES = 5
 ALARM_SHOW_HUD = True          # bring the HUD up while ringing (STOP / TUNDA buttons)
@@ -117,7 +128,7 @@ WEEKLY_SCHEDULE_FILE = Path.home() / ".local/share/jadwal-kuliah/jadwal.tsv"   #
 WEEKLY_REMIND_MINUTES = 30     # said this long before a class in that file starts (0 = off)
 ALARM_SOUND = ""               # a file in alarm_sounds/ (Control Panel: Alarm); "" = the built-in sound
 ALARM_SOUND_FOR_ALL = True     # that sound for timers and reminders too
-ALARM_RISE_SECONDS = 20        # an alarm starts soft and reaches its full volume after this long (0 = at once)
+ALARM_RISE_SECONDS = 0         # 0 = start at full 100% alarm volume immediately (set >0 for gradual rise)
 GENERATE_DIR = ""              # where generated images/files go ("" = ~/Documents/Digidaw Generated)
 GENERATE_OPEN_RESULT = True    # open the image/file as soon as it's ready
 GENERATE_TIMEOUT_MINUTES = 10
@@ -170,7 +181,7 @@ BARGE_IN = True                # interrupt Digidaw by voice while it talks ("cuk
 STREAM_REPLIES = True          # long AI answers start being spoken while the rest is still being written
 
 # Load .env manually if exists
-ENV_FILE = BASE_DIR / ".env"
+ENV_FILE = STATE_DIR / ".env"
 ENV_FILE_KEYS: list[str] = []      # set from .env (the API key): Digidaw's own, not passed to programs it starts
 if ENV_FILE.exists():
     with open(ENV_FILE, "r", encoding="utf-8") as f:
@@ -239,6 +250,9 @@ LOCAL_VRAM_AUTO = True              # free ~3.4 GB VRAM while away >20 min or ru
 
 # Safety: ask "ya/tidak" before shutdown, emptying Trash, running commands, etc.
 CONFIRM_DANGEROUS_ACTIONS = True
+# Mode Tanpa Suara: Digidaw tetap mendengar & mengeksekusi perintah, tetapi tidak berbicara (TTS senyap)
+# dan langsung mengeksekusi perintah yang biasanya meminta persetujuan tanpa bertanya "ya/tidak".
+SILENT_EXECUTION_MODE = False
 
 # Weather default location ("" = detect from IP address)
 DEFAULT_CITY = ""
@@ -470,19 +484,9 @@ Contoh pemanggilan tool (ikuti polanya):
 
 
 # ── Control Panel settings (settings.json) override the defaults above ──
-if STATE_DIR != BASE_DIR:
-    import shutil as _shutil
-    for _seed_name in ("settings.json", "habits.json"):
-        _dst = STATE_DIR / _seed_name
-        _src = BASE_DIR / _seed_name
-        if not _dst.exists() and _src.exists():
-            try:
-                _shutil.copy2(_src, _dst)
-            except OSError:
-                pass
-    SETTINGS_FILE = STATE_DIR / "settings.json" if (STATE_DIR / "settings.json").exists() else (BASE_DIR / "settings.json")
-else:
-    SETTINGS_FILE = BASE_DIR / "settings.json"
+# A separate runtime is a separate profile. Never seed a test run with private settings or habits,
+# or send its first settings write back to the installation folder.
+SETTINGS_FILE = STATE_DIR / "settings.json"
 
 
 _MODEL_ORDER = list(FALLBACK_MODELS)
@@ -495,17 +499,34 @@ def apply_model_preference():
     FALLBACK_MODELS = smart + [m for m in _MODEL_ORDER if "lite" in m] if MODEL_PREFERENCE == "smart" else list(_MODEL_ORDER)
 
 
+def parse_bool(value, label: str) -> bool:
+    """Read a switch consistently from JSON, the HUD and the setup wizard."""
+    if isinstance(value, bool):
+        return value
+    flag = str(value).strip().lower()
+    if flag in ("1", "true", "on", "yes"):
+        return True
+    if flag in ("0", "false", "off", "no"):
+        return False
+    raise ValueError(f"Pilih aktif atau nonaktif untuk {label}")
+
+
 def _load_user_settings():
-    import json
-    if not SETTINGS_FILE.exists():
-        return
     import storage
     data = storage.load_json(SETTINGS_FILE)          # (a damaged settings.json falls back to its .bak)
     if not isinstance(data, dict):
         return
+    fixed = {"SYSTEM_PROMPT", "BASE_DIR", "STATE_DIR", "RUNTIME_DIR", "SETTINGS_FILE", "LOG_DIR",
+             "AUDIO_DIR", "ENV_FILE", "ENV_FILE_KEYS", "GEMINI_API_KEY"}
     for key, value in data.items():
-        if key.isupper() and key in globals() and key not in ("SYSTEM_PROMPT", "BASE_DIR", "GEMINI_API_KEY"):
-            globals()[key] = value
+        if not key.isupper() or key.startswith("_") or key not in globals() or key in fixed:
+            continue
+        if isinstance(globals()[key], bool):
+            try:
+                value = parse_bool(value, key)
+            except ValueError:
+                continue  # a malformed preference should not prevent startup
+        globals()[key] = value
 
 
 _load_user_settings()

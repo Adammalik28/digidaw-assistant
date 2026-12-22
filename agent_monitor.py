@@ -32,12 +32,14 @@ import storage
 T = config.USER_TITLE
 ANNOUNCE = None
 
-PROJECTS_HISTORY_FILE = Path(config.BASE_DIR) / "data" / "last_projects.json"
+PROJECTS_HISTORY_FILE = config.STATE_DIR / "data" / "last_projects.json"
 _REAL_PROJECTS_FILE = PROJECTS_HISTORY_FILE
 
 CHECK_INTERVAL = 2.5
 MIN_WORK_ANNOUNCE_SECONDS = 12.0   # short <12s quick Q&A turns don't trigger proactive chatter
 QUIET_SETTLE_SECONDS = 5.0         # 5s of 0 tool-children & <1.5% CPU confirms the turn truly finished
+WORK_CONFIRM_POLLS = 2             # require 2 consecutive active polls before heuristic idle -> working transition
+IDLE_REANNOUNCE_COOLDOWN = 300.0   # suppress repeat heuristic 'done' chatter on untouched terminals with 0 new file edits
 LONG_BUILD_MIN_SECONDS = 35.0      # non-agent builds (cargo, npm build, pytest, yay...) announced after >=35s
 ANNOUNCE_COOLDOWN = 20.0
 
@@ -104,6 +106,10 @@ ACTIVE_TOOL_NAMES = frozenset({
     "bash", "sh", "zsh", "fish", "python", "python3", "pytest", "npm", "pnpm", "yarn", "bun", "cargo", "rustc",
     "go", "make", "cmake", "ninja", "gcc", "clang", "git", "rg", "grep", "find", "curl", "docker", "kubectl",
 })
+BUILD_TOOL_NAMES = frozenset({
+    "pytest", "npm", "pnpm", "yarn", "bun", "cargo", "rustc", "go", "make", "cmake", "ninja",
+    "gcc", "clang", "docker", "kubectl",
+})
 LONG_BUILD_CMDS = {
     "cargo": "Cargo build", "pytest": "Pytest", "npm": "NPM", "pnpm": "PNPM", "yarn": "Yarn", "bun": "Bun",
     "gradle": "Gradle", "mvn": "Maven", "docker": "Docker", "yay": "Update AUR", "paru": "Update AUR",
@@ -115,7 +121,8 @@ _sessions: dict[str, dict] = {}      # key (str pid or ext:slug:proj) -> session
 _builds: dict[int, dict] = {}        # pid -> long-running build dict
 _build_last_announced: dict[tuple[str, str], float] = {}   # (label, project.lower()) -> last announce ts
 LONG_BUILD_COOLDOWN_SECONDS = 90.0   # suppress repetitive child-build announcements for the same (label, project)
-_cpu_prev: dict[int, tuple[float, float]] = {}   # pid -> (cpu_time_sum, wall_ts)
+_cpu_prev: dict[int, tuple[float, float]] = {}        # pid -> (cpu_time_sum, wall_ts)
+_child_cpu_prev: dict[int, tuple[float, float]] = {}  # child pid -> (cpu_time, wall_ts)
 _done_hooks: list = []               # fn(session_dict) called whenever an agent finishes a task
 _started = False
 _last_announce_at = 0.0
@@ -151,39 +158,36 @@ def _quiet_voice_blocked() -> bool:
 
 
 def _match_agent_spec(name: str, cmdline: list[str]) -> tuple[str, str] | None:
-    exe = (name or "").strip()
-    args = [a for a in (cmdline or []) if a]
-    joined = " ".join(args)
-    if not exe and not args:
-        return None
-    # Ignore transient --version / --help checks, inline -c shell/python one-liners, or Digidaw's own helper script
-    if re.search(r"(?:^|\s)(?:--version|-v|--help|-h)\b|digidaw_agent_event\.py", joined):
-        return None
-    exe_base = Path(exe).name.lower() if exe else ""
+    # Most processes aren't agents. Avoid constructing Paths and scanning long command
+    # lines (e.g. browser subprocesses) until the executable or argv[0] can match.
+    exe_base = os.path.basename((name or "").strip().rstrip("/")).lower()
     if any(b in exe_base for b in ("chrome", "firefox", "brave", "chromium")):
         return None
-    if exe_base in AGENT_BINARIES:
-        return AGENT_BINARIES[exe_base]
-    if not args:
+    direct = AGENT_BINARIES.get(exe_base)
+    if not direct and not cmdline:
         return None
-    arg0_base = Path(args[0]).name.lower()
-    if arg0_base in ("bash", "sh", "zsh", "fish", "dash", "ksh", "rg", "grep", "pgrep", "pkill"):
+    argv0 = cmdline[0] if cmdline and cmdline[0] else next(filter(None, cmdline or ()), "")
+    arg0_base = os.path.basename(argv0.rstrip("/")).lower()
+    direct = direct or AGENT_BINARIES.get(arg0_base)
+    if not direct and arg0_base not in SCRIPT_LAUNCHERS and not re.fullmatch(r"python3\.\d+", arg0_base):
         return None
-    if arg0_base in AGENT_BINARIES:
-        return AGENT_BINARIES[arg0_base]
-    # Interpreter / package-runner wrapper (e.g. `node .../claude-code/cli.js`, `python3 ~/.local/bin/aider`, `npx @google/gemini-cli`)
-    if arg0_base in SCRIPT_LAUNCHERS or re.match(r"^python3\.\d+$", arg0_base):
-        if "-c" in args[1:3] or "-m" in args[1:2] and len(args) > 2 and args[2] in ("pytest", "unittest", "pip", "uv"):
-            return None
-        script_tok = next((t for t in args[1:5] if not t.startswith("-")), "")
-        if not script_tok:
-            return None
-        stem = re.sub(r"\.(?:js|mjs|cjs|py|sh)$", "", Path(script_tok).name.lower())
-        if stem in AGENT_BINARIES:
-            return AGENT_BINARIES[stem]
-        for slug, brand, pat in SCRIPT_PACKAGE_SPECS:
-            if pat.search(script_tok):
-                return slug, brand
+    args = [a for a in (cmdline or []) if a]
+    if re.search(r"(?:^|\s)(?:--version|-v|--help|-h)\b|digidaw_agent_event\.py", " ".join(args)):
+        return None
+    if direct:
+        return direct
+    # Interpreter / package-runner wrapper (node, python3, npx, etc.).
+    if "-c" in args[1:3] or "-m" in args[1:2] and len(args) > 2 and args[2] in ("pytest", "unittest", "pip", "uv"):
+        return None
+    script_tok = next((t for t in args[1:5] if not t.startswith("-")), "")
+    if not script_tok:
+        return None
+    stem = re.sub(r"\.(?:js|mjs|cjs|py|sh)$", "", Path(script_tok).name.lower())
+    if stem in AGENT_BINARIES:
+        return AGENT_BINARIES[stem]
+    for slug, brand, pat in SCRIPT_PACKAGE_SPECS:
+        if pat.search(script_tok):
+            return slug, brand
     return None
 
 
@@ -312,6 +316,50 @@ def _where_phrase(proj: str, ws: str = "") -> str:
     return " di terminal"
 
 
+def _git_dirty_snapshot(folder: str) -> dict[str, tuple[str, int, int]]:
+    """Snapshot dirty files in `folder` mapped to `(porcelain_xy, mtime_ns, size)` so per-turn announcements
+    only count files actually touched during that turn instead of stale pre-existing uncommitted files."""
+    if not folder or not os.path.isdir(folder) or not shutil.which("git"):
+        return {}
+    try:
+        st = subprocess.run(
+            ["git", "-C", folder, "status", "--porcelain", "-uno"],
+            capture_output=True, text=True, timeout=1.5,
+        )
+        if st.returncode != 0:
+            return {}
+        root = Path(folder)
+        snap: dict[str, tuple[str, int, int]] = {}
+        for line in st.stdout.splitlines():
+            if len(line) > 3:
+                xy = line[:2]
+                fname = line[3:].strip().strip('"')
+                if " -> " in fname:
+                    fname = fname.split(" -> ", 1)[1]
+                try:
+                    fst = (root / fname).stat()
+                    sig = (xy, int(fst.st_mtime_ns), int(fst.st_size))
+                except OSError:
+                    sig = (xy, 0, 0)
+                snap[fname] = sig
+        return snap
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+
+def turn_git_summary(folder: str, baseline: dict[str, tuple[str, int, int]] | None) -> dict:
+    """Return only the files modified/added/reverted relative to `baseline` captured when the turn began."""
+    if not folder or not os.path.isdir(folder) or not shutil.which("git"):
+        return {"changed": 0, "files": [], "stat": "", "snapshot": {}}
+    cur = _git_dirty_snapshot(folder)
+    if baseline is None:
+        files = list(cur.keys())
+    else:
+        files = [f for f, sig in cur.items() if baseline.get(f) != sig]
+        files.extend(f for f in baseline if f not in cur)
+    return {"changed": len(files), "files": files[:10], "stat": "", "snapshot": cur}
+
+
 def git_summary(folder: str) -> dict:
     """Read-only git status & diff summary for `folder`. Fast (<150 ms) and safe."""
     if not folder or not os.path.isdir(folder) or not shutil.which("git"):
@@ -339,17 +387,48 @@ def git_summary(folder: str) -> dict:
         return {"changed": 0, "files": [], "stat": ""}
 
 
+_TEMP_PROJECT_MARKERS = ("/tmp/", "/var/tmp/", "/.work/", "digidaw-diag", "digidaw-analisis")
+
+
+def _is_temp_project(path: str) -> bool:
+    raw = str(path or "").replace("\\", "/").lower()
+    if not raw:
+        return True
+    if raw.startswith(("/tmp/", "/var/tmp/")):
+        return True
+    if any(mark in raw for mark in _TEMP_PROJECT_MARKERS):
+        return True
+    return False
+
+
+def _clean_project_history(items: list) -> list[dict]:
+    if not isinstance(items, list):
+        return []
+    out = []
+    seen = set()
+    for x in items:
+        if not isinstance(x, dict):
+            continue
+        p = str(x.get("path") or "").strip()
+        if not p or p in seen or _is_temp_project(p):
+            continue
+        seen.add(p)
+        out.append(x)
+    return out
+
+
 def remember_project(folder: str, agent_brand: str = ""):
-    """Persist recently worked coding project directories so 'lanjutkan proyek terakhir' works across days."""
-    if not folder or _under_test() or folder == str(Path.home()):
+    """Persist recently worked coding project directories so 'lanjutkan proyek terakhir' works across days.
+    Ignores temporary diagnostic/work directories (`/tmp/*`, `.work/*`)."""
+    if not folder or _under_test() or folder == str(Path.home()) or _is_temp_project(folder):
         return
     try:
         name, root = _project_info(folder)
         target = root or folder
-        items = storage.load_json(PROJECTS_HISTORY_FILE, [])
-        if not isinstance(items, list):
-            items = []
-        items = [x for x in items if isinstance(x, dict) and x.get("path") != target]
+        if _is_temp_project(target) or name.lower() in ("project", "home", "terminal"):
+            return
+        items = _clean_project_history(storage.load_json(PROJECTS_HISTORY_FILE, []))
+        items = [x for x in items if x.get("path") != target]
         items.insert(0, {"name": name, "path": target, "agent": agent_brand, "at": round(time.time(), 1)})
         del items[15:]
         PROJECTS_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -359,7 +438,9 @@ def remember_project(folder: str, agent_brand: str = ""):
 
 
 def _tree_activity(proc: psutil.Process, now: float) -> tuple[bool, int]:
-    """Return (is_actively_working, active_tool_child_count) for an agent process tree."""
+    """Return (is_actively_working, active_tool_child_count) for an agent process tree.
+    Ignores persistent 0%-CPU subshells/MCP wrappers (>25s old with no CPU burn) so idle open terminals
+    never falsely oscillate between working and done."""
     total_cpu = 0.0
     tool_children = 0
     try:
@@ -369,15 +450,25 @@ def _tree_activity(proc: psutil.Process, now: float) -> tuple[bool, int]:
     except psutil.Error:
         return False, 0
 
+    if len(_child_cpu_prev) > 512:
+        _child_cpu_prev.clear()
+
     for ch in children:
         try:
             cname = (ch.name() or "").lower()
             cct = ch.cpu_times()
-            total_cpu += cct.user + cct.system
+            ch_cpu = cct.user + cct.system
+            total_cpu += ch_cpu
+            prev_c, prev_t = _child_cpu_prev.get(ch.pid, (ch_cpu, now))
+            _child_cpu_prev[ch.pid] = (ch_cpu, now)
+            ch_dt = max(0.2, now - prev_t)
+            ch_pct = ((ch_cpu - prev_c) / ch_dt) * 100.0 if now > prev_t else 0.0
             age = max(0.0, now - ch.create_time())
-            if cname in ACTIVE_TOOL_NAMES and age < 600:
+            if cname in BUILD_TOOL_NAMES and age < 600:
                 tool_children += 1
-            elif cname not in IDLE_DAEMON_NAMES and age < 45:
+            elif cname in ACTIVE_TOOL_NAMES and (age < 25 or (age < 600 and ch_pct >= 0.4)):
+                tool_children += 1
+            elif cname not in IDLE_DAEMON_NAMES and cname not in ACTIVE_TOOL_NAMES and age < 25:
                 tool_children += 1
         except psutil.Error:
             continue
@@ -453,15 +544,39 @@ def _focus_session(sess: dict) -> str:
     return f"Menampilkan terminal {sess['brand']}{proj_part}{ws_part}, {T}."
 
 
+def _mark_session_announced(key: str, ts: float):
+    if not key:
+        return
+    with _lock:
+        live = _sessions.get(key)
+        if live is not None:
+            live["last_announced_at"] = ts
+
+
 def _fire_done(sess: dict):
     global _last_announce_at
     info = dict(sess)
+    key = str(info.get("key") or "")
     cwd = info.get("cwd", "")
-    g = git_summary(cwd if not _is_generic_cwd(cwd) else "")
+    real_cwd = cwd if not _is_generic_cwd(cwd) else ""
+    if info.get("changed_files_override") is not None:
+        g = {
+            "changed": max(0, int(info["changed_files_override"])),
+            "files": list(info.get("files") or []),
+            "stat": str(info.get("git_stat") or ""),
+            "snapshot": _git_dirty_snapshot(real_cwd) if real_cwd else {},
+        }
+    else:
+        g = turn_git_summary(real_cwd, info.get("git_baseline"))
     info["changed_files"] = g["changed"]
     info["files"] = g["files"]
     info["git_stat"] = g["stat"]
     sess["changed_files"] = g["changed"]
+    with _lock:
+        live = _sessions.get(key)
+        if live is not None:
+            live["changed_files"] = g["changed"]
+            live["git_baseline"] = g["snapshot"]
     _publish()
 
     for fn in list(_done_hooks):
@@ -474,6 +589,11 @@ def _fire_done(sess: dict):
     if worked < MIN_WORK_ANNOUNCE_SECONDS and not info.get("external"):
         return
     now = time.time()
+    last_ann = float(info.get("last_announced_at") or 0.0)
+    user_ts = float(info.get("user_interacted_at") or 0.0)
+    if (not info.get("external") and g["changed"] == 0 and last_ann > 0.0
+            and (now - last_ann) < IDLE_REANNOUNCE_COOLDOWN and user_ts <= last_ann):
+        return
     if now - _last_announce_at < ANNOUNCE_COOLDOWN:
         return
 
@@ -494,6 +614,7 @@ def _fire_done(sess: dict):
     if away:
         if not _quiet_voice_blocked():
             _last_announce_at = now
+            _mark_session_announced(key, now)
             events.emit(
                 "alert",
                 text=f"{brand}{where} sudah selesai mengerjakan tugasnya{chg}{summary_tail}.",
@@ -532,6 +653,7 @@ def _fire_done(sess: dict):
         return
 
     _last_announce_at = now
+    _mark_session_announced(key, now)
     if info.get("hwnd"):
         import persona
         import safety
@@ -545,6 +667,7 @@ def _fire_done(sess: dict):
             target_desc,
             lambda target=dict(info): _focus_session(target),
             always=True,
+            proactive_offer=True,
             asking=asking,
             on_cancel=decline,
         )
@@ -578,12 +701,17 @@ def scan_once(now: float | None = None):
     changed_ui = False
 
     raw_candidates: list[tuple[int, psutil.Process, str, str]] = []
+    builds = []
     for proc in psutil.process_iter(["pid", "name", "cmdline"]):
         info = proc.info or {}
         pid = int(info.get("pid") or 0)
         if pid <= 1 or pid == own_pid:
             continue
-        spec = _match_agent_spec(info.get("name") or "", info.get("cmdline") or [])
+        name = info.get("name") or ""
+        if term_by_pid and name.lower() in LONG_BUILD_CMDS:
+            # Keep this snapshot: psutil can replace proc.info in another thread.
+            builds.append((proc, info))
+        spec = _match_agent_spec(name, info.get("cmdline") or [])
         if spec:
             raw_candidates.append((pid, proc, spec[0], spec[1]))
 
@@ -609,18 +737,26 @@ def scan_once(now: float | None = None):
         with _lock:
             sess = _sessions.get(key)
             if sess is None:
+                eff_cwd = proj_root or cwd
+                real_cwd = eff_cwd if not _is_generic_cwd(eff_cwd) else ""
+                start_working = bool(working and tool_kids > 0)
                 sess = {
                     "key": key, "pid": pid, "slug": slug, "brand": brand,
-                    "project": proj_name, "cwd": proj_root or cwd,
+                    "project": proj_name, "cwd": eff_cwd,
                     "hwnd": hwnd, "workspace": str((term or {}).get("workspace", "")),
-                    "state": "working" if working else "idle",
-                    "started_at": now, "work_started": now if working else 0.0,
+                    "state": "working" if start_working else "idle",
+                    "started_at": now, "work_started": now if start_working else 0.0,
+                    "active_streak": 1 if working else 0,
+                    "first_active_at": now if working else 0.0,
                     "idle_since": 0.0, "last_done_at": 0.0, "last_duration": 0.0,
+                    "last_announced_at": 0.0,
+                    "user_interacted_at": now if _user_looking_at_terminal(hwnd) else 0.0,
+                    "git_baseline": _git_dirty_snapshot(real_cwd),
                     "changed_files": 0, "tool_children": tool_kids, "summary": "",
                 }
                 _sessions[key] = sess
-                if (proj_root or cwd) and not _is_generic_cwd(proj_root or cwd):
-                    remember_project(proj_root or cwd, brand)
+                if real_cwd:
+                    remember_project(eff_cwd, brand)
                 changed_ui = True
                 continue
 
@@ -630,24 +766,36 @@ def scan_once(now: float | None = None):
             # Keep a previously discovered real project directory if `proc.cwd()` falls back to `~` when child tools exit
             if cwd and (not _is_generic_cwd(cwd) or _is_generic_cwd(sess.get("cwd", ""))):
                 sess["project"], sess["cwd"] = proj_name, proj_root or cwd
+            if _user_looking_at_terminal(sess.get("hwnd", "")):
+                sess["user_interacted_at"] = now
 
             if working:
                 sess["idle_since"] = 0.0
                 if sess["state"] != "working":
-                    sess["state"] = "working"
-                    sess["work_started"] = now
-                    remember_project(sess["cwd"], brand)
-                    changed_ui = True
-            elif sess["state"] == "working":
-                if not sess["idle_since"]:
-                    sess["idle_since"] = now
-                elif now - sess["idle_since"] >= QUIET_SETTLE_SECONDS:
-                    sess["state"] = "done"
-                    sess["last_done_at"] = now
-                    sess["last_duration"] = max(0.0, sess["idle_since"] - (sess["work_started"] or sess["started_at"]))
-                    sess["idle_since"] = 0.0
-                    changed_ui = True
-                    threading.Thread(target=_fire_done, args=(dict(sess),), daemon=True, name="agent-done").start()
+                    streak = int(sess.get("active_streak") or 0) + 1
+                    sess["active_streak"] = streak
+                    if streak == 1:
+                        sess["first_active_at"] = now
+                    if streak >= WORK_CONFIRM_POLLS or tool_kids >= 2:
+                        sess["state"] = "working"
+                        sess["work_started"] = float(sess.get("first_active_at") or now)
+                        real_cwd = sess["cwd"] if not _is_generic_cwd(sess.get("cwd", "")) else ""
+                        sess["git_baseline"] = _git_dirty_snapshot(real_cwd)
+                        remember_project(sess["cwd"], brand)
+                        changed_ui = True
+            else:
+                sess["active_streak"] = 0
+                sess["first_active_at"] = 0.0
+                if sess["state"] == "working":
+                    if not sess["idle_since"]:
+                        sess["idle_since"] = now
+                    elif now - sess["idle_since"] >= QUIET_SETTLE_SECONDS:
+                        sess["state"] = "done"
+                        sess["last_done_at"] = now
+                        sess["last_duration"] = max(0.0, sess["idle_since"] - (sess["work_started"] or sess["started_at"]))
+                        sess["idle_since"] = 0.0
+                        changed_ui = True
+                        threading.Thread(target=_fire_done, args=(dict(sess),), daemon=True, name="agent-done").start()
 
     # Clean up exited processes (if one exited right after working >= MIN_WORK_ANNOUNCE_SECONDS, report done!)
     with _lock:
@@ -668,12 +816,12 @@ def scan_once(now: float | None = None):
             _sessions.pop(k, None)
             changed_ui = True
 
-    _scan_long_builds(now, term_by_pid)
+    _scan_long_builds(now, term_by_pid, builds)
     if changed_ui:
         _publish()
 
 
-def _scan_long_builds(now: float, term_by_pid: dict[int, dict]):
+def _scan_long_builds(now: float, term_by_pid: dict[int, dict], builds=None):
     """Detect long-running (>35s) non-agent terminal commands (cargo/npm/pytest/yay/docker) finishing on background workspaces."""
     if not term_by_pid:
         return
@@ -682,8 +830,9 @@ def _scan_long_builds(now: float, term_by_pid: dict[int, dict]):
     # First pass: gather candidate build processes and their ancestors so recursive child builds
     # (e.g. make/ninja spawned under yay/paru/make) are never tracked or announced separately.
     candidates: dict[int, tuple[object, str, dict, set[int], str, float]] = {}
-    for proc in psutil.process_iter(["pid", "name", "create_time"]):
-        info = proc.info or {}
+    if builds is None:
+        builds = ((p, p.info or {}) for p in psutil.process_iter(["pid", "name", "create_time"]))
+    for proc, info in builds:
         pid = int(info.get("pid") or 0)
         pname = (info.get("name") or "").lower()
         if pname not in LONG_BUILD_CMDS or pid in agent_pids:
@@ -699,7 +848,11 @@ def _scan_long_builds(now: float, term_by_pid: dict[int, dict]):
         except psutil.Error:
             anc_pids = set()
             cwd = ""
-        candidates[pid] = (proc, pname, term, anc_pids, cwd, float(info.get("create_time") or now))
+        try:
+            started = info.get("create_time") or proc.create_time()
+        except psutil.Error:
+            continue
+        candidates[pid] = (proc, pname, term, anc_pids, cwd, float(started or now))
 
     all_build_pids = set(candidates) | set(_builds)
     seen_builds: set[int] = set()
@@ -781,6 +934,11 @@ def _deliver_to_terminal(sess: dict, text: str = "", *, press_enter: bool = True
         ld.send_keys(["enter"], address=hwnd)
     if text and old_clip:
         threading.Timer(1.0, lambda: ld.clipboard_set(old_clip)).start()
+    if sess.get("key"):
+        with _lock:
+            live = _sessions.get(str(sess["key"]))
+            if live is not None:
+                live["user_interacted_at"] = time.time()
     return True
 
 
@@ -851,6 +1009,7 @@ def _fire_waiting(sess: dict):
             target_desc,
             lambda s=dict(info), ap=approve_payload: _apply_agent_decision("approve", s, message=ap),
             always=True,
+            proactive_offer=True,
             asking=asking,
             on_cancel=lambda s=dict(info): _apply_agent_decision("reject", s),
         )
@@ -969,10 +1128,16 @@ def on_external_event(data: dict) -> dict:
         if cwd:
             sess["cwd"] = cwd
             remember_project(cwd, brand)
+        real_cwd = sess.get("cwd", "") if not _is_generic_cwd(sess.get("cwd", "")) else ""
+        if data.get("changed_files") is not None:
+            sess["changed_files_override"] = int(data["changed_files"])
         if status in ("working", "start", "running"):
             sess["state"] = "working"
             sess["pending_prompt"] = ""
             sess["work_started"] = now
+            sess["user_interacted_at"] = now
+            sess.pop("changed_files_override", None)
+            sess["git_baseline"] = _git_dirty_snapshot(real_cwd)
             _sessions[key] = sess
             _publish()
             return {"ok": True, "state": "working"}
@@ -1167,19 +1332,80 @@ def send_to_agent(instruction: str, agent: str = "", press_enter: bool = False) 
     return _deliver(False) + " Silakan cek lalu tekan Enter, atau bilang kirim dan tekan enter."
 
 
+def _discover_projects() -> list[dict]:
+    """Return clean recent coding projects from history merged with git repos inside ~/Project (excluding /tmp & .work)."""
+    hist = _clean_project_history(storage.load_json(PROJECTS_HISTORY_FILE, []))
+    seen_paths = {str(Path(x["path"]).resolve()) for x in hist if x.get("path") and os.path.isdir(x["path"])}
+    merged = [x for x in hist if x.get("path") and os.path.isdir(x["path"])]
+    proj_root = Path.home() / "Project"
+    if proj_root.is_dir():
+        try:
+            for child in sorted(proj_root.iterdir()):
+                if not child.is_dir() or child.name.startswith(".") or _is_temp_project(str(child)):
+                    continue
+                resolved = str(child.resolve())
+                if resolved in seen_paths:
+                    continue
+                if (child / ".git").exists() or (child / "main.py").exists() or (child / "package.json").exists():
+                    seen_paths.add(resolved)
+                    merged.append({"name": child.name, "path": str(child), "agent": "", "at": 0.0})
+        except OSError:
+            pass
+    return merged
+
+
+def list_coding_projects() -> str:
+    """List known coding projects with live git change counts ('daftar proyek', 'proyek apa saja')."""
+    items = _discover_projects()
+    if not items:
+        return f"Belum ada proyek koding yang tercatat, {T}."
+    parts = []
+    for p in items[:6]:
+        g = git_summary(p["path"])
+        tag = f" ({g['changed']} ubah)" if g["changed"] else ""
+        parts.append(f"{p['name']}{tag}")
+    more = f", dan {len(items) - 6} lainnya" if len(items) > 6 else ""
+    return f"Proyek Anda: {', '.join(parts)}{more}, {T}."
+
+
+def project_status(name: str = "") -> str:
+    """Summarize git status for a named coding project ('status proyek digidaw', 'cek proyek hyprland')."""
+    items = _discover_projects()
+    if not items:
+        return f"Belum ada proyek koding yang tercatat, {T}."
+    wanted = (name or "").strip().lower()
+    chosen = next((x for x in items if wanted and wanted in x.get("name", "").lower()), None) if wanted else items[0]
+    if not chosen:
+        return f"Proyek '{name}' tidak ditemukan, {T}. Yang tersedia: {', '.join(x['name'] for x in items[:5])}."
+    g = git_summary(chosen["path"])
+    if not g["changed"]:
+        return f"Proyek {chosen['name']} bersih tanpa perubahan belum di-commit, {T}."
+    names = ", ".join(Path(f).name for f in g["files"][:4])
+    more = f", dan {g['changed'] - 4} lainnya" if g["changed"] > 4 else ""
+    return f"Di proyek {chosen['name']} ada {g['changed']} file berubah: {names}{more}, {T}."
+
+
 def open_last_coding_project(name: str = "") -> str:
-    """Open a terminal in the most recently worked coding project ('lanjutkan proyek terakhir', 'buka proyek koding terakhir')."""
-    items = storage.load_json(PROJECTS_HISTORY_FILE, [])
-    if not isinstance(items, list) or not items:
+    """Open a terminal in the requested or most recently worked coding project ('lanjutkan proyek terakhir', 'buka proyek digidaw')."""
+    items = _discover_projects()
+    if not items:
         return f"Belum ada riwayat proyek koding yang tercatat, {T}."
     wanted = (name or "").strip().lower()
-    chosen = next((x for x in items if wanted and wanted in x.get("name", "").lower()), items[0])
+    if wanted:
+        chosen = next((x for x in items if wanted == x.get("name", "").lower()), None) \
+            or next((x for x in items if wanted in x.get("name", "").lower()), None)
+        if not chosen:
+            return f"Proyek '{name}' tidak ditemukan, {T}. Yang ada: {', '.join(x['name'] for x in items[:5])}."
+    else:
+        chosen = items[0]
     path = chosen.get("path", "")
     if not path or not os.path.isdir(path):
         return f"Folder proyek {chosen.get('name', '')} sudah tidak ditemukan, {T}."
     import pc_control
     pc_control.open_terminal_in(path)
-    return f"Membuka terminal di proyek {chosen['name']}, {T}."
+    g = git_summary(path)
+    chg = f" ({g['changed']} file belum di-commit)" if g["changed"] else ""
+    return f"Membuka terminal di proyek {chosen['name']}{chg}, {T}."
 
 
 def _loop():
@@ -1202,4 +1428,4 @@ def start(announce=None):
     scheduler.every("agent-monitor", CHECK_INTERVAL, scan_once, initial_delay=CHECK_INTERVAL)
 
 
-AI_TOOLS = [agent_status, focus_agent, agent_changes, send_to_agent, respond_to_agent, open_last_coding_project]
+AI_TOOLS = [agent_status, focus_agent, agent_changes, send_to_agent, respond_to_agent, open_last_coding_project, list_coding_projects, project_status]

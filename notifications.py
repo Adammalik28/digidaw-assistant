@@ -153,7 +153,7 @@ def is_call(item: dict) -> bool:
     return call_info(item) is not None
 
 ANNOUNCE = None                 # set by main (core.announce): new messages are said out loud
-GATHER_SECONDS = 4              # messages arriving together are announced together
+GATHER_SECONDS = 8              # burst messages arriving within 8 s are grouped into one announcement
 PERSON_GAP = 5 * 60             # the same chat is announced again only after this long...
 GROUP_GAP = 15 * 60             # ...a group even less often
 PRIORITY_GAP = 90               # priority contacts (config.PRIORITY_CONTACTS) have a shorter repeat cooldown
@@ -278,6 +278,7 @@ def _maybe_offer_focus_dnd(now: float):
             "mengaktifkan mode Jangan Ganggu",
             lambda: pc_control.do_not_disturb(on=True),
             always=True,
+            proactive_offer=True,
             asking=asking,
             on_cancel=lambda: f"Baik, {T}.",
         )
@@ -1023,11 +1024,15 @@ def worth_telling(items: list[dict], front: dict | None = None, now: float | Non
     (or from a priority contact or a call), and not from the chat app the user is looking at (front = the window in front)."""
     now = time.time() if now is None else now
     shown = " ".join(str((front or {}).get(k, "")) for k in ("class", "process", "title")).lower()
+    from digidaw import workflow
+    focus = workflow.focused(front)
     chosen = []
     for item in items:
         cinfo = call_info(item)
         who, group = _chat(item)
         prio = is_priority(item)
+        if focus and not prio and cinfo is None:
+            continue
         if item["read"] or (group and cinfo is None and config.ANNOUNCE_MESSAGES != "all" and not prio):
             continue
         if cinfo is not None:

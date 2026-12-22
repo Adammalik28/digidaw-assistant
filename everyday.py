@@ -112,22 +112,30 @@ NOT_TO_CLOSE = {"Digidaw", "Otak lokal Digidaw", "Hyprland", "Terminal", "system
 
 def _usage(seconds: float = 0.8) -> list[dict]:
     """Each app with its CPU (share of the whole machine) and memory, the heaviest first."""
-    processes = list(psutil.process_iter(["name", "cmdline"]))
-    for process in processes:
+    # Snapshot name & cmdline BEFORE sleeping: psutil.process_iter shares Process objects in a global
+    # cache (_pmap), so another thread calling process_iter(["name", "memory_info"]) during sleep()
+    # overwrites process.info and removes "cmdline" (causing KeyError: 'cmdline').
+    snapshots: list[tuple[psutil.Process, str, list[str]]] = []
+    for process in psutil.process_iter(["name", "cmdline"]):
         try:
+            info = getattr(process, "info", None) or {}
+            p_name = str(info.get("name") or "")
+            p_cmd = list(info.get("cmdline") or [])
             process.cpu_percent(None)
-        except psutil.Error:
-            pass
+            snapshots.append((process, p_name, p_cmd))
+        except (psutil.Error, KeyError, TypeError):
+            continue
     time.sleep(seconds)
     cores = psutil.cpu_count() or 1
     apps: dict[str, dict] = {}
-    for process in processes:
+    for process, p_name, p_cmd in snapshots:
         try:
-            if process.pid == os.getpid() or "main.py" in " ".join(process.info["cmdline"] or []) and "digidaw" in " ".join(process.info["cmdline"] or []):
+            cmd_joined = " ".join(p_cmd)
+            if process.pid == os.getpid() or ("main.py" in cmd_joined and "digidaw" in cmd_joined):
                 name = "Digidaw"
             else:
-                raw = (process.info["name"] or "").lower()
-                name = _APP_OF_PROCESS.get(raw) or _APP_OF_PROCESS.get(raw[:15]) or process.info["name"] or ""
+                raw = p_name.lower()
+                name = _APP_OF_PROCESS.get(raw) or _APP_OF_PROCESS.get(raw[:15]) or p_name or ""
             if process.memory_info().rss < 20 * 1024 ** 2 or not name or process.username() == "root":
                 continue
             try:
@@ -137,7 +145,7 @@ def _usage(seconds: float = 0.8) -> list[dict]:
             app = apps.setdefault(name, {"name": name, "cpu": 0.0, "ram": 0})
             app["cpu"] += process.cpu_percent(None) / cores
             app["ram"] += memory
-        except psutil.Error:
+        except (psutil.Error, KeyError):
             continue
     return sorted(apps.values(), key=lambda a: a["ram"] / psutil.virtual_memory().total * 100 + a["cpu"] * 2, reverse=True)
 

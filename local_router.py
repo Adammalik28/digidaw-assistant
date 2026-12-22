@@ -66,8 +66,11 @@ CATALOG = {
     "get_time": "jam sekarang", "get_date": "hari dan tanggal hari ini, besok, lusa, kemarin, atau hari pada tanggal tertentu",
     "add_event": "catat acara atau janji pada tanggal tertentu", "list_events": "bacakan daftar acara / jadwal pada waktu tertentu",
     "list_classes": "jadwal kuliah: hari ini, besok, atau per hari",
+    "activate_class_mode": "aktifkan mode kuliah: jeda media, aktifkan Jangan Ganggu, atur layar, dan bacakan jadwal kuliah serta deadline",
     "delete_event": "hapus acara dari agenda", "open_agenda_page": "buka jendela / halaman / daftar agenda atau jadwal", "test_alarm": "coba bunyikan alarm",
-    "sound_settings": "ganti suara alarm", "get_weather": "cuaca sekarang", "get_forecast": "perkiraan cuaca, hujan, besok",
+    "sound_settings": "buka pengaturan alarm atau ganti suara alarm",
+    "set_alarm_full_volume": "atur apakah volume alarm selalu 100% penuh atau mengikuti volume laptop aktif",
+    "get_weather": "cuaca sekarang", "get_forecast": "perkiraan cuaca, hujan, besok",
     "get_system_status": "seluruh status sekaligus: CPU, RAM, disk, baterai (hanya kalau diminta semuanya)", "get_temperature": "suhu laptop, CPU, GPU, atau SSD",
     "get_ram": "berapa RAM yang terpakai", "get_cpu": "berapa beban CPU", "get_gpu": "pemakaian GPU atau RTX dan VRAM",
     "get_network_info": "wifi yang dipakai, IP, jaringan", "open_folder": "buka folder", "open_file": "buka file",
@@ -79,7 +82,9 @@ CATALOG = {
     "arriving": "user bilang sudah pulang / kembali ke rumah",
     "sleep_pc": "tidurkan laptop", "run_command": "jalankan perintah terminal yang disebut user", "run_as_root": "jalankan perintah yang butuh sudo atau root", "coin_price": "harga kripto", "gold_price": "harga emas", "exchange_rate": "kurs mata uang asing ke rupiah",
     "world_time": "jam di kota atau negara lain", "apps_open": "apakah aplikasi tertentu masih berjalan", "get_battery": "sisa baterai saja",
-    "clean_temp_files": "bersihkan file sementara / sampah", "empty_recycle_bin": "kosongkan tempat sampah",
+    "clean_temp_files": "bersihkan file sementara (/tmp)", "empty_recycle_bin": "kosongkan tempat sampah",
+    "system_cleanup": "bersihkan penyimpanan lengkap: file temp, tempat sampah, thumbnail, cache browser/aplikasi/dev, bekas update AUR (yay/paru), cache Pacman, dan log sistem",
+    "storage_cleanup_status": "cek ukuran sampah penyimpanan dan cache yang bisa dibersihkan tanpa menghapus apa pun",
     "read_notifications": "baca pesan / notifikasi masuk", "reply_message": "balas / kirim pesan WhatsApp atau WhatsApp bisnis", "compose": "mulai susun pesan balasan WhatsApp",
     "debug_screen": "analisis dan bantu perbaiki error di layar atau terminal", "analyze_screen": "lihat dan jelaskan apa yang ada di layar",
     "watch_for": "kabari user kalau sesuatu terjadi nanti", "list_watches": "apa yang sedang dipantau",
@@ -106,6 +111,7 @@ CATALOG = {
     "stop_task": "hentikan tugas di layar yang sedang berjalan", "resume_task": "lanjutkan tugas di layar yang menunggu",
     "app_volume": "atur atau cek volume suara satu aplikasi tertentu (misal discord, spotify, firefox)",
     "mic_control": "bisukan, nyalakan, atau atur volume mikrofon sistem",
+    "set_silent_mode": "aktifkan atau matikan mode tanpa suara (Digidaw tetap mengeksekusi perintah langsung tanpa berbicara dan tanpa meminta konfirmasi)",
     "clipboard_history": "lihat riwayat teks yang disalin ke clipboard",
     "paste_previous": "tempel salinan sebelumnya dari riwayat clipboard",
     "copy_screen_text": "salin teks yang terlihat di layar ke clipboard (OCR)",
@@ -122,7 +128,9 @@ CATALOG = {
     "focus_agent": "pindah fokus ke jendela terminal tempat agen koding berjalan",
     "agent_changes": "ringkas file apa saja yang diubah oleh agen koding di proyek (git status)",
     "send_to_agent": "ketik / kirim instruksi ke terminal agen koding",
-    "open_last_coding_project": "buka terminal di folder proyek koding terakhir yang dikerjakan",
+    "open_last_coding_project": "buka terminal di folder proyek koding terakhir atau proyek tertentu",
+    "list_coding_projects": "sebutkan daftar proyek koding beserta jumlah file yang berubah",
+    "project_status": "cek status perubahan git untuk satu proyek koding tertentu",
     "add_automation": "buat aturan otomatis kalau kondisi terjadi maka jalankan aksi",
     "list_automations": "daftar aturan otomatis yang tersimpan",
     "toggle_automation": "aktifkan atau matikan aturan otomatis",
@@ -225,11 +233,14 @@ MUST_SAY = {
     "close_notes_window": r"(?:tutup|keluar|sembunyikan).*(?:catatan|note|notepad)",
     "delete_last_note": r"(?:hapus|buang|delete|hilangkan).*(?:catatan|note|notepad)|(?:catatan|note|notepad).*(?:hapus|buang|delete|hilangkan)",
     "pause_listening": r"mode (?:senyap|privasi|diam|jeda|hening)|(?:berhenti|stop|jangan) (?:mendengar|dengar)",
+    "set_silent_mode": r"tanpa suara|mode (?:bisu|mute|silent|eksekusi langsung|bersuara|suara)|suara digidaw|(?:bicara|berbicara|ngomong|bersuara)",
     "search_site": r"cari|carikan|search",
     "lamp_power": r"lampu|nyala|mati|hidup|padam", "lamp_brightness": _LAMP_WORDS + r"|\d", "lamp_color": _LAMP_WORDS, "lamp_scene": _LAMP_WORDS + r"|suasana|nuansa|santai|tidur|film|baca|kerja|pesta",
     "volume_up": r"volume|suara|keras|kencang|besar|naik", "volume_down": r"volume|suara|kecil|pelan|turun", "volume_mute": r"volume|suara|bisu|mute|senyap",
     "set_volume": r"volume|suara", "set_brightness": r"kecerahan|brightness|terang|redup|layar|keterangan|peran|tron", "power_mode": r"power|daya|hemat|performa|seimbang|gaming|game|batre|baterai",
-    "clean_temp_files": r"bersih|hapus|sampah|temp|cache|sementara", "system_cleanup": r"bersih|hapus|sampah|temp|cache|sementara",
+    "clean_temp_files": r"bersih|hapus|sampah|temp|cache|sementara",
+    "system_cleanup": r"bersih|hapus|kosong|sampah|temp|cache|sementara|penyimpanan|storage|disk|ssd|aur|yay|paru|pacman|journal|log",
+    "storage_cleanup_status": r"cek|audit|berapa|lihat|sampah|cache|penyimpanan|storage|disk|bersih",
     "empty_recycle_bin": r"sampah|recycle|trash|kosong", "delete_file": r"hapus|buang|delete", "delete_event": r"hapus|batal|buang|delete", "delete_protocol": r"hapus|buang|delete",
     "add_event": r"agenda|acara|jadwal|tanggal|tgl|besok|lusa|rapat|ujian|janji|kuliah|senin|selasa|rabu|kamis|jumat|sabtu|minggu",
     "shutdown_pc": r"matikan|shutdown|shut|daya", "restart_pc": r"restart|reboot|mulai ulang|nyalakan ulang|hidupkan ulang", "sleep_pc": r"tidur|sleep", "log_off": r"keluar|log ?out|log ?off",
@@ -260,6 +271,9 @@ MUST_SAY = {
     "agent_changes": r"agen|agent|antigravity|claude|codex|aider|diubah|perubahan|git",
     "send_to_agent": r"ketik|kirim|instruksi|antigravity|agy|claude|codex|aider|agen",
     "open_last_coding_project": r"proyek|project|ngoding|koding|coding",
+    "list_coding_projects": r"proyek|project|daftar|apa saja",
+    "project_status": r"proyek|project|status|cek|git",
+    "activate_class_mode": r"mode kuliah|kuliah|kelas",
     "add_automation": r"kalau|jika|bila|setiap|jadwalkan|aturan|otomasi",
     "list_automations": r"aturan|otomasi",
     "toggle_automation": r"aturan|otomasi",
@@ -553,6 +567,39 @@ FAST_NAME_RE = re.compile(
 FAST_BAD_NAMES = NOT_A_NAME | {
     "semua", "ini", "itu", "tab", "layar", "musik", "lagu", "agenda", "skrip", "script", "paksa", "baru", "otomatis",
 }
+
+
+# Only extract a literal target. Modifiers and references still need context.
+_LITERAL_TARGETS = {
+    "open_folder": ("name", r"(?:buka(?:kan)?|tampilkan|lihat) folder"),
+    "switch_tab": ("name", r"(?:pindah(?:kan)? ke|buka|pilih) tab"),
+    "play_youtube": ("query", r"(?:putar(?:kan)?|mainkan|setel|play)(?: di youtube)?"),
+    "play_spotify": ("query", r"(?:putar(?:kan)?|mainkan|setel|play) di spotify"),
+    "get_weather": ("city", r"(?:cek |bagaimana |gimana )?cuaca(?:nya)? di"),
+}
+_AMBIGUOUS = re.compile(
+    r"\b(?:dan|atau|terus|lalu|kemudian|sambil|setelah|jangan|kecuali|tanpa|itu|tadi|yang|ini|lagi|"
+    r"terakhir|sebelumnya|pertama|kedua|berikutnya|mix|acak|playlist|spotify|youtube|di|ke|dari|"
+    r"sekarang|hari|besok|kemarin|malam|siang|pagi|sore|jam|nanti|dong|ya|tolong)\b", re.I)
+
+
+def literal_args(fn, text: str) -> dict | None:
+    spec = _LITERAL_TARGETS.get(fn.__name__)
+    if not spec:
+        return None
+    slot, prefix = spec
+    match = re.fullmatch(rf"(?:tolong |coba )?{prefix} ([\w][\w -]{{1,64}}?)(?: dong| ya)?",
+                         text.strip(" .!?"), re.I)
+    if not match:
+        return None
+    value = match[1].strip()
+    if (_AMBIGUOUS.search(value) or value.lower() in FAST_BAD_NAMES or not any(c.isalpha() for c in value)
+            or len(value.split()) > (3 if slot == "city" else 7)):
+        return None
+    params = inspect.signature(fn).parameters
+    if slot not in params or not _makes_sense(fn.__name__, slot, value, text, params):
+        return None
+    return {slot: value}
 
 
 def _fast_fill_args(fn, text: str) -> dict | None:

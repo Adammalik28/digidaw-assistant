@@ -325,7 +325,7 @@ def test_weekly_schedule():
         # the same questions through what the commands really use, with no events at all
         assert "Besok kuliah Kalkulus" in agenda.handle("besok kuliah apa")
         said = agenda.handle("cek jadwal")
-        assert "Kalkulus" in said and "Tidak ada acara lain" in said and said.count("Tuan") == 1, said
+        assert "Kalkulus" in said and "Tidak ada acara lain" in said and said.count(config.USER_TITLE) == 1, said
         assert "Kalkulus" in agenda.list_events(1, start=1) and "Kalkulus" not in agenda.list_events(keyword="rapat")
         assert "Kalkulus" not in agenda.briefing_line()                                  # the morning summary: today's only
         snap = agenda.snapshot()

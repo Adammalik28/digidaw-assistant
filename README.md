@@ -22,7 +22,7 @@ dan mengingat kebiasaan Anda.
 - 📚 **Pencarian dokumen & catatan offline** (SQLite FTS5 + embedding Ollama lokal) lengkap dengan sitasi file/halaman.
 - 🤝 **Persetujuan agen koding lewat suara**: *"setujui Antigravity"*, *"jalankan test di Antigravity"*.
 
-Saat ini ada **309 skill** suara dan **56 suite uji** otomatis.
+Saat ini ada **309 skill** suara. Lihat bagian [Pengujian](#-pengujian) untuk menjalankan tes otomatis.
 
 ---
 
@@ -68,7 +68,7 @@ Jalankan lagi kapan saja untuk memperbarui.
 Buka **Digidaw** dari menu aplikasi, atau lewat terminal:
 - `./start_digidaw.sh` (tanpa terminal, log di `logs/digidaw.log`)
 - `./start_digidaw_console.sh` (log langsung di terminal)
-- `./start_digidaw_text.sh` (mode ketik, mikrofon mati)
+- `./start_digidaw_text.sh` (mode ketik, Digidaw tidak membuka mikrofon laptop untuk mendengarkan)
 - Atau via systemd user service: `systemctl --user start digidaw.service`
 - Atau lewat skrip kontrol di bawah (`~/myskrip/digidaw.sh`).
 
@@ -154,6 +154,7 @@ Tombol ⚙ di HUD (atau ucapkan *"Digidaw, buka setup cepat"* / *"atur API key"*
 | **Suara** | Mesin suara, suara Indonesia (Ardi/Gadis + suara multibahasa Florian, William, Brian, Emma, Ava) & Inggris, kecepatan bicara, "Sebentar, Sir." |
 | **Media** | Browser pemutar YouTube, skip iklan, pause musik lain, pengecilan musik saat Digidaw bicara |
 | **AI** | Gemini API key (disimpan di `.env`), prioritas model cepat/pintar |
+| **HUD di HP** | Kolom PIN kosong mempertahankan PIN lama. Pilih **Hapus** lalu **Simpan** untuk menghapusnya. Mengganti atau menghapus PIN mengeluarkan semua HP. |
 | **Keamanan & Sistem** | Konfirmasi aksi berbahaya, peringatan otomatis |
 | **Tentang & Daya** | Tes suara, buka folder log, restart, matikan |
 
@@ -168,17 +169,20 @@ Tombol ⚙ di HUD (atau ucapkan *"Digidaw, buka setup cepat"* / *"atur API key"*
   diputar, karena musiknya dikecilkan selama itu. Ucapkan *"terima kasih"* / *"sudah"* / *"cukup"* untuk menutup percakapan.
 - **Boleh berjeda**: *"Digidaw … putar lagu Coldplay"* tetap tertangkap. Kalau Anda hanya bilang "Digidaw",
   terdengar bunyi *ting* dan kalimat berikutnya (dalam 8 detik) langsung dianggap perintah.
-- **Mikrofon selalu aktif**: merekam terus tanpa jeda, dan otomatis "tuli" hanya selama Digidaw berbicara.
+- Dalam **mode suara**, Digidaw mendengarkan lewat mikrofon laptop. HUD menampilkan jika mikrofon dibisukan,
+  volumenya 0%, atau pengenalan suara beralih ke Whisper lokal. Jalankan dengan `--text` untuk memakai masukan teks saja.
 - **Deteksi suara WebRTC VAD**: mengenali pola suara manusia, jadi suara pelan tetap tertangkap, bising
   ruangan diabaikan, dan akhir kalimat terdeteksi ±0.5 detik setelah Anda berhenti bicara.
 - **Tanda respons**: bunyi *tik* begitu perintah dipahami; bila jawaban belum siap setelah sekitar 1 detik, atau suaranya belum
   terdengar setelah 2 detik, Digidaw bilang "Sebentar." dengan suaranya sendiri (dari cache).
-- **Satu suara**: semua jawaban memakai suara Ardi. Kalau server suara lambat, Digidaw menunggunya dan memintanya lagi lewat sambungan
-  baru, bukan berganti suara. Suara cadangan di laptop (suara wanita, Piper) hanya dipakai bila server suara tidak menjawab sama sekali
-  selama 7 detik, misalnya saat internet putus. Satu jawaban selalu satu suara: bila server suara hilang di tengah jawaban, Digidaw
-  bilang "Maaf, suaranya terputus" dengan suaranya sendiri (dari cache) dan berhenti; *"ulangi"* membacakan seluruh jawabannya lagi.
-- **Push-to-talk / menyela**: **Ctrl+Alt+D** dari aplikasi mana pun, atau tombol mikrofon di HUD.
-- **Ketik**: di kolom perintah HUD (tekan `/` untuk fokus, `Esc` untuk menyela).
+- **Suara jawaban** memakai Ardi secara bawaan. Jika koneksi terputus atau Edge gagal sebelum suara mulai,
+  Digidaw bisa memakai audio yang sudah tersimpan atau Piper lokal. Ucapkan *"ulangi"* untuk mendengarkan kembali jawaban terpotong.
+- **Ctrl+Alt+D** atau tombol mikrofon di HUD memulai sesi bicara dan bisa membuka mikrofon yang dibisukan.
+  Gestur kamera dan `Esc` tetap menghormati status bisu. Jika volume mikrofon 0%, ketik *"volume mikrofon 80 persen"* dulu.
+- **Ketik** di kolom perintah HUD (tekan `/` untuk fokus, `Esc` untuk menyela). Jika pengiriman gagal, teks tetap di kolom.
+- **Persentase** bisa diucapkan dengan kata. *"Atur volume ke tujuh puluh persen"* menetapkan 70%,
+  sedangkan *"turunkan volume sepuluh persen"* mengurangi volume 10 poin. Untuk nilai tanpa tujuan,
+  Digidaw memakai konteks perintah terakhir yang sesuai atau menanyakan apa yang perlu diatur.
 
 ### ⚡ Kecepatan Respons
 - **Bunyi *ting* tanpa menunggu Google**: pengenal suara di laptop (Whisper) sudah mendengar "Digidaw" ±0,1 detik
@@ -202,7 +206,7 @@ Tombol ⚙ di HUD (atau ucapkan *"Digidaw, buka setup cepat"* / *"atur API key"*
   (`aec.py`, Control Panel → Pendengaran). Digidaw menahan suaranya begitu mendengar suara orang di atas gema suaranya sendiri,
   lalu membaca kata itu: kata henti atau namanya menghentikan ucapan, kata lain membuatnya melanjutkan dari titik tertahan, dan
   suara pendek yang tak terbaca dianggap *"stop"* kalau Whisper di laptop menemukan orang bicara di dalamnya (batuk, ketukan, dan gema suara Digidaw sendiri tidak). Mikrofon sehari-hari, suara Digidaw, dan suara aplikasi lain tidak diubah.
-  Hanya pada saat Digidaw bicara, dan hanya bila cukup keras, kalimat tanpa nama dikirim ke Google untuk dibaca.
+  Saat Digidaw bicara, ucapan yang cukup keras untuk menyela juga bisa dikirim ke Google tanpa menyebut nama.
   Batas: semakin keras speaker dibanding suara Anda, semakin keras Anda perlu bicara. Dengan speaker 90%, uji langsung (kata dari speaker kedua)
   menangkap semua kata mulai level mikrofon ±6000 dan separuh pada ±4000.
 - Ukuran tipikal (selesai bicara → jawaban siap): jalur cepat ±0.8 detik, via AI ±2–3.5 detik. Suara lalu mulai: kalimat yang sudah
@@ -374,11 +378,15 @@ Pilihan otak lokal hanya dijalankan kalau cocok dengan kalimatnya: kata yang sal
 
 ## 🔒 Mode Privat & Tanpa Internet
 
-- **Mode privat** (aktif secara default): setiap kalimat dikenali **di laptop** dulu (Whisper *tiny*, ±0,25 detik). Hanya kalimat
-  yang memanggil "Digidaw", atau yang diucapkan saat Digidaw memang sedang mendengarkan, yang dikirim ke Google agar
-  akurat. Obrolan orang di sekitar Anda **tidak pernah keluar dari laptop**.
-- **Tanpa internet**: perintah suara tetap jalan, dikenali di laptop dengan Whisper *base*. Contohnya jam, buka aplikasi,
-  volume, dan timer. Digidaw memberi tahu saat internet putus dan saat tersambung lagi.
+- **Mode privat** aktif secara bawaan. Saat siaga, Whisper dan pendeteksi nama pribadi memeriksa panggilan di laptop.
+  Jika pemeriksaan lokal gagal dan tidak ada panggilan yang terdeteksi, Digidaw tidak meneruskan audio itu ke Google.
+  Selama musik diputar, perintah singkat seperti *"pause"* dan *"next"* bisa dikenali secara lokal.
+- **Kapan audio bisa dikirim ke Google?** Saat panggilan terdeteksi, setelah tombol bicara ditekan, selama percakapan
+  lanjutan, atau ketika Anda menyela jawaban. Pendeteksi nama bisa keliru. Gunakan mode teks jika tidak ingin
+  Digidaw mendengarkan mikrofon laptop. Mode privat tetap memungkinkan layanan daring untuk menjawab perintah.
+- **Tanpa internet**, Whisper *base* bisa mengenali perintah dasar jika model tersedia dan `OFFLINE_STT` aktif.
+  Jika model belum tersedia, perintah ketik tetap bisa dipakai. Periksa angka yang muncul di HUD karena hasil
+  transkripsi lokal bisa keliru.
 - Model tersimpan di `models/` (±220 MB) dan diunduh otomatis bila belum ada. Atur di Control Panel → Pendengaran.
 
 ## 🌅 Ringkasan Pagi & Perintah Setengah
@@ -443,6 +451,7 @@ Atur semuanya di **Control Panel → Asisten Proaktif** (dan **Rumah** untuk lam
 - **Buka HUD dengan suara**: *"Digidaw, buka HUD"* / *"tampilkan dashboard"* membuka atau memunculkan jendela HUD, berguna
   saat Digidaw berjalan otomatis sejak login. *"Digidaw, sembunyikan HUD"* meminimalkannya, dan Digidaw
   tetap mendengarkan.
+- **Mode Tanpa Suara (Eksekusi Langsung)**: *"Digidaw, mode tanpa suara"* / *"mode bisu"* / *"mode eksekusi langsung"* — Digidaw tetap mendengar dan menjalankan semua perintah, tetapi **tidak berbicara (TTS senyap)** dan **langsung mengeksekusi perintah yang biasanya meminta persetujuan** tanpa bertanya *"ya/tidak"* (tawaran proaktif latar belakang tetap tidak dijalankan otomatis). Kembalikan dengan *"Digidaw, matikan mode tanpa suara"* / *"mode bersuara"*, tombol speaker di HUD, atau Control Panel → Keamanan & Sistem.
 - **Jeda pendengaran** (misalnya saat ngobrol dengan teman): *"Digidaw, istirahat dulu"*, *"Digidaw, jangan dengarkan
   dulu"*, *"Digidaw, mode senyap"*, atau dengan durasi: *"… selama 30 menit"*. Bisa juga lewat tombol ⏸ di HUD.
   Selama dijeda, obrolan diabaikan dan tidak dicatat. Kalimat panjang bahkan tidak dikirim ke Google.
@@ -584,6 +593,11 @@ berurutan; langkah web mengikuti browser yang Anda sebut.
 
 ## 🩺 Kalau Digidaw Lambat atau Tidak Merespons
 
+Periksa status mikrofon di HUD. Di **Control Panel → Pendengaran**, pemulihan volume otomatis aktif secara bawaan.
+Di luar panggilan yang terdeteksi, Digidaw bisa mengembalikan volume mikrofon 1–54% ke 80%. Volume 0%, mikrofon bisu,
+dan volume rendah yang diatur lewat Digidaw selama sesi berjalan tetap dipertahankan. Jika Anda biasa mengatur
+volume rendah dari pengaturan sistem, matikan opsi *Pulihkan volume mikrofon yang terlalu rendah*.
+
 Mikrofon laptop bisa menangkap dengung rendah terus-menerus, yang lalu terbaca sebagai ucapan tanpa henti. Suara di bawah 200 Hz sudah
 disaring (`STT_HIGHPASS_HZ`). Kalau masih sulit, nyalakan sementara *Catat obrolan yang diabaikan* di Control Panel → Pendengaran untuk
 melihat di `logs/digidaw.log` apa yang sebenarnya terdengar, lalu matikan lagi.
@@ -674,10 +688,11 @@ tangan tidak terlihat lebih dari 45 detik untuk menghemat baterai.
 | Buka manis → cubit manis + jempol | Klik tengah (`BTN_MIDDLE` — buka tautan di tab baru / tutup tab) |
 | Dua jari rapat | Scroll vertikal & horizontal + momentum inersia |
 | Peace (V) ditahan | Play/Pause, atau layar penuh slide pada profil presentasi |
+| Telapak terbuka, kelima jari direntangkan | Geser cepat ke kanan atau kiri untuk pindah satu workspace sesuai arah tangan di semua aplikasi. Beri jeda satu detik sebelum menggeser lagi. |
 | Tiga jari menggeser (4 arah) | Kiri/Kanan & Atas/Bawah sesuai profil aplikasi aktif (lihat bawah) |
 | Cubit 2 tangan bersamaan | *Pinch-to-Zoom* (`Ctrl+Scroll`) |
 | Shaka (jempol + kelingking) | Volume naik / turun |
-| Telapak terbuka (4–5 jari) / kepal | Jeda aman & *ratchet* (pindahkan tangan lalu lanjut tanpa lompatan kursor) · otomatis mengalah saat mouse/keyboard fisik dipakai |
+| Telapak terbuka diam / kepal | Jeda kursor. Kepalkan tangan untuk mengatur ulang posisi tanpa berpindah workspace. |
 
 **Profil per-aplikasi** (otomatis mengikuti jendela aktif Hyprland, atau paksa lewat *"profil gestur presentasi / media / browser / desktop / otomatis"*):
 
@@ -767,6 +782,11 @@ Harga emas adalah harga dunia per gram; emas Antam biasanya sedikit lebih mahal.
 
 ## 🖥️ HUD Holografik
 
+Buka **Kesehatan → Studio** untuk memeriksa waktu respons, profil mikrofon, aktivitas layanan,
+memori dan riwayat preferensi. Coba *“siapkan sesi belajar 25 menit”* atau *“rekam makro pagi”*.
+Fokus otomatis dan penyimpanan sesi otomatis tersedia di **Control Panel → Umum** dan awalnya mati.
+Lihat [panduan Studio, perintah, privasi dan pengujian](docs/studio.md).
+
 **Di PC**, tiga kolom yang tertata menurut kegunaannya. Kiri: **Hari ini** (cuaca, alarm & timer, agenda), panel bertab
 **Sistem / Keamanan / Lokasi**, **Lampu**, dan **Kesehatan** (tidur semalam dengan tahap nyenyak/ringan/REM, detak jantung,
 dan langkah dari jam tangan lewat Health Sync; tombol *Sinkronkan* mengambil data terbaru). Tengah: reaktor, status, ucapan terakhir, kotak perintah, dan panel bertab
@@ -831,7 +851,7 @@ DIGIDAW berjalan dalam **Agent Mode**: Gemini AI memahami maksud Anda lalu menja
 | **Website** | *"Buka Instagram"*, *"Buka detik.com"*, *"Googling resep nasi goreng"* |
 | **Kendali PC** | *"Klik tombol Download"*, *"Buka Firefox lalu cari harga RTX 4060"*, *"Matikan wifi"*, *"Mode hemat baterai"* — lihat [Kendali Penuh PC](#️-kendali-penuh-pc) |
 | **File & Folder** | *"Buka folder Downloads"*, *"Cari file skripsi"*, *"Buat folder Proyek di desktop"*, *"Hapus file X"* (masuk Tempat Sampah) |
-| **Pembersihan** | *"Kosongkan tempat sampah"*, *"Bersihkan file temp"* |
+| **Pembersihan** | *"Bersihkan penyimpanan"*, *"Cek sampah penyimpanan"*, *"Bersihkan cache AUR"*, *"Kosongkan tempat sampah"* |
 | **Volume & Layar** | *"Volume 40"*, *"Keraskan suara"*, *"Mute"*, *"Kecerahan 70"*, *"Screenshot"* (tersimpan + disalin ke clipboard) |
 | **Keyboard & Clipboard** | *"Ketik halo semuanya"* (selalu huruf kecil), *"ketik enter"*, *"tekan enter 3 kali"*, *"Tekan ctrl+s"*, *"Ringkas teks yang saya copy"*, *"Salin hasilnya ke clipboard"* |
 | **Lampu Keyboard** | *"Buka menu keyboard"*, *"lampu keyboard mode pelangi"*, *"kecerahan lampu keyboard 50 persen"* |
@@ -877,6 +897,8 @@ untuk perintah-perintah dasar di atas.
 | :--- | :--- |
 | `REQUIRE_WAKE_WORD`, `FOLLOWUP_SECONDS` | Wajib sebut "Digidaw" / lama jendela percakapan lanjutan |
 | `PUSH_TO_TALK_HOTKEY` | Hotkey bicara/menyela (default `ctrl+alt+d`) |
+| `STT_PRIVACY_MODE`, `OFFLINE_STT` | Pemeriksaan panggilan di laptop dan pengenalan perintah tanpa internet |
+| `MIC_AUTO_RESTORE` | Pulihkan volume mikrofon yang rendah di luar panggilan |
 | `TTS_ENGINE`, `EDGE_VOICE_ID`, `EDGE_VOICE_EN` | Mesin & karakter suara (default: Ardi untuk Indonesia, Ryan British untuk Inggris) |
 | `MEDIA_BROWSER`, `MEDIA_BRING_TO_FRONT`, `YOUTUBE_AUTO_SKIP_ADS` | Perilaku pemutar YouTube |
 | `DUCK_MEDIA`, `DUCK_LEVEL` | Kecilkan musik saat Digidaw bicara |
@@ -890,6 +912,10 @@ untuk perintah-perintah dasar di atas.
 Pengaturan dari Control Panel tersimpan di `settings.json` dan menimpa nilai di `config.py`.
 Protokol tersimpan di `protocols.json` (bisa diedit manual), memori di `memory_semantic.json`,
 catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
+
+Jika `DIGIDAW_RUNTIME_DIR` diatur, Digidaw memakai `.env`, `settings.json`, kebiasaan, log, dan audio sementara
+di folder tersebut. Profil baru tidak menyalin pengaturan atau kunci dari folder proyek. Variabel lingkungan
+yang sudah diekspor tetap berlaku. Model di `models/` tetap dipakai bersama.
 
 ---
 
@@ -927,7 +953,7 @@ catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
 | `keyboard_light.py` · `hud/keyboard.html` | Lampu keyboard RGB Acer Nitro · jendela Keyboard RGB Studio |
 | `local_rag.py` · `rag_skills.py` · `memory.py` | Pencarian dokumen & catatan offline · analisis dokumen terbuka · memori semantik |
 | `agent_monitor.py` | Pantau agen koding terminal, persetujuan & balasan lewat suara |
-| `tests/` · `scripts/pre-commit` | 56 suite uji offline (`tests/run_all.sh`) · hook yang menjalankannya sebelum commit |
+| `tests/` · `scripts/pre-commit` | Tes otomatis (`tests/run_all.sh`) · hook yang menjalankannya sebelum commit |
 | `sysadmin.py` · `quick_facts.py` | Perintah sudo dan update Arch · harga kripto, emas, kurs, jam di kota lain |
 | `hud_server.py` · `hud/index.html` | Server & tampilan HUD |
 | `project_builder.py` · `generator.py` | Buat project · gambar & dokumen dengan suara |
@@ -939,13 +965,22 @@ catatan di folder Documents/Digidaw Notes, screenshot di Pictures/Screenshots.
 ### 🧪 Pengujian
 
 ```bash
-SDL_AUDIODRIVER=dummy bash tests/run_all.sh        # semua suite, paralel, offline, tanpa suara
-DIGIDAW_TEST_JOBS=1 SDL_AUDIODRIVER=dummy bash tests/run_all.sh   # berurutan
-scripts/install-hooks.sh                             # jalankan semua tes otomatis sebelum git commit
+bash tests/run_all.sh                                       # semua suite, paralel
+DIGIDAW_TEST_JOBS=1 bash tests/run_all.sh                   # berurutan
+bash tests/run_all.sh tests/test_voice_resilience.py tests/test_hud.py
+scripts/install-hooks.sh                                    # jalankan semua tes sebelum git commit
 ```
 
-Setiap suite memakai folder runtime dan `TMPDIR` terisolasi sehingga tidak menyentuh data asli Anda. Hasil lulus ditandai `semua lulus`; ada
-suite yang mengukur kecepatan, jadi bila satu suite gagal hanya karena waktu, jalankan ulang suite itu sendiri.
+Setiap suite mendapat `HOME`, folder runtime dan `TMPDIR` sementara serta audio dummy. Sebagian tes membutuhkan
+soket lokal. Gunakan `DIGIDAW_VENV` jika lingkungan Python ada di luar lokasi bawaan. Bila tes kecepatan gagal
+saat mesin sibuk, jalankan lagi suite tersebut sendiri.
+
+Uji tampilan HUD opsional membutuhkan Chromium atau Google Chrome. Tes ini memakai profil browser sementara
+dan data simulasi pada tiga ukuran jendela. Tambahkan `--screenshots /tmp/digidaw-hud` untuk menyimpan hasilnya.
+
+```bash
+"${DIGIDAW_VENV:-${XDG_DATA_HOME:-$HOME/.local/share}/digidaw/venv}/bin/python" tests/check_hud_browser.py
+```
 
 Menambah skill: tulis fungsi Python (dengan type hint + docstring yang jelas) di modul yang sesuai,
 lalu masukkan ke daftar `AI_TOOLS` modul itu. Gemini otomatis bisa memakainya, dan skill itu juga
@@ -956,7 +991,8 @@ bisa dipakai di dalam protokol. Agar Qwen juga bisa memakainya, tambahkan nama d
 
 ## 🔐 Data Pribadi
 
-Semua data pribadi tersimpan **hanya di komputer Anda** dan tidak ikut ter-upload (lihat `.gitignore`):
+Daftar `.gitignore` mengecualikan berkas lokal berikut dari Git secara bawaan.
 `.env` (API key), `settings.json` (pengaturan Control Panel), `memory_semantic.json` (memori),
 `habits.json` (kebiasaan & koreksi), `alarms.json`, `logs/`, model di `models/`, dan profil browser pemutar
-`browser_profile*/`. Untuk mulai dari nol, hapus file-file tersebut.
+`browser_profile*/`. Layanan daring yang Anda gunakan tetap dapat menerima data untuk menjalankan perintah,
+misalnya audio untuk pengenalan suara, teks untuk sintesis suara, atau permintaan ke Gemini.

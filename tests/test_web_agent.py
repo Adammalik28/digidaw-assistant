@@ -185,7 +185,7 @@ def test_not_answered_searches_once_more_with_other_words():
     def search(query):
         searched.append(query)
         return [f"https://{'satu' if query == 'kata satu' else 'dua'}.example/"]
-    with temporary_last(), replaced(llm, generate=generate), replaced(w, search_links=search, _fetch=lambda url: ("t", ARTICLE), _rendered=lambda urls, stopped: []):
+    with temporary_last(), replaced(llm, generate=generate), replaced(w, search_links=search, _fetch=lambda url: ("t", ARTICLE + ("\nSumber kedua." if "dua" in url else "")), _rendered=lambda urls, stopped: []):
         assert "Sudah jelas" in w._research("laptop gaming", lambda: False)
     assert searched == ["kata satu", "kata dua"] and len(asked) == 3
 

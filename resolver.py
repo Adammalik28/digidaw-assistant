@@ -105,6 +105,11 @@ def _installed(commands) -> str:
     import shutil
     for command in commands if isinstance(commands, (list, tuple)) else [commands]:
         program = str(command).split()[0] if command else ""
+        if program == "HYPRCONTROL" or program.startswith("HYPRCONTROL:"):
+            import system_control as sc
+            if sc.HYPRCONTROL_MAIN.is_file():
+                return sc.HYPRCONTROL_CLASS
+            continue
         if program.startswith(("http", "trash:")):
             return str(command)
         if program.startswith("TERM:") and shutil.which(program[5:]) or program.startswith("/") or \

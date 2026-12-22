@@ -47,7 +47,7 @@ FORGET_RE = re.compile(r"(?:tolong |coba )?lupakan (?:kata|arti|ucapan|koreksi) 
 PROTECTED_WORDS = {"ya", "iya", "tidak", "batal", "stop", "sudah", "selesai", "buka", "tutup", "pindah", "putar", "digidaw", "jam",
                    "lampu", "volume", "matikan", "nyalakan", "hapus", "mode", "rutinitas"}
 # a routine doesn't send a message for the user, start another routine, or click around by itself
-NOT_IN_ROUTINE = {"run_protocol", "create_protocol", "delete_protocol", "do_on_screen", "click_on_screen", "reply_message", "_repeat", "_ask"}
+NOT_IN_ROUTINE = {"run_protocol", "activate_class_mode", "create_protocol", "delete_protocol", "do_on_screen", "click_on_screen", "reply_message", "_repeat", "_ask"}
 
 _teaching: dict = {}              # name, steps (the words of each), at
 
@@ -63,7 +63,7 @@ def _low(text: str) -> str:
 
 
 def _steps_said(steps: list[dict]) -> list[str]:
-    return [s["say"] for s in steps]
+    return [protocols.step_words(s) for s in steps]
 
 
 def _target(name: str, site_first: bool) -> tuple[str, str] | None:
@@ -170,7 +170,7 @@ def _name_problem(name: str) -> str:
     if len(name) < 2 or len(name.split()) > 3:
         return f"Namanya pendek saja, satu atau dua kata, {T}. Namanya apa?"
     route = brain._route(f"mode {name}")
-    if route and route[0] != "run_protocol":
+    if route and route[0] not in ("run_protocol", "activate_class_mode"):
         return f"Mode {name} sudah dipakai untuk hal lain, {T}. Pilih nama lain, namanya apa?"
     return ""
 

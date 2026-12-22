@@ -392,7 +392,7 @@ def test_loud_music_is_not_a_runaway_filter():
 
 def test_listening_for_a_day_ends_by_itself():
     import logfile
-    with tempfile.TemporaryDirectory() as folder, replaced(config, BASE_DIR=Path(folder), LOG_OVERHEARD=False):
+    with tempfile.TemporaryDirectory() as folder, replaced(config, STATE_DIR=Path(folder), LOG_OVERHEARD=False):
         (Path(folder) / "logs").mkdir()
         assert not logfile.overhearing()
         (Path(folder) / config.OVERHEARD_UNTIL_FILE).write_text('{"until": %f}' % (time.time() + 60))
@@ -1047,8 +1047,10 @@ def test_six_maturity_improvements():
     import tts
 
     # 1. Charger and AC detection accuracy
-    with replaced(sc, _ac_plugged=lambda *a, **kw: True), \
-            replaced(sc.psutil, sensors_battery=lambda: type("Batt", (), {"percent": 100.0, "power_plugged": None, "secsleft": -1})()):
+    with replaced(sc, _ac_plugged=lambda *a, **kw: True, temperatures=lambda **kw: {"cpu": 49}), \
+            replaced(sc.psutil, sensors_battery=lambda: SimpleNamespace(percent=100.0, power_plugged=None, secsleft=-1),
+                     cpu_percent=lambda interval: 15, virtual_memory=lambda: SimpleNamespace(percent=45),
+                     disk_usage=lambda _: SimpleNamespace(free=64 * 1024**3)):
         batt_str = sc.get_battery()
         sys_str = sc.get_system_status()
         assert "sedang dicas" in batt_str and "100" in batt_str, batt_str
@@ -1090,8 +1092,13 @@ def test_six_maturity_improvements():
     fake_c = core.DigidawCore(voice_enabled=False)
     fake_c._second_opinion = lambda audio: (order_barge.append("whisper"), "cukup")[1]
     stopped_fake = []
-    fake_c._hush = lambda text: stopped_fake.append(text)
-    res = fake_c._barge_phrase(b"\x00" * 3200, 10.0, 10.8, clear_voice=True)
+    def hush(text):
+        stopped_fake.append(text)
+        fake_c._hushed_at = time.time()
+
+    fake_c._hush = hush
+    with replaced(stt.stt_engine, guesses=lambda audio: order_barge.append("google") or []):
+        res = fake_c._barge_phrase(b"\x00" * 3200, 10.0, 10.8, clear_voice=True)
     assert res is True and stopped_fake and order_barge == ["whisper"], (res, stopped_fake, order_barge)
 
     # 5. Multiturn expand incorporates assistant reply context

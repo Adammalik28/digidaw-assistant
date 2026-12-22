@@ -129,6 +129,18 @@ def test_self_health_routes_and_voice_skills():
     self_health.reset_for_tests()
 
 
+def test_unavailable_private_gate_is_not_reported_as_repaired():
+    from unittest.mock import Mock
+
+    gate = {"id": "stt", "name": "Pendengaran", "state": "warn", "status": "Model belum tersedia",
+            "detail": "Gunakan tombol bicara", "healable": False}
+    with replaced(self_health, _PROBES=(lambda: gate,), _heal_keyboard_light=lambda: (False, ""), _heal_stt=Mock()):
+        result = self_health.attempt_heal()
+        self_health._heal_stt.assert_not_called()
+        assert not result["ok"] and not result["healed"], result
+        assert "Model belum tersedia" in result["message"], result
+
+
 def test_command_failure_and_repeat_struggle_detection():
     diag.reset_for_tests()
     self_health.reset_for_tests()
@@ -307,10 +319,13 @@ def test_dec9_deep_audit_fixes():
         safety.cancel()
 
     # 2. _probe_gemini reports real llm.health() failure states ('network', 'key', 'internal', 'request') as down
-    for bad_state in ("network", "key", "request", "internal", "quota"):
-        with replaced(llm, health=lambda s=bad_state: {"state": s, "detail": f"err {s}", "model": ""}):
-            out = self_health._probe_gemini()
-            assert out["state"] == "down", (bad_state, out)
+    with replaced(self_health.config, GEMINI_API_KEY="", BRAIN_MODE="hybrid"):
+        assert self_health._probe_gemini()["status"] == "API Key kosong"
+    with replaced(self_health.config, GEMINI_API_KEY="test-only", BRAIN_MODE="hybrid"):
+        for bad_state in ("network", "key", "request", "internal", "quota"):
+            with replaced(llm, health=lambda s=bad_state: {"state": s, "detail": f"err {s}", "model": ""}):
+                out = self_health._probe_gemini()
+                assert out["state"] == "down", (bad_state, out)
 
     # 3. _scan_log_for_crash falls through to digidaw.log.old immediately after 2 MB log rotation
     diag.reset_for_tests()
@@ -376,15 +391,72 @@ def test_dec9_deep_audit_fixes():
         assert clicked == [] and "dibatalkan" in res.lower(), (clicked, res)
 
 
+def test_dec17_edge_tts_resilience_and_self_health_window():
+    """Verify EdgeLink fast-drop IPv4 retry and live 15-min TTS self-health window (no all-day false nagging)."""
+    import asyncio
+    import socket
+    import metrics
+    import tts
+
+    # 1. EdgeLink auto-retries once on fast IPv4 NoAudioReceived / CLOSE drop before falling back
+    link = tts.EdgeLink()
+    link._ipv4_until = time.time() + 3600
+    calls = []
+
+    async def flaky_ipv4(family, text, voice, on_chunk, first_timeout, should_stop=None):
+        calls.append(family)
+        if len(calls) == 1:
+            raise ConnectionError("koneksi suara tertutup (CLOSE)")
+        on_chunk(b"recovered_mp3")
+
+    try:
+        link._synth_once = flaky_ipv4
+        got = []
+        link.stream("Tes suara pulih.", "id-ID-ArdiNeural", got.append, first_timeout=8.0)
+        assert calls == [socket.AF_INET, socket.AF_INET] and got == [b"recovered_mp3"], (calls, got)
+    finally:
+        asyncio.run_coroutine_threadsafe(link._close(), link.loop).result(2)
+
+    # 2. Historical all-day metrics (e.g. suara_cadangan=8 from morning) do NOT trigger false TTS warnings once Edge is ok
+    eng = tts.tts_engine
+    eng.reset_health_window()
+    with replaced(self_health.config, TTS_ENGINE="edge"), \
+         replaced(self_health.events, state={**self_health.events.state, "online": True}), \
+         replaced(metrics, _today=lambda: {"counts": {"suara_cadangan": 8, "suara_tersendat": 14}}):
+        p_ok = self_health._probe_tts()
+        assert p_ok["state"] == "ok", f"Resolved historical fallbacks should not stay warn all day: {p_ok}"
+
+        # Active burst of >=4 unrecovered fallbacks in last 15 min IS reported and IS healable
+        for _ in range(4):
+            eng._note_edge_fallback()
+        p_warn = self_health._probe_tts()
+        assert p_warn["state"] == "warn" and p_warn["healable"] is True, p_warn
+
+        # Clean Edge utterances automatically clear the recent fallback streak
+        eng._note_edge_healthy()
+        eng._note_edge_healthy()
+        assert eng.recent_tts_issues(900.0) == (0, 0)
+        assert self_health._probe_tts()["state"] == "ok"
+
+        # And Tier-1 silent healing / heal_digidaw("tts") also clears an unrecovered burst cleanly
+        for _ in range(4):
+            eng._note_edge_fallback()
+        assert self_health._probe_tts()["state"] == "warn"
+        healed = self_health.attempt_heal("tts")
+        assert healed["ok"] and healed["healed"] and self_health._probe_tts()["state"] == "ok", healed
+
+
 if __name__ == "__main__":
     for fn in (
         test_diag_incident_registry_dedup_resolve_and_persistence,
         test_diag_crash_detection_from_lifecycle_and_log,
         test_self_health_routes_and_voice_skills,
+        test_unavailable_private_gate_is_not_reported_as_repaired,
         test_command_failure_and_repeat_struggle_detection,
         test_tier1_silent_healing_and_tier2_proactive_etiquette,
         test_antigravity_redaction_and_hud_endpoints,
         test_dec9_deep_audit_fixes,
+        test_dec17_edge_tts_resilience_and_self_health_window,
     ):
         fn()
         print(f"  ✓ {fn.__name__}")

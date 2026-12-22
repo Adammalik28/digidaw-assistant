@@ -42,7 +42,8 @@ def _forecast(rain_in_hours: int = 1, hour: int = 13, code: int = 51) -> dict:
 @contextlib.contextmanager
 def _weather_here(data):
     where = {"name": "Sukamaju", "lat": -5.4, "lon": 105.4}
-    with replaced(weather, place=lambda city="": where, forecast=lambda w: data, _last_warning=0.0,
+    with replaced(config, DEFAULT_CITY=where["name"]), \
+            replaced(weather, place=lambda city="": where, forecast=lambda w: data, _last_warning=0.0,
                   _local_now=lambda d: datetime.datetime(2026, 11, 20, 13, 11)):
         yield
 

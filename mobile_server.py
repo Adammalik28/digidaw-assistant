@@ -290,6 +290,7 @@ def _state() -> dict:
         "ui_version": UI_VERSION,
         "title": config.USER_TITLE, "status": events.state.get("status", "idle"),
         "boot_dormant": bool(events.state.get("boot_dormant")),
+        "silent_mode": bool(getattr(config, "SILENT_EXECUTION_MODE", False)),
         "media": media_snap, "weather": hud_server._latest.get("weather") or {},
         "battery": stats.get("battery"), "plugged": stats.get("plugged"), "volume": volume,
         "pc_stats": {

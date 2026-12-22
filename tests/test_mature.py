@@ -65,6 +65,9 @@ def test_failed_json_save_does_not_change_recovery_value():
         path = Path(tmp) / "agenda.json"
         try:
             storage.save_json(path, ["saved"])
+            for suffix in ("", "-wal", "-shm"):
+                db_file = Path(f"{storage.DB_PATH}{suffix}")
+                assert db_file.stat().st_mode & 0o777 == storage.PRIVATE, db_file.name
             with patch.object(storage.os, "replace", side_effect=OSError("disk full")):
                 try:
                     storage.save_json(path, ["not saved"])
@@ -75,6 +78,42 @@ def test_failed_json_save_does_not_change_recovery_value():
             assert storage.load_json(path) == ["saved"]
             path.unlink()                  # Force recovery from SQLite, not from the primary.
             assert storage.load_json(path) == ["saved"], "a failed save resurfaced in recovery"
+        finally:
+            storage.close_db()
+
+
+def test_missing_settings_and_protocols_recover():
+    import protocols
+
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(storage, "_RUNTIME_ENV", tmp), \
+            patch.object(storage, "DB_PATH", Path(tmp) / "data" / "test.db"), \
+            patch.object(storage, "_db_conn", None), patch.object(storage, "_db_open_path", None), \
+            patch.object(config, "SETTINGS_FILE", Path(tmp) / "settings.json"), \
+            patch.object(config, "USER_TITLE", "Default"), \
+            patch.object(protocols, "PROTOCOLS_FILE", Path(tmp) / "protocols.json"), \
+            patch.object(protocols, "_names_seen", {"at": 0.0, "names": frozenset()}):
+        try:
+            config._load_user_settings()
+            assert config.USER_TITLE == "Default" and not storage.DB_PATH.exists()
+            custom = {"belajar": {"steps": []}}
+            for source in ("backup", "sqlite"):
+                if source == "backup":
+                    storage.save_json(Path(tmp) / "settings.json.bak", {"USER_TITLE": source})
+                    storage.save_json(Path(tmp) / "protocols.json.bak", custom)
+                else:
+                    for name in ("settings", "protocols"):
+                        (Path(tmp) / f"{name}.json.bak").unlink()
+                    storage.db_set("settings", {"USER_TITLE": source})
+                    storage.db_set("protocols", custom)
+                config._load_user_settings()
+                assert config.USER_TITLE == source
+                protocols._names_seen["at"] = 0
+                assert protocols.names() == {"belajar"}
+                assert not protocols.PROTOCOLS_FILE.exists()
+                assert protocols.load() == custom
+                assert storage.load_json(protocols.PROTOCOLS_FILE) == custom
+                protocols.PROTOCOLS_FILE.unlink()
         finally:
             storage.close_db()
 
@@ -116,17 +155,27 @@ def test_alarm_keeps_laptop_awake():
 
 def test_alarm_loud_enough_and_next_ring():
     calls = []
-    real = (alarms.ld.get_volume, alarms.ld.set_volume, alarms.ld.set_mute)
+    real = (alarms.ld.get_volume, alarms.ld.set_volume, alarms.ld.set_mute, config.ALARM_FULL_VOLUME)
     alarms.ld.set_volume = lambda p: calls.append(("vol", p)) or True
     alarms.ld.set_mute = lambda m: calls.append(("mute", m)) or True
     try:
+        config.ALARM_FULL_VOLUME = True
         alarms.ld.get_volume = lambda: (10, False)                      # "mode tidur" left it at 10 %
-        assert alarms._loud_enough() == (10, False) and ("vol", config.ALARM_MIN_VOLUME) in calls
+        assert alarms._loud_enough() == (10, False) and ("vol", 100) in calls
         calls.clear()
-        alarms.ld.get_volume = lambda: (80, False)
-        assert alarms._loud_enough() is None and not calls             # loud already: untouched
+        alarms.ld.get_volume = lambda: (80, False)                      # active laptop volume < 100 %: still raised to 100 %
+        assert alarms._loud_enough() == (80, False) and ("vol", 100) in calls
+        calls.clear()
+        alarms.ld.get_volume = lambda: (100, False)
+        assert alarms._loud_enough() is None and not calls              # already 100 % and unmuted: untouched
+        calls.clear()
+        config.ALARM_FULL_VOLUME = False                                # user toggled "follow active volume"
+        alarms.ld.get_volume = lambda: (25, False)
+        assert alarms._loud_enough() is None and not calls              # stays at 25 %
+        alarms.ld.get_volume = lambda: (25, True)                       # muted: unmuted to fallback floor
+        assert alarms._loud_enough() == (25, True) and ("vol", config.ALARM_MIN_VOLUME) in calls
     finally:
-        alarms.ld.get_volume, alarms.ld.set_volume, alarms.ld.set_mute = real
+        alarms.ld.get_volume, alarms.ld.set_volume, alarms.ld.set_mute, config.ALARM_FULL_VOLUME = real
     saved = list(alarms._items)
     try:
         alarms._items[:] = [{"id": "a", "kind": "alarm", "due": time.time() + 3600},
@@ -250,7 +299,7 @@ if __name__ == "__main__":
     ok = True
     for test in (test_storage_survives_damage, test_backup_reader_keeps_a_complete_snapshot,
                  test_failed_json_save_does_not_change_recovery_value,
-                 test_log_has_times_and_no_messages, test_alarm_keeps_laptop_awake,
+                 test_missing_settings_and_protocols_recover, test_log_has_times_and_no_messages, test_alarm_keeps_laptop_awake,
                  test_alarm_loud_enough_and_next_ring, test_service_and_heartbeat, test_core_alive,
                  test_router_fixes_from_the_log, test_repeat_and_corrections_keep_separate_memories,
                  test_metrics_report):

@@ -1,9 +1,9 @@
 """
 Speech recognition on this laptop (faster-whisper), used two ways:
 
-1. Privacy gate (STT_PRIVACY_MODE): every phrase is first transcribed locally with the small "tiny"
-   model (~0.4 s). Only phrases that call Digidaw — or arrive while Digidaw is actually listening —
-   are sent to Google for an accurate transcript. Everyone else's conversation never leaves the PC.
+1. Privacy gate (STT_PRIVACY_MODE): when idle, check for the wake word on this device. A call
+   detected by Whisper or the personal name spotter can go to Google. A listening window
+   (e.g. push to talk or a follow-up) can also use Google without another wake word.
 2. Offline fallback: when Google can't be reached, commands are transcribed locally with the more
    accurate "base" model, so basic commands keep working without internet.
 
@@ -85,7 +85,8 @@ GPU_RETRY_AFTER = 30 * 60        # the GPU full (Qwen holds ~3.4 of its 4 GB; Di
 GPU_RETRY_MAX = 4 * 3600         # cap exponential backoff when CUDA stays full
 GPU_MIN_FREE_MB_BASE = 750       # whisper-base int8_float16 + real-speech CUDA workspace
 GPU_MIN_FREE_MB_TINY = 300       # whisper-tiny int8_float16 + workspace (fits beside Ollama when headroom is ~350-700 MiB)
-SECONDARY_IDLE_SECONDS = 90.0    # auto-evict non-gate CPU models (e.g. ~670 MB whisper-base fallback) after 90 s idle to prevent RAM spikes
+SECONDARY_IDLE_SECONDS = 90.0    # auto-evict non-gate CPU models (e.g. ~670 MB whisper-base fallback) after 90 s idle while online
+OFFLINE_KEEP_WARM_SECONDS = 300.0  # keep whisper-base warm longer while offline / Google STT is cooling to avoid reload churn
 _gpu: dict = {"down_until": 0.0, "fails": 0, "base_oom": 0, "gpu_since": 0.0}  # CPU meanwhile, GPU tried again with backoff
 _last_used: dict[str, float] = {}
 _evict_timer: dict = {"timer": None}
@@ -101,6 +102,17 @@ def _trim_heap():
         pass
 
 
+def _secondary_idle_limit() -> float:
+    try:
+        import events
+        from digidaw import performance
+        if events.state.get("online") is False or performance.cooling("Google STT"):
+            return max(SECONDARY_IDLE_SECONDS, OFFLINE_KEEP_WARM_SECONDS)
+    except Exception:
+        pass
+    return SECONDARY_IDLE_SECONDS
+
+
 def _schedule_secondary_evict(size: str):
     if size == GATE_MODEL:
         return
@@ -110,13 +122,14 @@ def _schedule_secondary_evict(size: str):
         prev.cancel()
 
     def _check():
+        limit = _secondary_idle_limit()
         idle = time.time() - _last_used.get(size, 0.0)
-        if idle >= SECONDARY_IDLE_SECONDS - 1.0:
+        if idle >= limit - 1.0:
             if size in _models and _models.get(size) is not _models.get(GATE_MODEL):
                 unload(size)
                 print(f"[STT lokal] model cadangan whisper-{size} dilepas dari RAM setelah menganggur")
         elif size in _models:
-            t = threading.Timer(max(5.0, SECONDARY_IDLE_SECONDS - idle), _check)
+            t = threading.Timer(max(5.0, limit - idle), _check)
             t.daemon = True
             _evict_timer["timer"] = t
             t.start()
@@ -183,6 +196,7 @@ def _model(size: str):
                 _gpu["down_until"] = time.time() + GPU_RETRY_AFTER
             else:
                 _models.clear()                          # time to try the GPU again
+                _gate_on_gpu.clear()
                 _trim_heap()
                 _gpu["on_cpu"] = False
         if size not in _models:
@@ -199,20 +213,23 @@ def _model(size: str):
                 else:
                     total_mb = _total_gpu_mb()
                     shares_small_vram = (total_mb is not None and total_mb <= 4500
-                                         and getattr(config, "AI_BRAIN_MODE", "hybrid") in ("hybrid", "local"))
+                                         and config.BRAIN_MODE in ("hybrid", "local"))
                     want_base = (available(GATE_GPU_MODEL) and _gpu.get("base_oom", 0) < 2
                                  and not shares_small_vram
                                  and (free_mb is None or free_mb >= GPU_MIN_FREE_MB_BASE))
                     gpu_size = GATE_GPU_MODEL if want_base else size
                     try:
                         model = WhisperModel(str(model_path(gpu_size)), device="cuda", compute_type="int8_float16")
-                        model.transcribe(np.zeros(16000, np.float32), language="id", beam_size=1)   # really runs?
+                        # faster-whisper defers decoding until the result iterator is consumed.
+                        segments, _ = model.transcribe(np.zeros(16000, np.float32), language="id", beam_size=1)
+                        next(iter(segments), None)
                         _gate_on_gpu["size"] = gpu_size
                         _gpu["gpu_since"] = time.time()
                         _gpu["on_cpu"] = False
                         print(f"[STT lokal] Whisper {gpu_size} berjalan di GPU")
                     except Exception as e:
                         print(f"[STT lokal] GPU tidak bisa dipakai ({str(e)[:80]}); Whisper di CPU")
+                        _gate_on_gpu.clear()
                         model = None
                         if _is_gpu_error(e):
                             if gpu_size == GATE_GPU_MODEL:
@@ -299,10 +316,27 @@ def unload(size: str):
             _models.pop(size, None)          # shared with the gate (GPU): the gate keeps it
             return
         model = _models.pop(size, None)
+        if size == GATE_MODEL:
+            _gate_on_gpu.clear()
     if model is not None:
         with _run_lock:                  # not while it is still transcribing a phrase
             del model
         _trim_heap()
+
+
+def loaded_devices() -> list[tuple[str, str]]:
+    """Physical models in memory. Reading these hints must not start CUDA or wait for a load."""
+    models = _models.copy()
+    gate = models.get(GATE_MODEL)
+    gpu_size = _gate_on_gpu.get("size")
+    loaded = []
+    for size, model in models.items():
+        if model is gate and gpu_size:
+            if size == GATE_MODEL:
+                loaded.append((gpu_size, "GPU"))  # the offline model may share this instance
+        else:
+            loaded.append((size, "CPU"))
+    return loaded
 
 
 def preload():
@@ -315,6 +349,14 @@ _PROMPT_SENTENCES = (
     {re.sub(r"[^\w\s]", "", part).strip().lower() for part in re.split(r"(?<=[.?!])\s+", PROMPT)}
     | {"digidaw buka", "digidaw putar"}
 ) - {""}
+
+_REPEATED_THANKS = re.compile(r"(?:digidaw )?terima ?kasih(?: terima ?kasih)+")
+
+
+def repeated_prompt(text: str) -> bool:
+    """Whisper repeats the prompt's closing words on music. Keep single thanks and dictated text."""
+    plain = re.sub(r"[^\w]+", " ", text.lower()).strip()
+    return bool(_REPEATED_THANKS.fullmatch(plain))
 
 
 def prompt_echo(text: str) -> bool:
@@ -365,6 +407,8 @@ def transcribe(audio, size: str = GATE_MODEL) -> str:
     samples = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
     if samples.size < 1600:
         return ""
+    from digidaw import performance
+    performance.used("Whisper")
     samples = _normalize_audio(samples)
     beam = 2 if size == OFFLINE_MODEL else 1
     hotwords = _dynamic_hotwords() if size == OFFLINE_MODEL else None

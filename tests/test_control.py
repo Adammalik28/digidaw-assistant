@@ -268,6 +268,7 @@ def test_routine_steps_with_workspace_and_sites():
 
 def test_routines_by_talking():
     """A routine taught step by step, in words, and run without any AI."""
+    from unittest.mock import Mock
     import routines
     import protocols
     import habits
@@ -279,7 +280,10 @@ def test_routines_by_talking():
     done = []
     for tool in ("open_application", "open_website", "lamp_color", "set_volume", "switch_workspace", "close_application"):
         brain.TOOL_MAP[tool] = (lambda t: lambda **kw: (done.append((t, kw)), brain._calls_this_turn.append((t, kw, "ok")), "ok")[2])(tool)
-    real_sleep, protocols.time.sleep = protocols.time.sleep, lambda s: done.append(("tunggu", s))
+    # Only measure the routine's delays. Patching time.sleep process-wide also captures
+    # subprocess.wait() backoff and unrelated background threads.
+    real_clock, protocols.time = protocols.time, Mock(wraps=time)
+    protocols.time.sleep = lambda s: done.append(("tunggu", s))
     real_wait, protocols._wait_for_window = protocols._wait_for_window, lambda before, tool, result, expected=1: done.append(("tunggu", "jendela"))
     try:
         routines._teaching.clear()
@@ -366,7 +370,7 @@ def test_routines_by_talking():
         assert protocols.step_words({"tool": "window_action", "args": {"action": "minimize_all"}}) == "sembunyikan semua jendela"
     finally:
         protocols.PROTOCOLS_FILE, habits.HABITS_FILE, habits._data = real_file, real_alias_file, real_data
-        protocols.time.sleep = real_sleep
+        protocols.time = real_clock
         protocols._wait_for_window = real_wait
         brain.TOOL_MAP.clear()
         brain.TOOL_MAP.update(real_map)
@@ -1267,6 +1271,7 @@ class _Done:
 
 
 def test_settings():
+    from unittest.mock import patch
     calls = []
     real = (pc_control.ld.run, pc_control.ld.out, pc_control.ld.dispatch)
     pc_control.ld.run = lambda args, timeout=5, input=None: calls.append(args) or _Done()
@@ -1278,7 +1283,8 @@ def test_settings():
     try:
         result = pc_control.wifi_power(False)                     # off cuts Digidaw's own hearing: asks first
         assert result.startswith(safety.CONFIRMATION_TOKEN) and not calls
-        assert "dimatikan" in safety.confirm() and ["nmcli", "radio", "wifi", "off"] in calls
+        with patch("local_stt.internet_ok", return_value=True):
+            assert "dimatikan" in safety.confirm() and ["nmcli", "radio", "wifi", "off"] in calls
         assert "tersambung" in pc_control.bluetooth("connect", "sony") and ["bluetoothctl", "connect", "AA:BB"] in calls
         assert "Yang dikenal" in pc_control.bluetooth("connect", "kulkas")
         assert "hemat daya" in pc_control.power_mode("hemat baterai") and ["powerprofilesctl", "set", "power-saver"] in calls

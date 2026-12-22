@@ -29,6 +29,7 @@ SETUP_LINKS = {
 }
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,96}$")
+_env_lock = threading.RLock()
 _TUYA_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 _IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 
@@ -57,22 +58,8 @@ def parse_api_keys(raw: str) -> list[str]:
 
 def _write_env_lines(lines: list[str], env_path: Path | None = None):
     path = env_path or config.ENV_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(lines).rstrip("\n") + "\n"
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-        os.chmod(path, 0o600)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+    storage.write_atomic(path, text, mode=storage.PRIVATE)
 
 
 def set_env_var(name: str, value: str, *, also_remove: tuple[str, ...] = (), env_path: Path | None = None):
@@ -81,49 +68,46 @@ def set_env_var(name: str, value: str, *, also_remove: tuple[str, ...] = (), env
     if not _ENV_KEY_RE.fullmatch(key_name):
         raise ValueError(f"Nama variabel .env tidak valid: {key_name}")
     val = (value or "").replace("\r", " ").replace("\n", " ").strip()
+    if "\0" in val:
+        raise ValueError("Nilai pengaturan mengandung karakter yang tidak diizinkan.")
     path = env_path or config.ENV_FILE
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    drop = {key_name, *also_remove}
-    kept = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#") and "=" in stripped:
-            existing = stripped.split("=", 1)[0].strip()
-            if existing in drop:
-                continue
-        kept.append(line)
-    if val:
-        kept.append(f"{key_name}={val}")
-        os.environ[key_name] = val
-        oscompat.OWN_ENV.add(key_name)
-    else:
-        os.environ.pop(key_name, None)
-        oscompat.OWN_ENV.discard(key_name)
-    _write_env_lines(kept, env_path=path)
+    with _env_lock:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        drop = {key_name, *also_remove}
+        kept = [line for line in lines if "=" not in line or line.partition("=")[0].strip() not in drop]
+        if val:
+            kept.append(f"{key_name}={val}")
+        _write_env_lines(kept, env_path=path)
+        # A failed disk write must leave the running session untouched.
+        if val:
+            os.environ[key_name] = val
+            oscompat.OWN_ENV.add(key_name)
+        else:
+            os.environ.pop(key_name, None)
+            oscompat.OWN_ENV.discard(key_name)
 
 
 def save_gemini_keys(raw: str, *, mode: str = "replace") -> dict:
     """Save, append, or clear GEMINI_API_KEY in .env and reconnect llm clients live.
     mode: 'replace' | 'append' | 'clear'
     """
-    existing = parse_api_keys(config.GEMINI_API_KEY)
     incoming = parse_api_keys(raw)
-    if mode == "clear":
-        final: list[str] = []
-    elif mode == "append":
-        if not incoming:
-            raise ValueError("Masukkan minimal satu API key untuk ditambahkan.")
-        final = list(existing)
-        for k in incoming:
-            if k not in final:
-                final.append(k)
-    else:
-        final = incoming
-    joined = ",".join(final)
-    set_env_var("GEMINI_API_KEY", joined, also_remove=("GOOGLE_API_KEY",))
-    config.GEMINI_API_KEY = joined
-    import llm
-    llm.reset_keys()
+    if mode not in ("clear", "replace", "append"):
+        raise ValueError("Pilihan penyimpanan API key tidak valid")
+    if mode != "clear" and not incoming:
+        raise ValueError("Masukkan minimal satu API key atau pilih hapus.")
+    with _env_lock:
+        if mode == "clear":
+            final = []
+        elif mode == "append":
+            final = list(dict.fromkeys([*parse_api_keys(config.GEMINI_API_KEY), *incoming]))
+        else:
+            final = incoming
+        joined = ",".join(final)
+        set_env_var("GEMINI_API_KEY", joined, also_remove=("GOOGLE_API_KEY",))
+        config.GEMINI_API_KEY = joined
+        import llm
+        llm.reset_keys()
     return {
         "ok": True,
         "configured": bool(final),
@@ -253,12 +237,15 @@ def _piper_ready() -> bool:
 
 
 def _mic_info() -> dict:
+    import events
+    if events.state.get("text_mode"):
+        return {"ok": False, "count": 0, "active": "", "text_mode": True}
     if os.environ.get("SDL_AUDIODRIVER") == "dummy":
         return {"ok": True, "count": 1, "active": "dummy"}
     try:
         import stt
         eng = getattr(stt, "stt_engine", None)
-        if eng and getattr(eng, "device_name", ""):
+        if eng and eng.is_available and eng.device_name:
             return {"ok": True, "count": 1, "active": eng.device_name}
     except Exception:
         pass
@@ -486,9 +473,9 @@ def readiness_status(*, probe_ollama: bool = True) -> dict:
         needs_attention.append("Isi Gemini API key (gratis) dan/atau jalankan Ollama agar AI aktif.")
     elif not keys:
         needs_attention.append("Gemini API key belum diisi (hanya otak lokal / perintah dasar yang aktif).")
-    if not mic["ok"]:
+    if not mic["ok"] and not mic.get("text_mode"):
         needs_attention.append("Mikrofon belum terdeteksi.")
-    if not whisper:
+    if not whisper and not mic.get("text_mode"):
         needs_attention.append("Model pengenal suara lokal (Whisper) belum lengkap.")
 
     checks = [
@@ -496,8 +483,9 @@ def readiness_status(*, probe_ollama: bool = True) -> dict:
          "detail": f"{len(keys)} key tersimpan" if keys else "Belum diisi (gratis di Google AI Studio)"},
         {"id": "ollama", "label": "Otak Lokal (Ollama)", "ok": bool(ollama["running"] and ollama["model_ready"]),
          "detail": f"{ollama['model']} siap" if ollama["model_ready"] else ("Ollama aktif, model belum diunduh" if ollama["running"] else ("Terpasang tapi belum jalan" if ollama["installed"] else "Opsional (belum terpasang)"))},
-        {"id": "voice", "label": "Suara & Mikrofon", "ok": bool(mic["ok"] and (whisper or piper)),
-         "detail": f"Whisper {'siap' if whisper else 'belum'} · Piper {'siap' if piper else 'belum'}"},
+        {"id": "voice", "label": "Suara & Mikrofon", "ok": bool(mic.get("text_mode") or (mic["ok"] and (whisper or piper))),
+         "detail": "Mode teks · mikrofon tidak diperiksa" if mic.get("text_mode") else
+                   f"Whisper {'siap' if whisper else 'belum'} · Piper {'siap' if piper else 'belum'}"},
         {"id": "profile", "label": "Profil & Folder", "ok": bool(config.USER_TITLE and (config.DEFAULT_CITY or config.PROJECT_DIR or config.SETUP_COMPLETED)),
          "detail": f"Sapaan: {config.USER_TITLE}" + (f" · Kota: {config.DEFAULT_CITY}" if config.DEFAULT_CITY else " · Kota otomatis")},
     ]
@@ -552,38 +540,20 @@ def readiness_status(*, probe_ollama: bool = True) -> dict:
 
 def apply_quick_setup(payload: dict) -> dict:
     """Save quick-setup settings + optional Gemini API key in one clean call and mark setup completed."""
-    values = dict(payload.get("values") or {})
+    if not isinstance(payload, dict) or not isinstance(payload.get("values", {}), dict):
+        raise ValueError("Daftar pengaturan tidak valid")
+    values = dict(payload.get("values", {}))
     api_key = str(payload.get("gemini_api_key") or "").strip()
     key_mode = str(payload.get("gemini_key_mode") or "replace").strip().lower()
-    changed: list[str] = []
+    if api_key:
+        values["GEMINI_API_KEY"] = api_key
 
-    if key_mode == "clear":
-        save_gemini_keys("", mode="clear")
-        changed.append("GEMINI_API_KEY")
-    elif api_key:
-        save_gemini_keys(api_key, mode="append" if key_mode == "append" else "replace")
-        changed.append("GEMINI_API_KEY")
-
-    # Don't overwrite MOBILE_PIN with empty string unless explicitly requested to clear
-    if "MOBILE_PIN" in values and not str(values["MOBILE_PIN"]).strip() and not payload.get("clear_mobile_pin"):
-        values.pop("MOBILE_PIN", None)
-
-    result = settings.save(values) if values else {"changed": [], "restart": []}
-    for k in result["changed"]:
-        if k not in changed:
-            changed.append(k)
-
-    # Mark setup completed in settings.json so the first-run banner hides
-    if payload.get("mark_completed", True):
-        stored = settings._saved()
-        if not stored.get("SETUP_COMPLETED"):
-            stored["SETUP_COMPLETED"] = True
-            config.SETUP_COMPLETED = True
-            storage.save_json(config.SETTINGS_FILE, stored, backup=True, mode=storage.PRIVATE, indent=2)
+    result = settings.save(values, mark_completed=payload.get("mark_completed", True), gemini_mode=key_mode,
+                           clear_mobile_pin=payload.get("clear_mobile_pin", False))
 
     return {
         "ok": True,
-        "changed": changed,
+        "changed": result["changed"],
         "restart": result["restart"],
         "status": readiness_status(),
     }

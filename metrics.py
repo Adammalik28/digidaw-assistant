@@ -125,7 +125,8 @@ def _median(values: list[float]) -> float | None:
     if not values:
         return None
     values = sorted(values)
-    return values[len(values) // 2]
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
 
 
 def _sec(value: float | None) -> str:
@@ -178,12 +179,14 @@ def performance_report(days: int = 1) -> str:
     speed = []
     if times.get("dikenali"):
         speed.append(f"suara Tuan dikenali dalam {_sec(_median(times['dikenali']))}")
-    if times.get("suara_mulai"):
+    if times.get("jawaban"):
+        speed.append(f"jawaban utama mulai diputar dalam {_sec(_median(times['jawaban']))}")
+    elif times.get("suara_mulai"):
         speed.append(f"suara saya mulai {_sec(_median(times['suara_mulai']))} kemudian")
     if times.get("proses_gemini"):
         speed.append(f"jawaban Gemini {_sec(_median(times['proses_gemini']))}")
     if speed:
-        parts.append("Rata-rata " + ", ".join(speed) + ".")
+        parts.append("Median waktu, " + ", ".join(speed) + ".")
     trouble = [(counts.get("gemini_sibuk", 0), "Gemini sibuk"), (counts.get("suara_cadangan", 0), "suara cadangan dipakai"),
                (counts.get("lampu_gagal", 0), "lampu tidak menjawab"), (counts.get("mikrofon_macet", 0), "mikrofon macet")]
     trouble = [f"{label} {n} kali" for n, label in trouble if n]

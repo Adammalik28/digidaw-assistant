@@ -11,7 +11,7 @@ Deliberately small and dependency-free: config.py uses it too.
 import atexit
 import json
 import os
-
+import secrets
 import sqlite3
 import threading
 import time
@@ -53,10 +53,8 @@ def _should_default_private(path: Path) -> bool:
 def _is_root_entity(path) -> bool:
     try:
         p = Path(path).resolve()
-        allowed_roots = {ROOT_DIR}
-        if _RUNTIME_ENV:
-            allowed_roots.add(Path(_RUNTIME_ENV).resolve())
-        return p.parent in allowed_roots and p.name in _KNOWN_SYNC_FILES
+        root = Path(_RUNTIME_ENV).resolve() if _RUNTIME_ENV else ROOT_DIR
+        return p.parent == root and p.name in _KNOWN_SYNC_FILES
     except Exception:
         return False
 
@@ -69,7 +67,18 @@ def get_db() -> sqlite3.Connection:
         if _db_conn is not None and _db_open_path != target_path:
             close_db()
         if _db_conn is None:
-            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            # SQLite derives its WAL and shared-memory permissions from the database
+            # when it opens the file. Restrict it before enabling WAL, including on upgrades.
+            try:
+                target_path.touch(mode=PRIVATE, exist_ok=False)
+            except FileExistsError:
+                target_path.chmod(PRIVATE)
+            for suffix in ("-wal", "-shm"):
+                try:
+                    Path(f"{target_path}{suffix}").chmod(PRIVATE)
+                except FileNotFoundError:
+                    pass
             _db_conn = sqlite3.connect(str(target_path), check_same_thread=False, timeout=10.0)
             _db_open_path = target_path
             _db_conn.execute("PRAGMA journal_mode=WAL")
@@ -89,11 +98,6 @@ def get_db() -> sqlite3.Connection:
                     if wal_file.stat().st_size > 262144:
                         _db_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 except (OSError, sqlite3.Error):
-                    pass
-            if target_path.exists():
-                try:
-                    os.chmod(target_path, PRIVATE)
-                except OSError:
                     pass
         return _db_conn
 
@@ -194,19 +198,21 @@ def write_atomic(path, text: str, backup: bool = False, mode: int | None = None)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with _lock_for(path):
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
         if mode is None:
-            if path.exists():
-                mode = path.stat().st_mode & 0o777
-            elif _should_default_private(path):
+            if _should_default_private(path):
                 mode = PRIVATE
+            elif path.exists():
+                mode = path.stat().st_mode & 0o777
+        # Never expose private settings or credentials with default permissions while writing.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else 0o666)
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
                 f.flush()
+                if mode is not None:
+                    os.fchmod(f.fileno(), mode)
                 os.fsync(f.fileno())
-            if mode is not None:
-                os.chmod(tmp, mode)
             if backup and path.exists():
                 try:
                     previous = path.read_text(encoding="utf-8")
@@ -244,7 +250,8 @@ def load_json(path, default=None):
                 return json.loads(candidate.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-        if _is_root_entity(path):
+        # A first-run lookup should not create an empty database.
+        if _is_root_entity(path) and DB_PATH.is_file():
             val = db_get(path.stem)
             if val is not None:
                 return val

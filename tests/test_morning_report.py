@@ -423,11 +423,24 @@ def test_a_report_never_waits_longer_than_it_said():
     def slow(topic=""):
         release.wait(5)
         return []
-    with a_day(), replaced(m, _fetch=slow):
+    finished = threading.Event()
+    prepare = m.prepare
+
+    def prepare_and_signal():
+        try:
+            return prepare()
+        finally:
+            finished.set()
+
+    with a_day(), replaced(m, _fetch=slow, prepare=prepare_and_signal):
         started = time.time()
-        said = m.words(with_news=True, wait=0.2)
-        assert time.time() - started < 2 and "belum bisa" in said
-        release.set()
+        try:
+            said = m.words(with_news=True, wait=0.2)
+            assert time.time() - started < 2 and "belum bisa" in said
+        finally:
+            release.set()
+            # Keep the temporary news file and fetch mock until prepare() finishes.
+            assert finished.wait(5), "news worker did not finish"
 
 
 def test_more_about_a_news_item():

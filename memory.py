@@ -358,6 +358,28 @@ def forget_latest() -> str:
     return f"Baik {config.USER_TITLE}, sudah saya lupakan: {fact}."
 
 
+def change_exact(fact, replacement=None, *, deleting=False):
+    """One exact match under the same lock as add(). Rebuild embeddings on next lookup."""
+    if not isinstance(fact, str) or not fact.strip():
+        raise ValueError("Pilih satu memori.")
+    if not deleting and (not isinstance(replacement, str) or not 1 <= len(replacement.strip()) <= 500):
+        raise ValueError("Isi memori sepanjang 1–500 karakter.")
+    with _lock:
+        items = _load()
+        matches = [i for i, entry in enumerate(items) if entry["fact"] == fact]
+        if len(matches) != 1:
+            raise ValueError("Memori berubah atau ganda. Muat ulang daftar.")
+        index = matches[0]
+        if deleting:
+            items.pop(index)
+        else:
+            if any(i != index and _plain(item["fact"]) == _plain(replacement) for i, item in enumerate(items)):
+                raise ValueError("Memori itu sudah ada.")
+            items[index] = dict(fact=replacement.strip(), saved=datetime.datetime.now().isoformat(timespec="minutes"))
+        _save(items)
+        _query_emb_cache.clear()
+
+
 def all_facts() -> list[str]:
     with _lock:
         return [i["fact"] for i in _load()]

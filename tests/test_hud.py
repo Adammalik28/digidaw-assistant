@@ -39,6 +39,29 @@ def test_the_pc_page_is_recognised():
     assert '"__DIGIDAW_TOKEN__"' in html, "the server puts the session's token here"
 
 
+def test_commands_are_acknowledged_only_after_acceptance():
+    import io
+    import json
+    from unittest.mock import Mock, patch
+    import hud_server
+
+    def post(data):
+        body = json.dumps(data).encode()
+        req = Mock(path="/api/command", headers={"Content-Length": str(len(body))}, rfile=io.BytesIO(body))
+        req._host_ok.return_value = req._origin_ok.return_value = req._token_ok.return_value = True
+        req._json.side_effect = lambda code, result: (code, result.get("ok"))
+        return hud_server._Handler.do_POST(req)
+
+    with patch.dict(hud_server._handlers, command=None):
+        assert post({"text": "cek baterai"}) == (503, False)
+        command = hud_server._handlers["command"] = Mock()
+        for invalid in (False, None, [], " ", "a" * 2001):
+            assert post({"text": invalid}) == (400, False)
+        command.assert_not_called()
+        assert post({"text": "  cek baterai  "}) == (200, True)
+        command.assert_called_once_with("cek baterai", "hud")
+
+
 def test_every_element_the_script_uses_exists():
     for name in ("index.html", "mobile.html"):
         html = page(name)
@@ -91,6 +114,7 @@ def test_no_private_address_or_secret_in_the_pages():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
     ok = True
     for test in [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]:
         try:

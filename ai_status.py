@@ -19,6 +19,7 @@ import time
 
 import config
 import diag
+import events
 
 T = config.USER_TITLE
 VERSION_EVERY = 30 * 60          # a coding agent's version is asked this rarely (and never while the HUD isn't asking)
@@ -253,34 +254,38 @@ def _working_generations() -> list[dict]:
 
 def _google_speech() -> dict:
     import stt
+    if events.state.get("text_mode"):
+        return {"id": "google_stt", "name": "Google Speech", "role": "Pengenal suara", "icon": "mic", "tone": "#6fd3ff",
+                "state": "off", "status": "Mode teks", "detail": "Mikrofon tidak digunakan", "stats": []}
     engine = getattr(stt, "stt_engine", None)
     online = bool(getattr(engine, "online", True))
     counts, times = _today()
     took = _median(times.get("dikenali"))
+    if online:
+        detail = f"dikenali ±{_seconds(took)}" if took is not None else "siap"
+    else:
+        detail = "offline: pakai Whisper di laptop" if stt.offline_available() else "offline: gunakan perintah ketik"
     stats = [["Dipakai untuk", "mengubah suara Tuan menjadi teks"], ["Kunci", "tidak perlu"],
              ["Kecepatan hari ini (median)", _seconds(took) + " setelah selesai bicara" if took is not None else "—"],
              ["Ditanya ulang karena macet", str(counts.get("google_ditanya_lagi", 0))],
              ["Tidak terbaca", str(counts.get("google_tak_terbaca", 0))]]
     return {"id": "google_stt", "name": "Google Speech", "role": "Pengenal suara", "icon": "mic", "tone": "#6fd3ff",
             "state": "ok" if online else "down", "status": "Tersambung" if online else "Terputus",
-            "detail": (f"dikenali ±{_seconds(took)}" if took is not None else "siap") if online else "offline: pakai Whisper di laptop",
+            "detail": detail,
             "stats": stats}
 
 
 def _whisper() -> dict:
     import local_stt
-    loaded = list(getattr(local_stt, "_models", {}) or {})
-    gpu = False
-    try:
-        gpu = bool(local_stt._cuda_ok())
-    except Exception:
-        pass
-    ready = bool(loaded) or local_stt.available(local_stt.GATE_MODEL)
+    loaded = local_stt.loaded_devices()
+    devices = list(dict.fromkeys(device for _, device in loaded))
+    ready = bool(loaded) or local_stt.available(local_stt.GATE_MODEL) or local_stt.available(local_stt.OFFLINE_MODEL)
     stats = [["Dipakai untuk", "mendengar nama Digidaw lebih cepat, dan pengganti Google saat offline"],
-             ["Model dimuat", ", ".join(loaded) or "belum"], ["Berjalan di", "GPU" if gpu else "CPU"], ["Kuota", "tanpa batas (lokal)"]]
+             ["Model dimuat", ", ".join(size for size, _ in loaded) or "belum"],
+             ["Berjalan di", " + ".join(devices) or "belum dimuat"], ["Kuota", "tanpa batas (lokal)"]]
     return {"id": "whisper", "name": "Whisper", "role": "Telinga lokal", "icon": "wave", "tone": "#9fe870",
-            "state": "ok" if ready else "off", "status": ("Siap di GPU" if gpu else "Siap") if ready else "Tidak terpasang",
-            "detail": ", ".join(loaded) + (" · GPU" if gpu else " · CPU") if loaded else "lokal, tanpa kuota", "stats": stats}
+            "state": "ok" if ready else "off", "status": ("Siap di GPU" if "GPU" in devices else "Siap") if ready else "Tidak terpasang",
+            "detail": ", ".join(f"{size} · {device}" for size, device in loaded) or "lokal, tanpa kuota", "stats": stats}
 
 
 def _ardi() -> dict:
@@ -294,7 +299,9 @@ def _ardi() -> dict:
              ["Suara mulai (median hari ini)", _seconds(start)], ["Kalimat hari ini", str(spoken)],
              ["Memakai suara cadangan", str(counts.get("suara_cadangan", 0))], ["Jawaban terputus", str(counts.get("jawaban_terputus", 0))],
              ["Diminta ulang lewat sambungan baru", str(counts.get("edge_ditanya_lagi", 0))]]
-    if not ok:
+    if events.state.get("online") is False:
+        stats.append(["Kembali dicoba", "saat koneksi pulih"])
+    elif not ok:
         stats.append(["Kembali dicoba", f"pukul {_clock(engine.edge_down_until)}"])
     return {"id": "edge", "name": "Suara Ardi", "role": "Suara Digidaw", "icon": "speaker", "tone": "#4ad4ff",
             "state": "ok" if ok else "down", "status": "Tersambung" if ok else "Terputus",

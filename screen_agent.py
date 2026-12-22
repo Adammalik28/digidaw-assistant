@@ -305,6 +305,9 @@ def _ask_yes(description: str) -> tuple[bool, str]:
         said["yes"] = True
         return f"Baik {T}, saya lanjutkan."
     safety.guard(description, go, always=True)
+    if said.get("yes"):
+        _job["asking"] = False
+        return True, f"Baik {T}, saya lanjutkan."
     return _wait_for_answer(said, safety.question())
 
 

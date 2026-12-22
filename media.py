@@ -661,7 +661,7 @@ def _press_media_key(vk: int):
 
 _http = requests.Session()        # keeps the connection to YouTube warm between searches
 _search_cache: dict[str, tuple[float, list]] = {}
-_DEFAULT_SONG_CACHE_FILE = config.BASE_DIR / "data" / "songs.json"
+_DEFAULT_SONG_CACHE_FILE = config.STATE_DIR / "data" / "songs.json"
 SONG_CACHE_FILE = _DEFAULT_SONG_CACHE_FILE
 SONG_CACHE_MAX = 150
 FRESH_SONG_RE = re.compile(r"\b(?:lagu baru|versi lain|yang lain|cover lain|live)\b", re.IGNORECASE)

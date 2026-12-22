@@ -34,7 +34,7 @@ def fan_step(warm: float, target: float | None):
     return "up", step
 
 
-def steady_cpu_temperature(reads: int = 3, gap: float = 0.5) -> float | None:
+def steady_cpu_temperature(reads: int = 3, gap: float = 0.5, *, stop_below: float | None = None) -> float | None:
     """The lowest of a few readings: the level the CPU stays at. One reading catches a second of boost (90 degrees, back to 50 the next
     second, measured 11 Nov), and the fan was changed for that."""
     seen = []
@@ -44,6 +44,9 @@ def steady_cpu_temperature(reads: int = 3, gap: float = 0.5) -> float | None:
         value = system_control.temperatures(gpu=False).get("cpu")
         if value:
             seen.append(value)
+            # A single cool reading already rules out sustained heat this tick.
+            if stop_below is not None and value < stop_below:
+                break
     return min(seen) if seen else None
 HOT_FOR = 60                # the CPU has to stay at config.HEAT_ALERT_CELSIUS this long (a short peak is normal)...
 HOT_COOLDOWN = 1800         # ...and the warning is repeated at most every half hour
@@ -121,7 +124,7 @@ def check_bluetooth_trigger(announce, current_bt="AUTO", state: dict | None = No
             favs = habits.favourites("music")
             return media.play_youtube(favs[0], mix=True) if favs else media.media_control("play")
 
-        safety.guard(f"melanjutkan musik di {label}", _resume_or_fav, always=True, asking=asking, on_cancel=decline)
+        safety.guard(f"melanjutkan musik di {label}", _resume_or_fav, always=True, proactive_offer=True, asking=asking, on_cancel=decline)
         if announce(asking, "info", listen=config.FOLLOWUP_SECONDS, push=False):
             st["last_offer"] = now
             return True
@@ -144,23 +147,26 @@ def _top_process(by: str) -> str:
     procs = []
     for p in psutil.process_iter(["name", "memory_info"]):
         try:
-            if p.info["name"] in ("System Idle Process", "System") or p.pid == os.getpid():
+            info = getattr(p, "info", None) or {}
+            name = str(info.get("name") or "")
+            mem = info.get("memory_info")
+            if not name or name in ("System Idle Process", "System") or p.pid == os.getpid():
                 continue
             if by == "cpu":
                 p.cpu_percent(None)
-            procs.append(p)
-        except psutil.Error:
+            procs.append((p, name, mem))
+        except (psutil.Error, KeyError):
             continue
     if by == "cpu":
         time.sleep(1.0)
         scored = []
-        for p in procs:
+        for p, name, _ in procs:
             try:
-                scored.append((p.cpu_percent(None), p.info["name"]))
-            except psutil.Error:
+                scored.append((p.cpu_percent(None), name))
+            except (psutil.Error, KeyError):
                 continue
     else:
-        scored = [(p.info["memory_info"].rss, p.info["name"]) for p in procs if p.info["memory_info"]]
+        scored = [(mem.rss, name) for _, name, mem in procs if mem is not None]
     return max(scored)[1].removesuffix(".exe") if scored else "tidak diketahui"
 
 
@@ -225,7 +231,7 @@ def _make_step(announce):
                 announce(f"{T}, CPU bekerja {cpu:.0f} persen lebih dari satu menit. "
                          f"Penyebab terbesar: {_top_process('cpu')}.", "warning")
 
-            warm = config.FAN_SAFE_CELSIUS and steady_cpu_temperature()
+            warm = config.FAN_SAFE_CELSIUS and steady_cpu_temperature(stop_below=config.FAN_SAFE_CELSIUS)
             st["fan_warm"] = st["fan_warm"] + 1 if warm and warm >= config.FAN_SAFE_CELSIUS else 0
             if st["fan_warm"] * config.MONITOR_INTERVAL >= FAN_WARM_FOR:
                 target = pc_control.fan_target()
@@ -258,8 +264,9 @@ def _make_step(announce):
                 announce(f"{T}, memori hampir penuh ({ram:.0f} persen). "
                          f"Pemakai terbesar: {_top_process('ram')}.", "warning")
 
-            local_llm.tidy_runner()
+            # Decide whether to unload before considering a costly runner restart.
             local_llm.maybe_manage_vram()
+            local_llm.tidy_runner()
             check_bluetooth_trigger(announce)
 
             if not st["disk_alerted"]:

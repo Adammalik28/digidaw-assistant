@@ -44,7 +44,9 @@ _announce_fn = None
 _started = False
 _crash_announced = False
 _alerted_at: dict[str, float] = {}
+_incident_alert_count: dict[str, int] = {}
 _fail_streak: dict[str, int] = {}
+MAX_TOOL_ALERTS_PER_SESSION = 2
 _auto_healed_total = 0
 
 _tool_failures: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=10))
@@ -110,30 +112,24 @@ def _probe_tts() -> dict:
     try:
         import tts
         eng = getattr(tts, "tts_engine", None)
+        if events.state.get("online") is False and config.TTS_ENGINE in ("edge", "gtts"):
+            return {"id": "tts", "name": "Suara (TTS)", "state": "ok", "status": "Suara lokal",
+                    "detail": "Piper" if tts.PIPER_MODEL.exists() else "Suara sistem", "healable": False}
         down_until = float(getattr(eng, "edge_down_until", 0.0) or 0.0) if eng else 0.0
         now = time.time()
         if config.TTS_ENGINE == "edge" and down_until > now:
             rem = int(down_until - now)
             return {"id": "tts", "name": "Suara (TTS)", "state": "warn", "status": "Cadangan (Piper)",
                     "detail": f"Edge TTS sedang jeda pemulihan ({rem} dtk)", "healable": True}
-        # Check recent fallback/stutter spike from today's metrics under metrics._lock (thread-safe on midnight rollover)
-        try:
-            import metrics
-            if hasattr(metrics, "_today") and hasattr(metrics, "_lock"):
-                with metrics._lock:
-                    counts = dict(metrics._today().get("counts", {}))
-            else:
-                counts = {}
-            fb = int(counts.get("suara_cadangan", 0))
-            stutter = int(counts.get("suara_tersendat", 0))
-            if config.TTS_ENGINE == "edge" and fb >= 5:
+        # Only warn on active unrecovered fallback/stall spikes in the last 15 min (never nag all day over resolved morning blips)
+        if eng is not None and hasattr(eng, "recent_tts_issues"):
+            fb_recent, stall_recent = eng.recent_tts_issues(900.0)
+            if config.TTS_ENGINE == "edge" and fb_recent >= 4:
                 return {"id": "tts", "name": "Suara (TTS)", "state": "warn", "status": "Sering cadangan",
-                        "detail": f"Edge jatuh ke suara cadangan {fb}x hari ini", "healable": False}
-            if stutter >= 8:
+                        "detail": f"Edge jatuh ke suara cadangan {fb_recent}x dalam 15 menit terakhir", "healable": True}
+            if stall_recent >= 5:
                 return {"id": "tts", "name": "Suara (TTS)", "state": "warn", "status": "Tersendat",
-                        "detail": f"Suara tersendat {stutter}x hari ini", "healable": False}
-        except Exception:
-            pass
+                        "detail": f"Suara tersendat {stall_recent}x dalam 15 menit terakhir", "healable": True}
         label = "Edge Neural" if config.TTS_ENGINE == "edge" else str(config.TTS_ENGINE).upper()
         return {"id": "tts", "name": "Suara (TTS)", "state": "ok", "status": "Sehat",
                 "detail": label, "healable": True}
@@ -143,20 +139,43 @@ def _probe_tts() -> dict:
 
 
 def _probe_stt() -> dict:
+    def report(state, status, detail, *, healable=False):
+        return {"id": "stt", "name": "Pendengaran (STT)", "state": state,
+                "status": status, "detail": detail, "healable": healable}
+
     try:
-        voice_on = bool(events.state.get("voice_enabled"))
-        if not voice_on:
-            import stt
-            if stt.is_mic_working():
-                return {"id": "stt", "name": "Pendengaran (STT)", "state": "off", "status": "Mode teks",
-                        "detail": "Mikrofon tersedia tapi berjalan di mode teks", "healable": False}
-            return {"id": "stt", "name": "Pendengaran (STT)", "state": "down", "status": "Mikrofon tidak aktif",
-                    "detail": "Mikrofon tidak terdeteksi oleh PipeWire/audio", "healable": False}
-        return {"id": "stt", "name": "Pendengaran (STT)", "state": "ok", "status": "Mendengarkan",
-                "detail": "WebRTC VAD + Wake Word aktif", "healable": False}
+        import stt
+        if not events.state.get("voice_enabled"):
+            if events.state.get("text_mode") or stt.is_mic_working():
+                return report("off", "Mode teks", "Pengenalan suara dinonaktifkan")
+            return report("down", "Mikrofon tidak aktif", "Mikrofon tidak terdeteksi oleh PipeWire/audio")
+        if os.environ.get("SDL_AUDIODRIVER") != "dummy":
+            import pc_control
+            pct, muted = pc_control.get_mic_status()
+            if muted:
+                return report("off", "Mikrofon dibisukan",
+                              f"Tekan {config.PUSH_TO_TALK_HOTKEY.upper()} atau tombol mikrofon di HUD untuk bicara.")
+            if pct == 0:
+                return report("off", "Volume mikrofon 0%", "Naikkan volume mikrofon jika ingin bicara.")
+            if pc_control.mic_needs_restore(pct, muted):
+                return report("warn", f"Mikrofon pelan ({pct}%)", f"Volume mikrofon hanya {pct}%", healable=True)
+        if not stt.stt_engine.online:
+            if stt.offline_available():
+                events.set_voice_input(recognition="local")
+                return report("ok", "Pengenalan lokal", "Whisper mengenali perintah tanpa internet")
+            events.set_voice_input(recognition="unavailable")
+            return report("warn", "Pengenalan suara offline tidak tersedia", "Perintah ketik tetap bisa digunakan")
+        if config.STT_PRIVACY_MODE:
+            import local_stt
+            if stt.stt_engine.gate_failed or not local_stt.available(local_stt.GATE_MODEL):
+                events.set_voice_input(recognition="manual")
+                return report("warn", "Pemeriksaan panggilan belum siap",
+                              "Gunakan tombol mikrofon atau ketik perintah sampai Whisper tersedia.")
+        events.set_voice_input(recognition="online")
+        detector = "WebRTC VAD" if stt.stt_engine.mode == "vad" else "Ambang energi"
+        return report("ok", "Mendengarkan", detector)
     except Exception as e:
-        return {"id": "stt", "name": "Pendengaran (STT)", "state": "warn", "status": "Tidak terbaca",
-                "detail": str(e)[:120], "healable": False}
+        return report("warn", "Tidak terbaca", str(e)[:120])
 
 
 def _probe_notifications() -> dict:
@@ -355,6 +374,13 @@ def _norm_cmd(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", (text or "").lower())).strip()
 
 
+_USER_MISS_RE = re.compile(
+    r"\b(?:tidak ditemukan|tidak ada|belum ada|tidak dikenal|bukan nama|sudah kosong|masih kosong|"
+    r"tidak valid|melebihi|belum terpasang|belum diatur|tidak tersedia|tidak cocok|sudah terbaru|sudah aktif|sudah mati)\b",
+    re.IGNORECASE,
+)
+
+
 def note_command_outcome(text: str, calls: list[tuple], reply: str):
     """Inspect each completed user turn for repeated tool failures or repeated failed user commands."""
     now = time.time()
@@ -362,7 +388,7 @@ def note_command_outcome(text: str, calls: list[tuple], reply: str):
     reply_txt = str(reply or "")
     failed_turn = bool(_FAIL_REPLY_RE.search(reply_txt))
 
-    # 1. Track repeated failures of the same tool
+    # 1. Track repeated INTERNAL failures of the same tool (skip normal user-input misses like "'selfie' tidak ditemukan")
     for entry in (calls or []):
         try:
             tool_name = str(entry[0] or "")
@@ -371,7 +397,7 @@ def note_command_outcome(text: str, calls: list[tuple], reply: str):
             continue
         if not tool_name or tool_name in ("check_digidaw_health", "heal_digidaw", "diagnose_digidaw_with_antigravity"):
             continue
-        if _FAIL_REPLY_RE.search(tool_out):
+        if _FAIL_REPLY_RE.search(tool_out) and not _USER_MISS_RE.search(tool_out):
             q = _tool_failures[tool_name]
             q.append(now)
             recent_fails = [t for t in q if now - t <= TOOL_FAIL_WINDOW_SEC]
@@ -384,7 +410,7 @@ def note_command_outcome(text: str, calls: list[tuple], reply: str):
                     detail=tool_out[:180],
                     recoverable=False,
                 )
-        else:
+        elif not _USER_MISS_RE.search(tool_out):
             # Tool succeeded cleanly -> clear its failure streak & resolve any active warning
             _tool_failures.pop(tool_name, None)
             diag.resolve(f"tool.{tool_name}", healed=True, note="Berhasil dijalankan kembali")
@@ -437,15 +463,20 @@ def _heal_tts() -> tuple[bool, str]:
         import tts
         if config.TTS_ENGINE != "edge":
             return False, f"mode {config.TTS_ENGINE} tidak perlu reset Edge"
+        if events.state.get("online") is False:
+            return False, "suara lokal tetap digunakan selama offline"
         eng = getattr(tts, "tts_engine", None)
         if eng is None:
             return False, "mesin TTS belum aktif"
         did = False
-        if float(getattr(eng, "edge_down_until", 0.0) or 0.0) > time.time():
+        has_recent = hasattr(eng, "recent_tts_issues") and eng.recent_tts_issues(900.0) != (0, 0)
+        if float(getattr(eng, "edge_down_until", 0.0) or 0.0) > time.time() or has_recent:
             eng.edge_down_until = 0.0
-            did = True
-            if hasattr(eng, "link") and hasattr(eng.link, "prewarm"):
+            if hasattr(eng, "reset_health_window"):
+                eng.reset_health_window()
+            elif hasattr(eng, "link") and hasattr(eng.link, "prewarm"):
                 eng.link.prewarm()
+            did = True
         elif hasattr(eng, "link") and hasattr(eng.link, "is_warm") and not eng.link.is_warm():
             eng.link.prewarm()
             did = True
@@ -495,6 +526,22 @@ def _heal_keyboard_light() -> tuple[bool, str]:
         return False, str(e)[:100]
 
 
+def _heal_stt() -> tuple[bool, str]:
+    try:
+        import pc_control
+        if not events.state.get("voice_enabled"):
+            return False, "pengenalan suara tidak aktif"
+        # The mic may have been muted since the last probe. Only re-check gain here.
+        restored, old_pct = pc_control.ensure_mic_level()
+        if restored:
+            note = f"volume mikrofon dinaikkan dari {old_pct}% ke {pc_control.MIC_RESTORE_PCT}%"
+            diag.resolve("stt", healed=True, note=note)
+            return True, note
+        return False, "pengaturan mikrofon tidak diubah"
+    except Exception as e:
+        return False, str(e)[:100]
+
+
 def attempt_heal(target: str = "all") -> dict:
     """Run safe, non-destructive self-healing steps on one subsystem or all degraded healable organs."""
     global _auto_healed_total
@@ -502,12 +549,14 @@ def attempt_heal(target: str = "all") -> dict:
     healers = {
         "notifications": _heal_notifications,
         "tts": _heal_tts,
+        "stt": _heal_stt,
         "ollama": _heal_ollama,
         "keyboard_light": _heal_keyboard_light,
     }
     snap = probe_all(force=True)
     if key == "all":
-        targets = [s["id"] for s in snap["subsystems"] if s["state"] in ("warn", "down") and s["id"] in healers]
+        targets = [s["id"] for s in snap["subsystems"]
+                   if s["state"] in ("warn", "down") and s.get("healable") and s["id"] in healers]
         # Always include keyboard_light stale check silently if available
         if "keyboard_light" not in targets:
             targets.append("keyboard_light")
@@ -533,6 +582,9 @@ def attempt_heal(target: str = "all") -> dict:
     for s in fresh["subsystems"]:
         if s["state"] == "ok":
             diag.resolve(s["id"], healed=bool(healed))
+        elif key == "all" and s["state"] in ("warn", "down") and s["id"] not in targets:
+            # A missing key or model still needs attention even without an automatic repair.
+            remaining.append(f"{s['name']}: {s['status']}")
     emit_hud(force=True)
 
     if healed and not remaining:
@@ -585,7 +637,7 @@ def check_and_notify(announce=None, *, allow_heal: bool = True) -> list[str]:
     # 1. Try silent Tier-1 healing for transient recoverable subsystems before considering alerting
     if allow_heal:
         for s in snap["subsystems"]:
-            if s["id"] in ("notifications", "tts") and s["state"] in ("warn", "down") and s.get("healable"):
+            if s["id"] in ("notifications", "tts", "stt") and s["state"] in ("warn", "down") and s.get("healable"):
                 res = attempt_heal(s["id"])
                 if res["healed"]:
                     snap = res["health"]
@@ -609,6 +661,7 @@ def check_and_notify(announce=None, *, allow_heal: bool = True) -> list[str]:
             "mengirim catatan crash Digidaw ke Antigravity",
             diagnose_digidaw_with_antigravity,
             always=True,
+            proactive_offer=True,
             asking=msg,
             on_cancel=lambda: persona._pronouns(f"Baik, {T}. Bilang 'cek kesehatan Digidaw' kapan saja kalau mau lihat rinciannya."),
         )
@@ -650,6 +703,7 @@ def check_and_notify(announce=None, *, allow_heal: bool = True) -> list[str]:
                 "menyalakan ulang Ollama",
                 lambda: heal_digidaw("ollama"),
                 always=True,
+                proactive_offer=True,
                 asking=msg,
                 on_cancel=lambda: persona._pronouns(f"Baik, {T}, sementara saya lanjut lewat Gemini dulu."),
             )
@@ -674,7 +728,7 @@ def check_and_notify(announce=None, *, allow_heal: bool = True) -> list[str]:
             continue
         key = str(inc.get("key") or "")
         sev = str(inc.get("severity") or "warning")
-        if key.startswith(("tool.", "ux.")) and _cooldown_ok(key, sev):
+        if key.startswith(("tool.", "ux.")) and _cooldown_ok(key, sev) and _incident_alert_count.get(key, 0) < MAX_TOOL_ALERTS_PER_SESSION:
             msg = persona._pronouns(
                 f"{T}, saya mendeteksi masalah internal: {inc['what']}. "
                 f"Mau saya serahkan ke Antigravity untuk dianalisis?"
@@ -683,11 +737,13 @@ def check_and_notify(announce=None, *, allow_heal: bool = True) -> list[str]:
                 "mengirim catatan error Digidaw ke Antigravity",
                 diagnose_digidaw_with_antigravity,
                 always=True,
+                proactive_offer=True,
                 asking=msg,
                 on_cancel=lambda: persona._pronouns(f"Baik, {T}, catatannya tetap saya simpan."),
             )
             if ann(msg, "warning", listen=config.FOLLOWUP_SECONDS, push=False):
                 _alerted_at[key] = time.time()
+                _incident_alert_count[key] = _incident_alert_count.get(key, 0) + 1
                 spoken.append(msg)
                 return spoken
             safety.cancel()
@@ -773,6 +829,12 @@ def diagnose_digidaw_with_antigravity() -> str:
     if "saya kirim" in reply.lower():
         diag.resolve("process.crash", note="Dikirim ke Antigravity untuk dianalisis")
         diag.resolve("ux.repeat_struggle", note="Dikirim ke Antigravity untuk dianalisis")
+        # Pause proactive re-nagging for active tool.* incidents already handed to Antigravity
+        now = time.time()
+        for inc in snap.get("incidents", []):
+            k = str(inc.get("key") or "")
+            if k.startswith("tool.") and not inc.get("resolved"):
+                _alerted_at[k] = now + 6 * 3600
         emit_hud(force=True)
     return reply
 
@@ -786,6 +848,7 @@ def reset_for_tests():
         _started = False
         _crash_announced = False
         _alerted_at.clear()
+        _incident_alert_count.clear()
         _fail_streak.clear()
         _auto_healed_total = 0
         _tool_failures.clear()

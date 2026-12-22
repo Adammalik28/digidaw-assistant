@@ -13,8 +13,8 @@ from pathlib import Path
 import config
 
 KB_DIR = Path("/sys/devices/platform/acer-wmi/four_zoned_kb")
-STATE_FILE = Path(config.BASE_DIR) / "logs" / "keyboard_light.json"     # what to bring back, kept across a restart in the night
-LAST_LIT_FILE = Path(config.BASE_DIR) / "logs" / "keyboard_light_pref.json"  # remembers the user's last RGB effect/colour across reboots/Fn-off
+STATE_FILE = config.LOG_DIR / "keyboard_light.json"     # what to bring back, kept across a restart in the night
+LAST_LIT_FILE = config.LOG_DIR / "keyboard_light_pref.json"  # remembers the user's last RGB effect/colour across reboots/Fn-off
 _lock = threading.Lock()
 
 COLORS: dict[str, tuple[str, str]] = {

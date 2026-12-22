@@ -246,6 +246,11 @@ def test_media_control_next_when_paused():
 
 
 def test_notes_manager_routes_and_api():
+    with tempfile.TemporaryDirectory() as notes, patch("config.NOTES_DIR", notes):
+        _check_notes_manager()
+
+
+def _check_notes_manager():
     import everyday, hud_server
 
     phrases = [
@@ -376,10 +381,8 @@ def test_personal_rapport_and_deadlines():
     assert "stres" in stress_reply.lower() or "napas" in stress_reply.lower()
 
     # 4. Test deadline extraction with mock note
-    notes_path = Path(config.NOTES_DIR).expanduser()
-    test_note = notes_path / "test_deadline_temp.txt"
-    try:
-        notes_path.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as notes, patch.object(config, "NOTES_DIR", notes):
+        test_note = Path(notes) / "deadline.txt"
         target_date = datetime.date.today() + datetime.timedelta(days=2)
         test_note.write_text(f"Catatan Kuliah\nDeadline tugas kecerdasan buatan tanggal {target_date.day}\nJangan lupa dikumpul.\n", encoding="utf-8")
 
@@ -393,9 +396,6 @@ def test_personal_rapport_and_deadlines():
 
         alert = personal_rapport.urgent_deadline_alert()
         assert alert is not None and "kecerdasan buatan" in alert.lower()
-    finally:
-        if test_note.exists():
-            test_note.unlink()
 
 
 def test_offline_tfidf_semantic_memory():

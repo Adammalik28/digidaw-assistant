@@ -87,15 +87,15 @@ LAMP_TOOLS = ("lamp_power", "lamp_brightness", "lamp_color", "lamp_scene")
 
 
 def load() -> dict:
-    if not PROTOCOLS_FILE.exists():
-        save(DEFAULT_PROTOCOLS)
-        return json.loads(json.dumps(DEFAULT_PROTOCOLS))
     protocols = storage.load_json(PROTOCOLS_FILE)
+    missing = not PROTOCOLS_FILE.exists()
     if not isinstance(protocols, dict):
+        if missing:
+            save(DEFAULT_PROTOCOLS)
         return json.loads(json.dumps(DEFAULT_PROTOCOLS))
     changed = _add_lamp_steps(protocols)
     changed = _to_smart_sleep(protocols) or changed
-    if changed:
+    if changed or missing:
         save(protocols)
     return protocols
 
@@ -112,7 +112,7 @@ def names() -> frozenset:
     """The routines' names, read only (no migration, nothing saved): for a route, which has to stay quick and pure."""
     if time.time() - _names_seen["at"] > 5:
         try:
-            data = storage.load_json(PROTOCOLS_FILE) if PROTOCOLS_FILE.exists() else DEFAULT_PROTOCOLS
+            data = storage.load_json(PROTOCOLS_FILE, DEFAULT_PROTOCOLS)
         except Exception:
             data = DEFAULT_PROTOCOLS
         _names_seen.update(at=time.time(), names=frozenset(str(k).lower() for k in data) if isinstance(data, dict) else frozenset())
@@ -154,6 +154,7 @@ def _add_lamp_steps(protocols: dict) -> bool:
 
 def save(protocols: dict):
     storage.save_json(PROTOCOLS_FILE, protocols, backup=True, indent=2)
+    _names_seen["at"] = 0.0
 
 
 def _resolve(name: str, protocols: dict) -> str | None:
@@ -394,6 +395,10 @@ def step_words(step: dict) -> str:
     if step.get("say"):
         return step["say"]
     tool, args = step.get("tool", ""), step.get("args", {}) or {}
+    if tool == "switch_workspace":
+        return "pindah ke workspace " + str(args.get("workspace", ""))
+    if tool == "lamp_brightness":
+        return "kecerahan lampu " + str(args.get("percent", ""))
     if tool == "lamp_power":
         return "nyalakan lampu" if args.get("on") else "matikan lampu"
     if tool == "media_control":
