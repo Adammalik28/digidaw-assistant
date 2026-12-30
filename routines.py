@@ -47,7 +47,7 @@ FORGET_RE = re.compile(r"(?:tolong |coba )?lupakan (?:kata|arti|ucapan|koreksi) 
 PROTECTED_WORDS = {"ya", "iya", "tidak", "batal", "stop", "sudah", "selesai", "buka", "tutup", "pindah", "putar", "digidaw", "jam",
                    "lampu", "volume", "matikan", "nyalakan", "hapus", "mode", "rutinitas"}
 # a routine doesn't send a message for the user, start another routine, or click around by itself
-NOT_IN_ROUTINE = {"run_protocol", "activate_class_mode", "create_protocol", "delete_protocol", "do_on_screen", "click_on_screen", "reply_message", "_repeat", "_ask"}
+NOT_IN_ROUTINE = {"run_protocol", "activate_class_mode", "create_protocol", "delete_protocol", "do_on_screen", "click_on_screen", "point_and_speak", "reply_message", "_repeat", "_ask"}
 
 _teaching: dict = {}              # name, steps (the words of each), at
 
@@ -98,6 +98,8 @@ def parse_step(phrase: str) -> tuple[list[dict], str]:
     workspace = brain._ws(tail[1]) if tail else ""
     explicit = bool(opening and opening["kind"] and opening["kind"] != "aplikasi")
     route = brain._route(habits.apply_aliases(low))
+    if route and route[0] == "point_and_speak":
+        return [], text
     if tail and route and route[0] != "open_on_workspace":      # "pindah ke workspace 2", "pindahkan firefox ke workspace 3"
         workspace = ""
     if not workspace and not explicit and not site_finder.is_address(body if not opening else opening["names"]) and understood(text):

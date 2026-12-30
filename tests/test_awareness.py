@@ -7,9 +7,11 @@ Run:  PYTHONPATH=. ~/.local/share/digidaw/venv/bin/python tests/test_awareness.p
 """
 import datetime
 import os
+import struct
 import sys
 import time
 from collections import namedtuple
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -54,6 +56,44 @@ def test_input_devices():
         'N: Name="ELAN Touchpad"\nH: Handlers=event13 mouse2\nB: EV=1b',
         'N: Name="Lid Switch"\nH: Handlers=event0\nB: EV=21'])
     assert presence.input_devices(listing) == ["/dev/input/event4", "/dev/input/event5", "/dev/input/event13"]
+
+
+def test_input_noise_does_not_pause_gestures():
+    # Synthetic input_event records only. No real input device is opened.
+    event = struct.Struct("@llHHi")
+    sync = event.pack(0, 0, 0, 0, 0)
+    noise = event.pack(0, 0, 17, 1, 1) + event.pack(0, 0, 4, 5, 123) + sync  # LED, MSC, SYN
+    batches = [noise, sync] + [noise + event.pack(0, 0, kind, 0, 1) + sync for kind in (1, 2, 3)]
+    io = Mock(O_RDONLY=os.O_RDONLY, O_NONBLOCK=os.O_NONBLOCK)
+    io.open.return_value = 42
+    io.read.side_effect = [item for data in batches for item in (data, BlockingIOError())]
+    with (patch.object(presence, "input_devices", return_value=["fake"]),
+          patch.object(presence, "os", io), patch.object(presence, "_watching", False),
+          patch.object(presence, "select") as poll, patch.object(presence, "_step") as step):
+        poll.select.side_effect = [([42], [], [])] * len(batches) + [StopIteration]
+        try:
+            presence._watch_linux()
+        except StopIteration:
+            pass
+        assert [c.args[1] for c in step.call_args_list] == [False, False, True, True, True], step.call_args_list
+
+
+def test_disconnected_input_is_reopened_even_if_the_path_is_reused():
+    for end in (b"", OSError("device gone")):
+        io = Mock(O_RDONLY=os.O_RDONLY, O_NONBLOCK=os.O_NONBLOCK)
+        io.open.side_effect = [42, 43]
+        io.read.side_effect = [end]
+        with (patch.object(presence, "input_devices", return_value=["fake"]),
+              patch.object(presence, "os", io), patch.object(presence, "_watching", False),
+              patch.object(presence, "select") as poll, patch.object(presence, "_step") as step):
+            poll.select.side_effect = [([42], [], []), StopIteration]
+            try:
+                presence._watch_linux()
+            except StopIteration:
+                pass
+            assert step.call_args.args[1] is False
+            io.close.assert_called_once_with(42)
+            assert poll.select.call_args.args[0] == [43]
 
 
 def test_messages():
@@ -124,7 +164,9 @@ def test_temperatures():
 
 if __name__ == "__main__":
     ok = True
-    for test in (test_presence, test_input_devices, test_messages, test_forecast, test_temperatures):
+    for test in (test_presence, test_input_devices, test_input_noise_does_not_pause_gestures,
+                 test_disconnected_input_is_reopened_even_if_the_path_is_reused,
+                 test_messages, test_forecast, test_temperatures):
         try:
             test()
             print(f"✓ {test.__name__}")

@@ -2454,6 +2454,11 @@ class DigidawCore:
         voiceprint.start()
         mind.start()
         assist.start()
+        try:
+            from digidaw import obsidian_brain
+            obsidian_brain.start_auto_sync()
+        except Exception:
+            pass
         next_health = time.time() + 600
         try:
             while not self.shutdown.is_set():

@@ -158,7 +158,7 @@ def test_the_hud_serves_and_streams_it():
     page = (Path(hud_server.__file__).parent / "hud" / "index.html").read_text(encoding="utf-8")
     assert 'case "ai_status"' in page and "renderDeck(ev.ai_status)" in page
     assert 'id="moreChips"' not in page and 'id="quickUsed"' not in page, "the buttons under the command bar are gone (asked 18 Nov)"
-    assert 'placeholder="Ketik perintah' not in page
+    assert 'id="cmdInput"' in page and '<kbd aria-hidden="true">/</kbd>' in page
     assert 'id="healthPanel"' not in page and "/api/health" not in page and '"/api/health"' not in server, \
         "the Health menu and /api/health endpoint are completely removed (asked 28 Nov)"
 

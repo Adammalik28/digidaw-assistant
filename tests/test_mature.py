@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,29 +58,85 @@ def test_backup_reader_keeps_a_complete_snapshot():
         assert backup.stat().st_mode & 0o777 == storage.PRIVATE
 
 
-def test_failed_json_save_does_not_change_recovery_value():
+@contextmanager
+def _temporary_store():
     with tempfile.TemporaryDirectory() as tmp, \
             patch.object(storage, "_RUNTIME_ENV", tmp), \
             patch.object(storage, "DB_PATH", Path(tmp) / "data" / "test.db"), \
-            patch.object(storage, "_db_conn", None), patch.object(storage, "_db_open_path", None):
-        path = Path(tmp) / "agenda.json"
+            patch.object(storage, "_db_conn", None), patch.object(storage, "_db_open_path", None), \
+            patch.object(storage, "_db_writes", 0):
         try:
-            storage.save_json(path, ["saved"])
-            for suffix in ("", "-wal", "-shm"):
-                db_file = Path(f"{storage.DB_PATH}{suffix}")
-                assert db_file.stat().st_mode & 0o777 == storage.PRIVATE, db_file.name
-            with patch.object(storage.os, "replace", side_effect=OSError("disk full")):
-                try:
-                    storage.save_json(path, ["not saved"])
-                except OSError:
-                    pass
-                else:
-                    raise AssertionError("save must report a failed file replacement")
-            assert storage.load_json(path) == ["saved"]
-            path.unlink()                  # Force recovery from SQLite, not from the primary.
-            assert storage.load_json(path) == ["saved"], "a failed save resurfaced in recovery"
+            yield Path(tmp)
         finally:
             storage.close_db()
+
+
+def test_failed_json_save_does_not_change_recovery_value():
+    with _temporary_store() as tmp:
+        path = tmp / "agenda.json"
+        storage.save_json(path, ["saved"])
+        for suffix in ("", "-wal", "-shm"):
+            db_file = Path(f"{storage.DB_PATH}{suffix}")
+            assert db_file.stat().st_mode & 0o777 == storage.PRIVATE, db_file.name
+        with patch.object(storage.os, "replace", side_effect=OSError("disk full")):
+            try:
+                storage.save_json(path, ["not saved"])
+            except OSError:
+                pass
+            else:
+                raise AssertionError("save must report a failed file replacement")
+        assert storage.load_json(path) == ["saved"]
+        path.unlink()                  # Force recovery from SQLite, not from the primary.
+        assert storage.load_json(path) == ["saved"], "a failed save resurfaced in recovery"
+
+
+def test_sqlite_recovers_the_exact_snapshot_written_to_json():
+    with _temporary_store() as tmp:
+        path = tmp / "agenda.json"
+        data = {"events": ["kuliah"]}
+        write = storage.write_atomic
+
+        def write_then_edit(*args, **kwargs):
+            write(*args, **kwargs)
+            data["events"].append("belum disimpan")  # A new edit arrives during disk I/O.
+
+        with patch.object(storage, "write_atomic", side_effect=write_then_edit):
+            storage.save_json(path, data, indent=1)
+        saved = storage.load_json(path)
+        assert saved == {"events": ["kuliah"]}
+        storage.close_db()
+        path.unlink()
+        assert storage.load_json(path) == saved, "SQLite must not include a later edit"
+
+
+def test_failed_mirror_write_does_not_block_next_transaction():
+    with _temporary_store() as tmp:
+        path = tmp / "agenda.json"
+        storage.save_json(path, {"events": []})
+        conn = storage.get_db()
+        conn.execute("CREATE TEMP TRIGGER reject_update BEFORE UPDATE ON kv_store "
+                     "BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END")
+        with patch("builtins.print") as error:
+            storage.save_json(path, {"events": ["new"]})
+        assert error.called and storage.load_json(path) == {"events": ["new"]}
+        assert storage.db_get("agenda") == {"events": []}
+        conn.execute("DROP TRIGGER reject_update")
+        assert storage.db_update("counter", 0, lambda n: n + 1) == 1
+
+
+def test_sqlite_retries_after_an_unreadable_database_is_replaced():
+    with _temporary_store() as tmp:
+        path = tmp / "agenda.json"
+        storage.DB_PATH.parent.mkdir()
+        storage.DB_PATH.write_bytes(b"unreadable database")
+        with patch("builtins.print") as error:
+            storage.save_json(path, {"events": []})
+        assert error.called and storage.load_json(path) == {"events": []}
+        storage.DB_PATH.rename(tmp / "broken.db")  # Simulate an external repair.
+        storage.save_json(path, {"events": ["kelas"]})
+        storage.close_db()
+        path.unlink()
+        assert storage.load_json(path) == {"events": ["kelas"]}, "failed connection was reused"
 
 
 def test_missing_settings_and_protocols_recover():
@@ -299,6 +356,9 @@ if __name__ == "__main__":
     ok = True
     for test in (test_storage_survives_damage, test_backup_reader_keeps_a_complete_snapshot,
                  test_failed_json_save_does_not_change_recovery_value,
+                 test_sqlite_recovers_the_exact_snapshot_written_to_json,
+                 test_failed_mirror_write_does_not_block_next_transaction,
+                 test_sqlite_retries_after_an_unreadable_database_is_replaced,
                  test_missing_settings_and_protocols_recover, test_log_has_times_and_no_messages, test_alarm_keeps_laptop_awake,
                  test_alarm_loud_enough_and_next_ring, test_service_and_heartbeat, test_core_alive,
                  test_router_fixes_from_the_log, test_repeat_and_corrections_keep_separate_memories,

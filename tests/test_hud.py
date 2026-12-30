@@ -63,14 +63,14 @@ def test_commands_are_acknowledged_only_after_acceptance():
 
 
 def test_every_element_the_script_uses_exists():
-    for name in ("index.html", "mobile.html"):
+    for name in ("index.html", "graph.html", "obsidian_tasks.html", "mobile.html"):
         html = page(name)
         missing = looked_up(html) - ids(html)
         assert not missing, f"{name}: {sorted(missing)}"
 
 
 def test_every_address_is_answered_by_its_server():
-    for name, server in (("index.html", SERVER), ("agenda.html", SERVER), ("mobile.html", PHONE_SERVER)):
+    for name, server in (("index.html", SERVER), ("agenda.html", SERVER), ("graph.html", SERVER), ("obsidian_tasks.html", SERVER), ("mobile.html", PHONE_SERVER)):
         for path in called(page(name)):
             family = path.rsplit("/", 1)[0] + "/"        # (/api/share/link: the server takes everything under /api/share/)
             assert f'"{path}' in server or f'"{family}"' in server, f"{name} calls {path}"
@@ -107,7 +107,7 @@ def test_the_phone_can_set_an_alarm_in_words_the_router_understands():
 
 
 def test_no_private_address_or_secret_in_the_pages():
-    for name in ("index.html", "mobile.html", "agenda.html"):
+    for name in ("index.html", "mobile.html", "agenda.html", "graph.html", "obsidian_tasks.html"):
         html = page(name)
         assert not re.search(r"192\.168\.\d+\.\d+:\d+", html), name
         assert "AIza" not in html, name

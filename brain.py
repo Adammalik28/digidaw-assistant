@@ -141,6 +141,12 @@ def _logged(fn):
         arg_str = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
         console.print(f"[dim cyan]  ⚙ {fn.__name__}({arg_str})[/dim cyan]")
         events.emit("tool", name=fn.__name__, args={k: str(v)[:80] for k, v in kwargs.items()})
+        try:
+            from digidaw import obsidian_brain as _ob
+            _mod = getattr(fn, "__module__", "")
+            events.emit("neural_fire", tool=fn.__name__, module=_mod, domain=_ob.domain_for_tool(fn.__name__, _mod))
+        except Exception:
+            pass
         way_back = undo.snapshot(fn.__name__, kwargs)       # how things are now, for "kembalikan"
         try:
             result = fn(*args, **kwargs)
@@ -155,8 +161,12 @@ def _logged(fn):
             if turn and not safety.has_pending() and workflow.completed_result(result):
                 turn.mark("e2e_tool")
             with _state_lock:
-                _tool_results.append(str(result))
                 _tools_used.append(fn.__name__)
+                if fn.__name__ == "point_and_speak":
+                    # Retain tool metadata, never a second copy of the target in AI or habit history.
+                    _calls_this_turn.append((fn.__name__, dict(kwargs), ""))
+                    return result
+                _tool_results.append(str(result))
                 _calls_this_turn.append((fn.__name__, dict(kwargs), str(result)))
             try:
                 if getattr(_command_local, "id", None) == _current_command and not protocols.running():
@@ -286,14 +296,16 @@ def forget_correction(word: str) -> str:
 import agent_monitor
 import automations
 import gesture_mouse
+import point_speak
 import local_rag
+import obsidian_notes
 import self_health
 import setup_manager
 import workspace_sessions
 
 ALL_SKILLS = (everyday.AI_TOOLS + web_agent.AI_TOOLS + morning_report.AI_TOOLS + quick_facts.AI_TOOLS + sysadmin.AI_TOOLS + name_spotter.AI_TOOLS + sc.AI_TOOLS + media.AI_TOOLS + window_manager.AI_TOOLS + ai_skills.AI_TOOLS
               + protocols.AI_TOOLS + hud_server.AI_TOOLS + project_builder.AI_TOOLS + security_scan.AI_TOOLS + antigravity_analysis.AI_TOOLS + screen_context.AI_TOOLS + generator.AI_TOOLS + alarms.AI_TOOLS + agenda.AI_TOOLS + mobile_server.AI_TOOLS + gcal_sync.AI_TOOLS + notifications.AI_TOOLS + weather.AI_TOOLS + smarthome.AI_TOOLS + home_auto.AI_TOOLS + watchers.AI_TOOLS + daily.AI_TOOLS + whatsapp.AI_TOOLS + metrics.AI_TOOLS + pc_control.AI_TOOLS + file_tools.AI_TOOLS + screen_agent.AI_TOOLS + mind.AI_TOOLS + undo.AI_TOOLS + assist.AI_TOOLS + keyboard_light.AI_TOOLS
-              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS + setup_manager.AI_TOOLS + gesture_mouse.AI_TOOLS + local_rag.AI_TOOLS + self_health.AI_TOOLS
+              + agent_monitor.AI_TOOLS + automations.AI_TOOLS + workspace_sessions.AI_TOOLS + setup_manager.AI_TOOLS + gesture_mouse.AI_TOOLS + local_rag.AI_TOOLS + obsidian_notes.AI_TOOLS + self_health.AI_TOOLS
               + [ai_status, learned_habits, forget_correction, say])
 def _usable(fn) -> bool:
     """Gemini must be able to build a schema from the function signature; one bad tool would make every
@@ -346,6 +358,8 @@ def _build_verified_tools(skills) -> list:
 
 TOOLS = _build_verified_tools(ALL_SKILLS)
 TOOL_MAP = {f.__name__: f for f in TOOLS}
+# Cursor targets are resolved only for direct commands, never selected by a generative model.
+TOOL_MAP["point_and_speak"] = _logged(point_speak.point_and_speak)
 mind.RUN = lambda tool, args: TOOL_MAP[tool](**(args or {})) if tool in TOOL_MAP else ""      # what a habit offers is done by the same skills
 
 
@@ -373,6 +387,11 @@ def _system_prompt() -> str:
                    "(open_project opens it).")
     try:
         prompt += habits.prompt_hint()
+    except Exception:
+        pass
+    try:
+        from digidaw import obsidian_brain as _ob
+        prompt += _ob.custom_instructions_prompt()
     except Exception:
         pass
     return prompt
@@ -466,14 +485,23 @@ _GEMINI_DOMAIN_CLUSTERS: list[tuple[re.Pattern, set[str], set[str]]] = [
      {"analyze_screen", "debug_screen", "capture_agenda_from_screen", "take_screenshot", "open_last_screenshot",
       "close_last_screenshot", "copy_screen_text", "explain_last_error", "click_here", "screen_record"}),
     (re.compile(r"\b(?:file|berkas|folder|direktori|dokumen|pdf|doc|docx|excel|xlsx|ppt|pptx|catatan|note|notepad|materi|indeks|"
+                r"obsidian|vault|skill|skills|playbook|sop|jurnal|harian|daily|"
                 r"clipboard|salin|copy|kopi|tempel|paste|ketik|tulis|dikte|tekan|tombol|shortcut|hapus|buang|"
                 r"pindah|rename|ganti nama|sampah|trash|recycle|bersih\w*|pembersihan|cache|temp|penyimpanan|storage|disk|ssd|aur|yay|paru|pacman|journal)\b", re.I),
-     {"file_tools", "rag_skills", "local_rag"},
+     {"file_tools", "rag_skills", "local_rag", "obsidian_notes"},
      {"open_folder", "create_folder", "find_files", "open_file", "delete_file", "open_project", "project_location",
       "empty_recycle_bin", "recycle_bin_status", "clean_temp_files", "system_cleanup", "storage_cleanup_status", "list_notes",
       "open_last_note", "close_notes_window", "delete_last_note", "append_to_last_note", "read_last_note", "get_clipboard",
       "set_clipboard", "clipboard_history", "paste_previous", "type_text", "press_keys", "start_dictation",
-      "index_local_knowledge", "search_local_knowledge", "knowledge_index_status"}),
+      "index_local_knowledge", "search_local_knowledge", "knowledge_index_status",
+      "obsidian_add_note", "obsidian_daily_log", "obsidian_list_notes", "obsidian_read_note", "obsidian_search", "obsidian_open_note", "obsidian_open_all_notes",
+      "obsidian_link_notes", "obsidian_update_skill", "obsidian_add_task", "obsidian_complete_task",
+      "obsidian_save_last_analysis", "obsidian_save_dev_log", "obsidian_daily_recap", "obsidian_quiz", "obsidian_vault_insights",
+      "obsidian_list_tasks", "obsidian_reschedule_task", "open_obsidian_tasks", "close_obsidian_tasks",
+      "obsidian_sync_brain", "obsidian_open_brain",
+      "obsidian_open_canvas", "obsidian_reload_instructions", "obsidian_open_instructions",
+      "obsidian_run_playbook", "obsidian_weekly_review",
+      "open_knowledge_graph", "close_knowledge_graph"}),
     (re.compile(r"\b(?:buka|tutup|close|keluar|pindah|beralih|fokus|jendela|window|workspace|ws|ruang kerja|sesi|layout|"
                 r"aturan|otomasi|protokol|protocol|rutinitas|mode senyap|tanpa suara|mode bisu|mode mute|mode silent|bersuara|eksekusi langsung|senyap|diam|hud|setup|pengaturan|hp|qr|wi ?fi|bluetooth|headset|"
                 r"kipas|fan|daya|power|audio|speaker|mikrofon|mic|skrip|script|dnd|jangan ganggu|notif|"
@@ -584,6 +612,7 @@ def reset_conversation():
         _history = []
     _dialog.clear()
     _unsynced.clear()
+    point_speak.forget()
 
 
 def _combine(results: list[str]) -> str:
@@ -1200,8 +1229,16 @@ LOCAL_TOOL_GROUPS = [
     (r"pesan|chat|notif|notifikasi|whatsapp|telegram|email|surel|obrolan|grup|telepon|telpon|telfon|nelpon|menelepon|menelpon|panggilan|missed call", [
         "read_notifications", "summarize_notifications"]),
     (r"balas|bales|kirim (?:pesan|wa|whatsapp)", ["reply_message"]),
-    (r"file|berkas|folder|direktori|dokumen|materi|indeks|unduhan|download", [
-        "open_folder", "open_file", "find_files", "search_local_knowledge", "index_local_knowledge", "knowledge_index_status"]),
+    (r"file|berkas|folder|direktori|dokumen|materi|indeks|unduhan|download|obsidian|vault|skill|playbook|harian", [
+        "open_folder", "open_file", "find_files", "search_local_knowledge", "index_local_knowledge", "knowledge_index_status",
+        "obsidian_add_note", "obsidian_daily_log", "obsidian_list_notes", "obsidian_read_note", "obsidian_search", "obsidian_open_note", "obsidian_open_all_notes",
+        "obsidian_link_notes", "obsidian_update_skill", "obsidian_add_task", "obsidian_complete_task",
+        "obsidian_save_last_analysis", "obsidian_save_dev_log", "obsidian_daily_recap", "obsidian_quiz", "obsidian_vault_insights",
+        "obsidian_list_tasks", "obsidian_reschedule_task", "open_obsidian_tasks", "close_obsidian_tasks",
+        "obsidian_sync_brain", "obsidian_open_brain",
+        "obsidian_open_canvas", "obsidian_reload_instructions", "obsidian_open_instructions",
+        "obsidian_run_playbook", "obsidian_weekly_review",
+        "open_knowledge_graph", "close_knowledge_graph"]),
     (r"ketik|ketikkan|tekan|shortcut|tombol|enter", ["type_text", "press_keys"]),
     (r"screenshot|screenshoot|tangkap layar|tangkapan layar", ["take_screenshot", "open_last_screenshot", "close_last_screenshot"]),
     (r"ingat|lupa|tentang saya|tentang aku|kebiasaan|favorit|kesukaan|pelajari|saran rutinitas", [
@@ -1267,6 +1304,11 @@ def _local_system_prompt(offline: bool) -> str:
                    "butuh internet.")
     try:
         prompt += habits.prompt_hint()
+    except Exception:
+        pass
+    try:
+        from digidaw import obsidian_brain as _ob
+        prompt += _ob.custom_instructions_prompt()
     except Exception:
         pass
     return prompt
@@ -1460,6 +1502,11 @@ def _talk_prompt(offline: bool, text: str = "") -> str:
             prompt += habits.prompt_hint()
         except Exception:
             pass
+    try:
+        from digidaw import obsidian_brain as _ob
+        prompt += _ob.custom_instructions_prompt()
+    except Exception:
+        pass
     if AMBIENT_TALK_RE.search(text):
         vibe = _ambient_vibe()
         if vibe:
@@ -1967,11 +2014,18 @@ def _think(text: str) -> str | None:
         reply = _local_search_answer(text)             # "harga emas hari ini": searched + answered here, ~2.5 s
         if reply and not NOT_FOUND_RE.search(reply):
             return reply
-    prefer_local = mode == "hybrid" and (performance.cooling("Gemini") or performance.slow_link("gemini_first", 6))
-    cold_local = mode == "hybrid" and not prefer_local and local_llm.is_cold() and bool(llm.configured_keys())
+    has_cloud = mode == "hybrid" and bool(llm.configured_keys())
+    cloud_resting = mode == "hybrid" and (performance.cooling("Gemini") or (has_cloud and not llm.candidates()))
+    prefer_local = cloud_resting or (mode == "hybrid" and performance.slow_link("gemini_first", 6))
+    cold_local = has_cloud and not prefer_local and local_llm.is_cold()
+    slow_local = (has_cloud and not prefer_local and not reason and len(cmd.split()) <= 12
+                  and ASKING_RE.search(cmd) and not ACTION_VERB_RE.search(cmd)
+                  and performance.slow_link("qwen_short", 3))
     if cold_local:
         local_llm.warm_in_background_if_ready()
         console.print("[dim]  ↪ otak lokal masih dingin di VRAM: langsung ke Gemini sambil dipanaskan di latar belakang[/dim]")
+    elif slow_local:
+        console.print("[dim]  ↪ Qwen lambat untuk beberapa pertanyaan singkat, mencoba Gemini[/dim]")
     elif mode != "gemini" and reason not in GEMINI_ONLY_REASONS:
         reply = ask_local(text, offline=True, tools_only=bool(reason)) if prefer_local else ask_local(text, tools_only=bool(reason))
         if reply:
@@ -1995,7 +2049,7 @@ def _think(text: str) -> str | None:
         console.print(f"[dim]  ↪ ke Gemini: {reason}[/dim]")
     elif reason and mode != "gemini":
         console.print(f"[dim]  ↪ ke Gemini: {reason}[/dim]")
-    if prefer_local and performance.cooling("Gemini") and reason not in GEMINI_ONLY_REASONS:
+    if cloud_resting and reason not in GEMINI_ONLY_REASONS:
         return None
     if _unsynced:                  # tell Gemini what was said while the local model answered
         _system_notes.append("percakapan sebelumnya (dijawab otak lokal): " + " / ".join(
@@ -2454,7 +2508,8 @@ def _route(text: str):
     cmd = re.sub(r"^(.{3,40}?)(?: \1)+$", r"\1", cmd)     # "putar lagu. putar lagu. putar lagu": said once
     cmd = re.sub(r"^(\w+(?: ke)?) \1 (?=\S)", r"\1 ", cmd)  # "buka" … "buka Firefox" heard as one sentence
     cmd = STRAY_START_RE.sub("", cmd, count=1)              # "ini pindah ke word ps2", "buka tutup fire": the last verb counts
-    cmd = re.sub(r"^(?:(?:eh|oh) )?maksud(?:nya| saya| aku|ku)? (?=\S)", "", cmd)
+    if cmd != "maksudnya apa" or not point_speak.can_follow_up():
+        cmd = re.sub(r"^(?:(?:eh|oh) )?maksud(?:nya| saya| aku|ku)? (?=\S)", "", cmd)
     for heard, verb in HEARD_VERBS:
         cmd = heard.sub(verb, cmd)
     cmd = re.sub(r"^(?:titik|tik|ketip|ketig|ketek) (?=.+ (?:dan|lalu|terus) (?:tekan |klik )?enter$)", "ketik ", cmd)
@@ -2498,7 +2553,8 @@ NOT_OWNED = {"apa", "sia", "ber", "dia"}           # (no word of their own: "apa
 
 
 # what the user dictates is typed / said verbatim (punctuation preserved); type_text is always lowercased ("ketik Adam" -> "adam")
-VERBATIM_ARGS = {"type_text": "text", "say": "text", "write_note": "content", "send_to_agent": "instruction"}
+VERBATIM_ARGS = {"type_text": "text", "say": "text", "write_note": "content", "send_to_agent": "instruction",
+                 "obsidian_add_note": "content", "obsidian_daily_log": "content", "obsidian_add_task": "task"}
 _VERBATIM_RE = re.compile(r"^(?:\W*(?:tolong|coba|mohon)\s+)?(?:"
                           r"(?:ketik|ketikkan|ketikin|kirim|kirimkan)(?:\s+(?:instruksi|perintah|pesan))?\s+ke\s+(?:terminal\s+|agen\s+)?"
                           r"(?:antigravity|anti gravity|antifravity|agy|claude(?:\s+code)?|gemini(?:\s+cli)?|codex|aider|opencode|agen)(?:\s*[:,])?|"
@@ -2508,6 +2564,8 @@ _VERBATIM_RE = re.compile(r"^(?:\W*(?:tolong|coba|mohon)\s+)?(?:"
 
 
 def _with_original_text(text: str, name: str, kwargs: dict):
+    if name in ("obsidian_add_note", "obsidian_daily_log", "obsidian_add_task"):
+        return name, obsidian_notes.extract_voice_payload(text, name, kwargs)
     m = _VERBATIM_RE.match(text.strip())
     if m:
         val = m[1].strip()
@@ -2621,6 +2679,8 @@ def _compound(text: str) -> str | None:
         merged.append(cur)
         i += 1
     steps = merged
+    if any(step and step[0] == "point_and_speak" for step in steps):
+        return "Ucapkan perintah untuk objek yang ditunjuk secara terpisah agar sasarannya jelas."
     if not _all_can_run(steps):
         return None
     said = _run_steps(steps)
@@ -2823,6 +2883,14 @@ def fast_route(text: str) -> str | None:
     watch = watchers.parse(text)                 # "kabari saya kalau …" (before the alarms: "ingatkan saya kalau …")
     if watch:
         return _combine([str(TOOL_MAP["watch_for"](*watch))])
+    # An explicit Obsidian deadline belongs to a Markdown checkbox, not to an agenda event or alarm.
+    if re.search(r"\b(?:obsidian|tugas|target|fokus harian|checklist)\b", text, re.I):
+        task_action = _route(text)
+        if task_action and task_action[0] in {"obsidian_add_task", "obsidian_list_tasks", "obsidian_complete_task",
+                                             "obsidian_reschedule_task", "open_obsidian_tasks", "close_obsidian_tasks"}:
+            name, kwargs = task_action
+            _last_fast.update(tool="", kwargs={}, at=0.0)
+            return _combine([str(TOOL_MAP[name](**kwargs))])
     if not alarms.is_ringing():
         try:
             reply = agenda.handle(text)          # dated events ("ulang tahun ibu tanggal 20 Oktober") before alarms
@@ -2873,6 +2941,10 @@ def fast_route(text: str) -> str | None:
         if name == "read_notifications":
             notifications.clear_offer()          # answered: another "ya" is about something else, unless this reply asks again
         result = str(TOOL_MAP[name](**kwargs))
+        if name == "point_and_speak":
+            # Do not repeat a pointer action or forward captured labels in Gemini system notes.
+            _last_fast.update(tool="", kwargs={}, at=0.0)
+            return _combine([result])
         if name != "_repeat":
             _last_fast.update(tool=name, kwargs=dict(kwargs), at=time.time())
         _system_notes.append(f"perintah '{text}' langsung dijalankan: {result}")
@@ -3073,6 +3145,7 @@ def process_command(text: str) -> tuple[str, bool]:
         _command_local.id = _current_command
         _command_local.user_text = text
         _command_local.only_words = False
+        _command_local.private_result = False
         _tools_used.clear()
         _calls_this_turn.clear()
     _understood_as = ""
@@ -3097,6 +3170,15 @@ def process_command(text: str) -> tuple[str, bool]:
         reply, should_exit = _process_command(fixed)
     if _command_local.id in _cancelled:
         return "", False                 # timed out: its late answer and actions must not land in the next command
+    if any(t in ("obsidian_list_tasks", "obsidian_add_task", "obsidian_complete_task", "obsidian_reschedule_task")
+           for t in _tools_used):
+        point_speak.end_followup()
+        _command_local.private_result = True
+    if "point_and_speak" in _tools_used or _command_local.private_result:
+        # Skip retry learning, diagnostics and persona rewrites of literal screen text.
+        _last_action.clear()
+        _puzzle.clear()
+        return reply, should_exit
     if _calls_this_turn:
         _last_action.update(text=fixed, calls=list(_calls_this_turn), at=time.time())
         for tool, args, _ in _calls_this_turn:
@@ -3114,6 +3196,7 @@ def process_command(text: str) -> tuple[str, bool]:
         _job_stopped_now.clear()
         reply = f"Tugas tadi saya hentikan. {reply}"
     if reply and not should_exit:
+        point_speak.end_followup()
         _remember_turn(_understood_as or fixed, reply)
         if _brain_used:
             console.print(f"[dim]   🧠 {'lokal · ' + config.LOCAL_MODEL if _brain_used == 'local' else _brain_used}[/dim]")
@@ -3412,8 +3495,10 @@ def _process_command(text: str) -> tuple[str, bool]:
             return about, False
         if answer == "yes":
             desc = safety.pending_description()
+            _command_local.private_result = safety.pending_private()
             result = safety.confirm()
-            _system_notes.append(f"user mengonfirmasi '{desc}', hasil: {result}")
+            if not _command_local.private_result:
+                _system_notes.append(f"user mengonfirmasi '{desc}', hasil: {result}")
             return result, False
         if answer == "no":
             desc = safety.pending_description()

@@ -791,9 +791,9 @@ def days_until(when: str) -> str:
 
 
 HELP = ("Banyak, {t}. Aplikasi, jendela, dan workspace; agen koding terminal seperti Antigravity dan Claude Code; "
-        "aturan otomatis dan rutinitas; musik dan volume; lampu, kipas, lampu keyboard, wifi, dan bluetooth; "
-        "timer, alarm, agenda, dan jadwal kuliah; catatan, memori, dan berkas; pesan serta panggilan WhatsApp; "
-        "cuaca, riset web, dan berita; keamanan sistem; klik otomatis di layar; hingga membuat gambar, dokumen, dan project. "
+        "aturan otomatis, makro, dan rutinitas; musik dan volume; lampu, kipas, lampu keyboard, wifi, dan bluetooth; "
+        "timer, alarm, agenda, dan jadwal kuliah; catatan, memori, Obsidian, jaringan otak, dan berkas; pesan serta panggilan WhatsApp; "
+        "cuaca, riset web, dan berita; keamanan sistem; tunjuk-bicara dan klik otomatis di layar; hingga membuat gambar, dokumen, dan project. "
         "Ucapkan daftar perintah untuk melihat panduan lengkapnya.")
 
 

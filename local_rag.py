@@ -359,6 +359,49 @@ def sync_memories_and_notes(*, use_embed: bool = False) -> dict:
                 if r["source_id"] not in seen_notes:
                     _delete_source(con, r["source_id"])
 
+            # 3. Obsidian Vault (.md notes — skills, projects, classes, playbooks, daily)
+            seen_obs: set[str] = set()
+            try:
+                import obsidian_notes
+                vault = obsidian_notes.vault_path()
+                if vault and vault.is_dir():
+                    for p in obsidian_notes.iter_vault_notes(vault):
+                        try:
+                            st = p.stat()
+                        except OSError:
+                            continue
+                        if st.st_size <= 0 or st.st_size > MAX_FILE_BYTES:
+                            continue
+                        full_p = p.resolve()
+                        sid = f"obsidian:{full_p}"
+                        seen_obs.add(sid)
+                        row = con.execute("SELECT mtime, size FROM sources WHERE source_id = ?", (sid,)).fetchone()
+                        if row and abs(float(row["mtime"]) - st.st_mtime) < 0.01 and int(row["size"]) == st.st_size:
+                            continue
+                        raw_text = p.read_text(encoding="utf-8", errors="ignore")
+                        cleaned = obsidian_notes.strip_frontmatter_for_rag(raw_text)
+                        ch = _split_chunks(cleaned)
+                        if not ch:
+                            continue
+                        added_chunks += _upsert_source(
+                            con,
+                            source_id=sid,
+                            kind="obsidian",
+                            label=f"Obsidian/{p.stem}",
+                            path=str(full_p),
+                            mtime=st.st_mtime,
+                            size=st.st_size,
+                            chunks=ch,
+                            use_embed=use_embed,
+                        )
+                        added_sources += 1
+            except Exception as e:
+                diag.warn_once("local_rag.obsidian", "sinkronisasi Vault Obsidian gagal", e)
+
+            for r in con.execute("SELECT source_id FROM sources WHERE kind = 'obsidian'").fetchall():
+                if r["source_id"] not in seen_obs:
+                    _delete_source(con, r["source_id"])
+
             con.commit()
         finally:
             con.close()
@@ -379,12 +422,27 @@ def index_folder(folder: Path | str, *, max_files: int = MAX_FILES_PER_SCAN, use
     seen_sids: set[str] = set()
     root_prefix = f"doc:{root}"
 
+    obs_root: Path | None = None
+    try:
+        import obsidian_notes
+        obs_root = obsidian_notes.vault_path()
+    except Exception:
+        obs_root = None
+
     with _lock:
         con = _connect()
         try:
             scanned = 0
             for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+                cur_dir = Path(dirpath).resolve()
+                if obs_root and (cur_dir == obs_root or obs_root in cur_dir.parents):
+                    dirnames[:] = []
+                    continue
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d not in SKIP_DIRS and not d.startswith(".")
+                    and not (obs_root and (cur_dir / d).resolve() == obs_root)
+                ]
                 for fname in sorted(filenames):
                     if scanned >= max_files:
                         break
@@ -469,6 +527,7 @@ def index_stats() -> dict:
         "sources": sum(by_kind.values()),
         "documents": by_kind.get("document", 0),
         "notes": by_kind.get("note", 0),
+        "obsidian": by_kind.get("obsidian", 0),
         "memories": by_kind.get("memory", 0),
         "chunks": total_chunks,
         "embedded_chunks": embedded_chunks,
@@ -638,14 +697,15 @@ def index_local_knowledge(folder: str = "") -> str:
     if not doc_res.get("ok"):
         return f"Catatan dan memori disinkronkan, tetapi {doc_res.get('error')}, {T}."
     updated = doc_res["files_indexed"] + mem_res["sources_updated"]
+    obs_note = f", {st['obsidian']} catatan Obsidian" if st.get("obsidian") else ""
     if updated == 0:
         return (
             f"Indeks lokal sudah terbaru, {T}: {st['documents']} dokumen, "
-            f"{st['notes']} catatan, dan {st['chunks']} potongan teks siap dicari offline."
+            f"{st['notes']} catatan{obs_note}, dan {st['chunks']} potongan teks siap dicari offline."
         )
     return (
         f"Selesai mengindeks {doc_res['files_indexed']} dokumen baru/diubah di {target.name}, {T}. "
-        f"Total kini ada {st['documents']} dokumen, {st['notes']} catatan, dan {st['chunks']} potongan teks siap dicari offline."
+        f"Total kini ada {st['documents']} dokumen, {st['notes']} catatan{obs_note}, dan {st['chunks']} potongan teks siap dicari offline."
     )
 
 
@@ -656,8 +716,9 @@ def knowledge_index_status() -> str:
     if st["chunks"] == 0:
         return f"Indeks dokumen lokal masih kosong, {T}. Ucapkan indeks dokumen saya untuk memindai folder Dokumen."
     emb_note = f" ({st['embedded_chunks']} bervektor lokal)" if st["embedded_chunks"] else ""
+    obs_note = f", {st['obsidian']} catatan Obsidian" if st.get("obsidian") else ""
     return (
-        f"Indeks pengetahuan lokal memuat {st['documents']} dokumen, {st['notes']} catatan, "
+        f"Indeks pengetahuan lokal memuat {st['documents']} dokumen, {st['notes']} catatan{obs_note}, "
         f"dan {st['chunks']} potongan teks{emb_note}, {T}."
     )
 

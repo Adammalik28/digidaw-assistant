@@ -28,7 +28,7 @@ _pending = None  # dict(description=str, fn=callable, kwargs=dict, at=float)
 
 
 def guard(description: str, fn, always: bool = False, asking: str = "", details: str = "", on_cancel=None, on_ignore=None,
-          proactive_offer: bool = False, **kwargs) -> str:
+          proactive_offer: bool = False, private_result: bool = False, **kwargs) -> str:
     """Park an action until the user confirms it (or run it now if confirmations are off). always: ask even then
     (sending a message in the user's name). proactive_offer: unsolicited proactive suggestion / misheard guess — NEVER auto-executed
     even in Mode Tanpa Suara (SILENT_EXECUTION_MODE). asking: the question, when "Yakin ...?" isn't what is meant.
@@ -40,7 +40,7 @@ def guard(description: str, fn, always: bool = False, asking: str = "", details:
     if silent_direct or (not config.CONFIRM_DANGEROUS_ACTIONS and not always):
         return fn(**kwargs)
     _pending = {"description": description, "fn": fn, "kwargs": kwargs, "at": time.time(), "asking": asking, "details": details,
-                "on_cancel": on_cancel, "on_ignore": on_ignore}
+                "on_cancel": on_cancel, "on_ignore": on_ignore, "private_result": private_result}
     return (f"{CONFIRMATION_TOKEN}: Aksi '{description}' butuh konfirmasi. "
             f"Tanyakan ke user apakah yakin, minta jawab 'ya' atau 'tidak'.")
 
@@ -66,6 +66,11 @@ def has_pending() -> bool:
 
 def pending_description() -> str:
     return _pending["description"] if _pending else ""
+
+
+def pending_private() -> bool:
+    """Keep the reply to a sensitive confirmation out of general AI conversation history."""
+    return bool(_pending and _pending.get("private_result"))
 
 
 QUESTION_START = "Yakin "

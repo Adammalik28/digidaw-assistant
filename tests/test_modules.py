@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -441,6 +442,97 @@ def test_alarm_never_silent_and_rises():
     assert threading.active_count() >= 1
 
 
+def test_invalid_agenda_time_never_reaches_storage():
+    import hud_server
+
+    change = hud_server._Handler._agenda_change
+    day = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
+    existing = dict(id="1", title="Rapat", date=day, time="08:00")
+    with (patch.object(agenda, "_events", [existing.copy()]), patch.object(agenda, "_ensure_loaded"),
+          patch.object(agenda, "_save") as save, patch.object(agenda, "_sync_google") as sync):
+        for op in ("add", "update"):
+            for at in ("24:00", "7.60", "25:33", "bukan jam", "08:30:90", "08:30 rusak"):
+                result = change(dict(op=op, id="1", title="Seminar", date=day, time=at))
+                assert not result["ok"] and "jam" in result["message"].lower(), (op, at, result)
+        assert agenda._events == [existing]
+        save.assert_not_called()
+        sync.assert_not_called()
+        for at, expected in (("00:00", "00:00"), ("23.59", "23:59"), ("jam 7 malam", "19:00"), ("", "")):
+            agenda.add_event(f"Seminar {at}", day, at)
+            assert agenda._events[-1]["time"] == expected, at
+
+
+def test_invalid_spoken_clock_is_not_silently_saved_as_all_day():
+    with (patch.object(agenda, "_draft", {}), patch.object(agenda, "_events", []),
+          patch.object(agenda, "_ensure_loaded"), patch.object(agenda, "_save") as save,
+          patch.object(agenda, "_sync_google")):
+        assert "jam" in (agenda.handle("tambah agenda rapat besok jam 25:00") or "").lower()
+        assert "jam" in agenda.add_from_sentence("seminar besok pukul 14.78").lower()
+        for clock in ("08.75", "08 : 75", "jam 8 : 75", "pukul 8:5", "jam 8 lewat 75 menit", "jam tujuh kurang 65",
+                      "jam setengah 25", "jam delapan lebih tujuh puluh menit"):
+            answer = agenda.handle(f"tambah agenda rapat besok {clock}")
+            assert "jam" in (answer or "").lower() and not agenda._events, (clock, answer)
+        assert "Kapan" in agenda.add_from_sentence("rapat tim")
+        assert "jam" in (agenda.handle("besok jam 8:75") or "").lower()
+        assert "jam" in (agenda.handle("besok 24.00") or "").lower()
+        save.assert_not_called()
+        assert not agenda._events
+        assert "catat" in (agenda.handle("besok jam 8 malam") or "")
+        assert agenda._events[0]["time"] == "20:00" and agenda._events[0]["title"] == "rapat tim"
+
+
+def test_spoken_minutes_stay_in_the_clock_not_the_event_title():
+    tomorrow = datetime.date.today() + datetime.timedelta(days=1)
+    for clock, expected in (("jam 8 : 30", "08:30"), ("pukul 9: 05 malam", "21:05"),
+                            ("jam dua puluh tiga lewat lima belas menit", "23:15"),
+                            ("jam 8 kurang seperempat", "07:45"), ("jam setengah 7 malam", "18:30")):
+        parts = agenda._event_parts(f"rapat tim besok {clock}")
+        assert parts == {"title": "rapat tim", "date": tomorrow, "time": expected}, (clock, parts)
+
+
+def test_agenda_does_not_confuse_dotted_dates_and_clocks():
+    day = datetime.date(2030, 10, 20)
+    with (patch.object(agenda, "_today", return_value=datetime.date(2030, 1, 10)),
+          patch.object(agenda, "_draft", {}), patch.object(agenda, "_events", []),
+          patch.object(agenda, "_ensure_loaded"), patch.object(agenda, "_save"),
+          patch.object(agenda, "_sync_google")):
+        for text, date, clock in (("besok pukul 08.05", datetime.date(2030, 1, 11), "08:05"),
+                                  ("besok 08.05", datetime.date(2030, 1, 11), "08:05"),
+                                  ("08.05 tanggal 20/10/2030", day, "08:05"),
+                                  ("jam 8 malam ini", datetime.date(2030, 1, 10), "20:00"),
+                                  ("besok 08 : 35", datetime.date(2030, 1, 11), "08:35"),
+                                  ("jam 08.05 tanggal 20/10/2030", day, "08:05"),
+                                  ("tanggal 20.10", day, ""),
+                                  ("20.10", day, ""),
+                                  ("tanggal 20.10.2030 09.05", day, "09:05"),
+                                  ("tanggal 20.10.2030", day, ""),
+                                  ("tanggal 20.10.2030 09:05", day, "09:05"),
+                                  ("tanggal 20.10.2030 pukul 09.05", day, "09:05")):
+            parts = agenda._event_parts(f"rapat {text}")
+            assert parts == {"title": "rapat", "date": date, "time": clock}, (text, parts)
+            agenda._events.clear()
+            assert "catat" in (agenda.handle(f"tambah agenda rapat {text}") or "")
+            saved, = agenda._events
+            assert (saved["title"], saved["date"], saved["time"]) == ("rapat", date.isoformat(), clock), saved
+        assert agenda.parse_date("rapat jam 08.05") == (None, "")
+
+
+def test_bad_saved_time_does_not_block_other_reminders():
+    now = datetime.datetime(2030, 1, 10, 7, 0, 30)
+    day = now.date().isoformat()
+    invalid = dict(id="bad", title="Perbaiki", date=day, time="25:30")
+    valid = dict(id="ok", title="Rapat", date=day, time="", remind_days=0)
+    with (patch.object(agenda, "_events", [invalid, valid]), patch.object(agenda, "_notified", set()),
+          patch.object(agenda, "_today", return_value=now.date()),
+          patch.object(agenda.datetime, "datetime", wraps=datetime.datetime) as clock,
+          patch.object(agenda.jadwal_kuliah, "due_reminders", return_value=[])):
+        clock.now.return_value = now
+        due = agenda._due_now(catch_up=True)
+        assert [row[3]["id"] for row in due] == ["ok"], due
+        assert agenda._due_now() == []
+        assert invalid["time"] == "25:30" and invalid in agenda._events  # still editable
+
+
 def test_agenda_page_and_edits():
     import agenda
     import hud_server
@@ -486,7 +578,12 @@ def test_agenda_page_and_edits():
 
 if __name__ == "__main__":
     ok = True
-    for test in (test_adding_events_by_sentence, test_weekly_schedule, test_alarm_sounds, test_alarm_never_silent_and_rises, test_agenda_page_and_edits, test_timer_and_alarm, test_alarms_survive_a_restart, test_snooze_and_stop, test_memory,
+    for test in (test_adding_events_by_sentence, test_weekly_schedule, test_alarm_sounds, test_alarm_never_silent_and_rises,
+                 test_invalid_agenda_time_never_reaches_storage, test_bad_saved_time_does_not_block_other_reminders,
+                 test_invalid_spoken_clock_is_not_silently_saved_as_all_day,
+                 test_spoken_minutes_stay_in_the_clock_not_the_event_title,
+                 test_agenda_does_not_confuse_dotted_dates_and_clocks,
+                 test_agenda_page_and_edits, test_timer_and_alarm, test_alarms_survive_a_restart, test_snooze_and_stop, test_memory,
                  test_memory_is_learned_by_asking, test_memory_and_favourite_routes,
                  test_local_ai_claims, test_push_subscriptions):
         try:

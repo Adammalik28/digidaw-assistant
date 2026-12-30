@@ -79,19 +79,25 @@ def get_db() -> sqlite3.Connection:
                     Path(f"{target_path}{suffix}").chmod(PRIVATE)
                 except FileNotFoundError:
                     pass
-            _db_conn = sqlite3.connect(str(target_path), check_same_thread=False, timeout=10.0)
+            conn = sqlite3.connect(str(target_path), check_same_thread=False, timeout=10.0)
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS kv_store (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL,
+                        updated_at REAL NOT NULL
+                    )
+                """)
+                conn.commit()
+            except sqlite3.Error:
+                conn.close()
+                raise
+            # Publish only a usable connection, so a later save can retry setup.
+            _db_conn = conn
             _db_open_path = target_path
-            _db_conn.execute("PRAGMA journal_mode=WAL")
-            _db_conn.execute("PRAGMA synchronous=NORMAL")
-            _db_conn.execute("PRAGMA busy_timeout=5000")
-            _db_conn.execute("""
-                CREATE TABLE IF NOT EXISTS kv_store (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-            """)
-            _db_conn.commit()
             wal_file = Path(f"{target_path}-wal")
             if wal_file.exists():
                 try:
@@ -135,17 +141,26 @@ atexit.register(close_db)
 
 def db_set(key: str, value):
     """Store value (any JSON-serializable structure) under key transactionally."""
+    try:
+        raw = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError) as e:
+        print(f"[Storage DB Error] db_set '{key}': {e}")
+        return
+    _db_set_json(key, raw)
+
+
+def _db_set_json(key: str, raw: str):
+    """Mirror a serialized snapshot without reading the caller's mutable data again."""
     global _db_writes
     try:
-        conn = get_db()
-        raw = json.dumps(value, ensure_ascii=False)
         with _db_lock:
-            conn.execute(
-                "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-                (key, raw, time.time())
-            )
-            conn.commit()
+            # The connection is shared: roll back failed writes before releasing the lock.
+            with get_db() as conn:
+                conn.execute(
+                    "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                    (key, raw, time.time()),
+                )
             _db_writes += 1
             if _db_writes % WAL_CHECKPOINT_EVERY == 0:
                 try:
@@ -159,8 +174,8 @@ def db_set(key: str, value):
 def db_get(key: str, default=None):
     """Retrieve value from SQLite kv_store."""
     try:
-        conn = get_db()
         with _db_lock:
+            conn = get_db()
             cur = conn.execute("SELECT value FROM kv_store WHERE key = ?", (key,))
             row = cur.fetchone()
             if row:
@@ -172,8 +187,8 @@ def db_get(key: str, default=None):
 
 def db_update(key: str, default, mutator):
     """Atomic transactional read-modify-write against ``kv_store`` under ``BEGIN IMMEDIATE``."""
-    conn = get_db()
     with _db_lock:
+        conn = get_db()
         conn.execute("BEGIN IMMEDIATE")
         try:
             cur = conn.execute("SELECT value FROM kv_store WHERE key = ?", (key,))
@@ -238,7 +253,7 @@ def save_json(path, data, backup: bool = False, mode: int | None = None, **dumps
     with _lock_for(path):
         write_atomic(path, rendered, backup=backup, mode=mode)
         if _is_root_entity(path):
-            db_set(path.stem, data)
+            _db_set_json(path.stem, rendered)
 
 
 def load_json(path, default=None):

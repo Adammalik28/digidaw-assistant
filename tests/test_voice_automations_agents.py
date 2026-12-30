@@ -347,23 +347,31 @@ def test_commands_catalog_completeness_and_js_syntax():
     cmd_path = pathlib.Path(__file__).resolve().parents[1] / "hud" / "commands.html"
     html = cmd_path.read_text(encoding="utf-8")
 
-    # 1. All 13 capability categories must be present in both nav pills and DATABASE cards
-    expected_cats = {"core", "agents", "auto", "media", "time", "notes", "agenda", "msg", "lamp", "desktop", "sys", "info", "ai"}
+    # 1. All 14 capability categories (including dedicated obsidian) must be present in both nav pills and DATABASE cards
+    expected_cats = {"core", "agents", "auto", "media", "time", "notes", "obsidian", "agenda", "msg", "lamp", "desktop", "sys", "info", "ai"}
     for cat in expected_cats:
         assert f'data-cat="{cat}"' in html, f"Missing nav pill for category {cat}"
         assert f'cat: "{cat}"' in html, f"Missing DATABASE entries for category {cat}"
 
     cards = re.findall(r'\bcat:\s*"([a-z]+)"', html)
-    assert len(cards) >= 100, f"Expected >=100 comprehensive command cards, got {len(cards)}"
+    assert len(cards) >= 120, f"Expected >=120 comprehensive command cards, got {len(cards)}"
 
     # 2. Key newer capabilities must be searchable in commands.html
     for kw in (
+        "344 SKILL AKTIF",
         "Digidaw, aktif", "Antigravity", "Claude Code", "aturan otomatis",
         "buat project", "buat gambar", "buat dokumen PDF", "kipas 50 persen",
         "lampu keyboard", "buka menu keyboard", "cek kesehatan digidaw",
         "mode gesture", "klik tombol", "langsung tutup semua aplikasi",
         "analisis keamanan", "riset tentang", "salin teks di layar",
         "mulai dikte", "QR HUD HP",
+        "apa yang saya tunjuk", "terjemahkan ini", "buka pengaturan",
+        "volume alarm 100 persen", "masukkan jadwal di layar ke agenda",
+        "siapkan sesi belajar 25 menit", "rekam makro", "fokus pesan 30 menit",
+        "respons suara singkat", "simpan percakapan sebagai",
+        "buka papan tugas obsidian", "buka jaringan otak",
+        "buka otak digidaw di obsidian", "buka canvas otak digidaw",
+        "buka instruksi digidaw", "jalankan playbook", "buat review mingguan di obsidian",
     ):
         assert kw in html, f"Missing '{kw}' in hud/commands.html"
 

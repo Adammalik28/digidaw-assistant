@@ -228,6 +228,11 @@ POSE_LABELS_ID: dict[str, str] = {
     "idle": "CARI TANGAN",
     "ready": "SIAGA",
 }
+YIELD_LABELS = {
+    "input": "Jeda: mouse/keyboard",
+    "screen_agent": "Jeda: agen layar",
+    "fullscreen": "Jeda: layar penuh",
+}
 AUTO_YIELD_SECONDS = 1.0
 MAGNETIC_RADIUS_PX = 20.0
 PALM_REF = 0.14
@@ -237,13 +242,14 @@ MIN_CALIBRATION_SPAN = 0.12
 _GAMMA_LUT = None
 
 
-def _enhance_low_light(cv2, frame) -> tuple[object, bool]:
+def _enhance_low_light(cv2, frame, was_dim: bool = False) -> tuple[object, bool]:
     """Boost dim or backlit webcam frames automatically so MediaPipe keeps solid hand landmarks
     without forcing the user to crank room lighting to 100%."""
     global _GAMMA_LUT
     # Ultra-fast green-channel stride sample (~0.03ms on 640x360)
     mean_luma = float(frame[::8, ::8, 1].mean())
-    if mean_luma >= 82.0:
+    # Hysteresis keeps auto-exposure noise near the threshold from toggling the filter every frame.
+    if mean_luma >= (90.0 if was_dim else 82.0):
         return frame, False
     import numpy as np
     if _GAMMA_LUT is None:
@@ -484,6 +490,9 @@ class GestureStateMachine:
         self.last_aim_raw: tuple[float, float] | None = None
         self.last_hand_label: str = ""
         self._depth_gain: float = 1.0
+        self._palm_ref = PALM_REF
+        self._palm_samples = collections.deque(maxlen=5)
+        self._depth_at: float | None = None
         self._prev_pinch_ratio: float | None = None
         self._prev_pinch_t: float | None = None
         self._prev_aim_raw: tuple[float, float] | None = None
@@ -587,14 +596,39 @@ class GestureStateMachine:
             self.voice_trigger = bool(kwargs["voice_trigger"])
         if "depth_compensation" in kwargs:
             self.depth_compensation = bool(kwargs["depth_compensation"])
+            if not self.depth_compensation:
+                self._depth_gain = 1.0
         if "two_hand_zoom" in kwargs:
             self.two_hand_zoom = bool(kwargs["two_hand_zoom"])
+
+    def _update_depth(self, palm: float, now: float):
+        # Distance changes slowly. Reject isolated landmark jumps, especially in dim light.
+        first = self._depth_at is None or now - self._depth_at > self.HAND_DROP_GRACE
+        if first:
+            self._palm_samples.clear()
+        self._palm_samples.append(max(0.05, palm))
+        size = sorted(self._palm_samples)[len(self._palm_samples) // 2]
+        target = max(0.85, min(1.30, (self._palm_ref / size) ** 0.40))
+        if not self.depth_compensation:
+            self._depth_gain = 1.0
+        elif first:
+            self._depth_gain = target
+        elif abs(target - self._depth_gain) > 0.012:
+            tau = 0.30 if self.low_light else 0.16
+            self._depth_gain += (target - self._depth_gain) * (1 - math.exp(-max(0, now - self._depth_at) / tau))
+        self._depth_at = now
+
+    def calibrate_depth(self):
+        if self._palm_samples:
+            self._palm_ref = sorted(self._palm_samples)[len(self._palm_samples) // 2]
+            self._depth_gain = 1.0
 
     def calibrate_center(self) -> tuple[float, float] | None:
         """Recenter active box onto the user's current comfortable hand position."""
         if self.last_aim_raw is None:
             return None
         rx, ry = self.last_aim_raw
+        self.calibrate_depth()
         cx = (1.0 - rx) if self.mirror else rx
         self.center_x = max(0.22, min(0.78, cx))
         self.center_y = max(0.22, min(0.78, ry))
@@ -604,6 +638,9 @@ class GestureStateMachine:
         return self.center_x, self.center_y
 
     def reset_calibration(self):
+        self._palm_ref = PALM_REF
+        self._depth_at = None
+        self._depth_gain = 1.0
         self.center_x, self.center_y = 0.50, 0.45
         self._fx.reset()
         self._fy.reset()
@@ -799,6 +836,10 @@ class GestureStateMachine:
             if yielded:
                 self.last_hand_label = ""
                 return actions
+            if self.pose == "yield":
+                # A pause is not a tracked pose to display during the blur grace period.
+                self.pose = "idle"
+                self.last_hand_label = ""
             if self._hand_lost_at is None:
                 self._hand_lost_at = now
             self._expire_tracking(now - self._hand_lost_at, actions)
@@ -828,14 +869,10 @@ class GestureStateMachine:
         self.last_pinch_ratio = h["index_pinch"]
         self.last_middle_pinch_ratio = h["middle_pinch"]
         self.last_aim_raw = h["aim"]
+        self._update_depth(float(h["palm"]), now)
         # Keep preview and calibration current when the user clicks the HUD with a mouse.
         if yielded:
             return actions
-        if self.depth_compensation:
-            palm = max(0.05, float(h["palm"]))
-            self._depth_gain = max(0.85, min(1.30, (PALM_REF / palm) ** 0.40))
-        else:
-            self._depth_gain = 1.0
 
         # 0. Two-hand pinch-to-zoom (both hands pinching simultaneously -> spread/pinch emits zoom_delta)
         if self.two_hand_zoom and second_pts and len(second_pts) >= 21:
@@ -1322,7 +1359,7 @@ class GestureStateMachine:
             ):
                 self.pose = "point"
                 return actions
-            if self.pose in ("pause", "palm_swipe", "yield"):
+            if self.pose in ("pause", "palm_swipe", "yield") or (self.pose == "idle" and self._last_sent_abs is not None):
                 # Ratchet / Soft Re-Anchor: shift floating pad so resuming from open-palm pause or keyboard yield
                 # keeps the cursor right where it was on screen (zero sudden teleport!)
                 if self.cursor_mode == "absolute" and self._last_sent_abs is not None:
@@ -1881,7 +1918,7 @@ _state = {
     "profile_override": "auto",
     "sensitivity": int(getattr(config, "GESTURE_SENSITIVITY", 16) or 16),
     "hand": "",
-    "yielded": False,
+    "yield_reason": "",
     "fps": 0.0,
     "hand_seen": False,
     "low_light": False,
@@ -2015,7 +2052,10 @@ def _emit_state():
 
 def status() -> dict:
     with _lock:
-        return dict(_state, calibration_pending=_cal2_tl is not None)
+        reason = _state["yield_reason"]
+        return dict(_state, yielded=bool(reason), yield_label=YIELD_LABELS.get(reason, ""),
+                    depth_gain=round(_sm._depth_gain, 2) if _sm and _state["hand_seen"] else 1.0,
+                    calibration_pending=_cal2_tl is not None)
 
 
 def is_active() -> bool:
@@ -2464,7 +2504,7 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                 mode=sm.cursor_mode,
                 sensitivity=int(getattr(config, "GESTURE_SENSITIVITY", 16) or 16),
                 hand="",
-                yielded=False,
+                yield_reason="",
                 error="",
                 last_action="",
                 started_at=time.time(),
@@ -2502,15 +2542,20 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
 
             if _should_pause_fullscreen(cur_win_meta):
                 with _lock:
+                    if stop_ev.is_set() or my_gen != _gen:
+                        break
                     rel_acts = sm.update(None, loop_t0, yielded=True)
-                    was_yielded = bool(_state.get("yielded"))
-                    _state["yielded"] = True
-                    _state["pose"] = "yield"
+                    entering = _state["yield_reason"] != "fullscreen"
+                    if entering:
+                        _clear_preview()
+                        _state.update(pose="yield", yield_reason="fullscreen", hand="", hand_seen=False,
+                                      low_light=False, fps=0.0)
                 for r_act in rel_acts:
                     pointer.apply(r_act)
-                if not was_yielded or last_pose != "yield":
+                if entering:
                     last_pose = "yield"
                     _emit_state()
+                fps_t, fps_n = loop_t0, 0
                 stop_ev.wait(0.35)
                 continue
 
@@ -2538,7 +2583,7 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                 continue
             read_fails = 0
 
-            proc_frame, low_light = _enhance_low_light(cv2, frame)
+            proc_frame, low_light = _enhance_low_light(cv2, frame, sm.low_light)
             rgb = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2RGB)
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             ts_ms = max(last_ts_ms + 1, int(frame_at * 1000))
@@ -2569,9 +2614,11 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                     presence.touch("gesture")
 
             # Relinquish control before interpreting a pinch, including a drag in progress.
-            yielded = screen_agent.running() or _should_auto_yield(
-                presence, started_at=float(_state.get("started_at") or 0.0)
-            )
+            reason = ""
+            if screen_agent.running():
+                reason = "screen_agent"
+            elif _should_auto_yield(presence, started_at=float(_state.get("started_at") or 0.0)):
+                reason = "input"
             with _lock:
                 if stop_ev.is_set() or my_gen != _gen:
                     break
@@ -2582,15 +2629,15 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                     handedness=hand_lbl or "Right",
                     second_pts=second_pts,
                     second_handedness=second_lbl,
-                    yielded=yielded,
+                    yielded=bool(reason),
                 )
                 cur_pose = sm.pose
-                _state["yielded"] = yielded
-                _state["hand"] = sm.last_hand_label
+                reason_changed = _state["yield_reason"] != reason
+                _state.update(yield_reason=reason, pose=cur_pose, hand=sm.last_hand_label, hand_seen=pts is not None)
                 _publish_preview(proc_frame, pts, sm, low_light, second_pts)
 
             snap_enabled = (
-                pts is not None and not yielded and sm.cursor_mode == "absolute"
+                pts is not None and not reason and sm.cursor_mode == "absolute"
                 and bool(getattr(config, "GESTURE_MAGNETIC_SNAP", True))
             )
             if snap_enabled:
@@ -2641,18 +2688,18 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
             # The HUD also needs FPS / lighting changes while the pose stays still.
             fps_n += 1
             sample_due = frame_at - fps_t >= 1.5
-            if cur_pose != last_pose or sample_due:
+            if cur_pose != last_pose or reason_changed or sample_due:
                 with _lock:
                     if stop_ev.is_set() or my_gen != _gen:
                         break
-                    changed = cur_pose != last_pose or low_light != _state["low_light"]
+                    changed = cur_pose != last_pose or reason_changed or low_light != _state["low_light"]
                     if sample_due:
                         fps_val = round(fps_n / (frame_at - fps_t), 1)
                         fps_n, fps_t = 0, frame_at
-                        changed = changed or fps_val != _state["fps"]
+                        changed = changed or fps_val != _state["fps"] or _state["hand_seen"]
                         _state["fps"] = fps_val
                     last_pose = cur_pose
-                    _state.update(pose=cur_pose, hand_seen=pts is not None, low_light=low_light)
+                    _state["low_light"] = low_light
                 if changed:
                     _emit_state()
 
@@ -2693,7 +2740,7 @@ def _worker(my_gen: int = 0, stop_ev: threading.Event | None = None):
                 is_current = True
                 _sm = None
                 _cal2_tl = None
-                _state.update(active=False, pose="off", fps=0.0, hand_seen=False, low_light=False, hand="", yielded=False)
+                _state.update(active=False, pose="off", fps=0.0, hand_seen=False, low_light=False, hand="", yield_reason="")
         if is_current:
             _clear_preview()
             _emit_state()
@@ -2742,7 +2789,7 @@ def start(mode: str = "") -> str:
             mode=str(getattr(config, "GESTURE_CURSOR_MODE", "absolute")),
             sensitivity=int(getattr(config, "GESTURE_SENSITIVITY", 16) or 16),
             hand="",
-            yielded=False,
+            yield_reason="",
             error="",
         )
         _thread = threading.Thread(target=_worker, args=(my_gen, my_ev), daemon=True, name=f"gesture-mouse-{my_gen}")
@@ -2759,7 +2806,7 @@ def stop() -> str:
         _stop_ev.set()
         _cal2_tl = None
         _clear_preview()
-        _state.update(active=False, pose="off", fps=0.0, hand_seen=False, low_light=False, hand="", yielded=False, error="")
+        _state.update(active=False, pose="off", fps=0.0, hand_seen=False, low_light=False, hand="", yield_reason="", error="")
         t = _thread
     _emit_state()
     try:
@@ -2839,6 +2886,7 @@ def calibrate_corner(step: str) -> dict:
         _cal2_tl = None
         _saved_center[:] = [cx, cy]
         _sm.configure(center_x=cx, center_y=cy, sensitivity=sens_int / 10.0)
+        _sm.calibrate_depth()
         _sm._fx.reset()
         _sm._fy.reset()
         _sm._last_sent_abs = None
@@ -2934,6 +2982,12 @@ def gesture_status() -> str:
     """Report whether camera hand-gesture mouse mode is active ("status mode gestur", "apakah gestur aktif")."""
     s = status()
     if s["active"]:
+        if s.get("yield_reason") == "input":
+            return f"Gestur dijeda. Lepaskan mouse dan keyboard sebentar agar kursor mengikuti tangan lagi, {T}."
+        if s.get("yield_reason") == "screen_agent":
+            return f"Gestur dijeda sementara agen layar bekerja, {T}."
+        if s.get("yield_reason") == "fullscreen":
+            return f"Gestur dijeda karena aplikasi layar penuh. Keluar dari layar penuh untuk melanjutkan, {T}."
         seen = "tangan terdeteksi" if s["hand_seen"] else "belum ada tangan di depan kamera"
         prof = PROFILE_LABELS_ID.get(s.get("profile", "desktop"), "desktop").lower()
         return f"Mode gestur sedang aktif ({s['mode']}, profil {prof}, {seen}), {T}."

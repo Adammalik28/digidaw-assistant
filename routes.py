@@ -103,6 +103,16 @@ def _known_ws_target(name: str) -> bool:
     return bool(_resolved("focus", name, sure_only=True))
 
 
+_POINT = r"(?:yang (?:saya |aku |ku)?tunjuk(?: ini)?|(?:di )?bawah kursor|(?:yang |bagian |teks |tulisan |tombol |ikon )?ini)"
+
+
+def _point_followup(action: str, online: bool = False):
+    import point_speak
+    if point_speak.can_follow_up():
+        return "point_and_speak", {"action": action, "followup": True, "online": online}
+    return None
+
+
 # "cari …" with a site: YouTube search or just the site
 SITE_SEARCH = [
     # ── "cari di pencarian youtube doraemon" (without a word to look for: core asks "cari apa") ──
@@ -126,6 +136,25 @@ SITE_SEARCH = [
     (r"(?:nonton|tonton|menonton|lihat video|tampilkan video)(?: video)? (?!apa\b)(.{3,}?)(?: di youtube)?",
      lambda m: _play(m[1])),
     (r"(?:skip|lewati|lewatin|lompati) (?:iklan|ads|ad)(?:nya)?(?: youtube)?", lambda m: ("media_control", {"action": "skip_ad"})),
+    # Point & Speak — explicit references take precedence over app, document and window names.
+    (r"(?:apa artinya|artinya apa|(?:terjemahkan|artikan|translate) (?:teks |tulisan )?yang tadi)( dengan gemini| pakai gemini)?",
+     lambda m: _point_followup("translate", bool(m[1]))),
+    (r"apa maksudnya|maksudnya apa|(?:jelaskan|jelasin|terangkan) (?:teks |tulisan )?yang tadi",
+     lambda m: _point_followup("explain")),
+    (rf"apa {_POINT}|ini apa|(?:baca|bacakan) {_POINT}",
+     lambda m: ("point_and_speak", {"action": "read"})),
+    (rf"(?:jelaskan|jelasin|terangkan) (?:apa )?{_POINT}(?: apa)?",
+     lambda m: ("point_and_speak", {"action": "explain"})),
+    (rf"(?:terjemahkan|artikan|translate) {_POINT}(?: ke (?:bahasa )?indonesia)?",
+     lambda m: ("point_and_speak", {"action": "translate"})),
+    (rf"(?:kenapa|mengapa) (?:pesan )?(?:error|eror|galat) {_POINT}",
+     lambda m: ("point_and_speak", {"action": "debug"})),
+    (rf"bandingkan {_POINT} (?:dengan|sama) (?:yang )?(?:tadi|sebelumnya)",
+     lambda m: ("point_and_speak", {"action": "compare"})),
+    (rf"(buka|klik) {_POINT}",
+     lambda m: ("point_and_speak", {"action": "open" if m[1] == "buka" else "click"})),
+    (rf"(?:pindahkan|pindahin|geser) (?:jendela |aplikasi )?{_POINT} ke {WORKSPACE} ?({WS_NUM})",
+     lambda m: ("point_and_speak", {"action": "move", "workspace": _ws(m[1])})),
     # ── camera hand-gesture mouse ──
     (r"(?:buka|tampilkan|lihat|munculkan|open|show) (?:menu|daftar|panduan|pengaturan|setelan|setting|settings|halaman|panel|kontrol)(?: perintah)? (?:mode )?(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera))|"
      r"(?:menu|daftar|panduan|pengaturan|setelan) (?:perintah )?(?:mode )?(?:gestur(?:e)?(?: tangan| kamera)?|mouse (?:tangan|kamera))",
@@ -441,7 +470,39 @@ SCREEN = [
     (r"buka (?:lagi )?tab yang (?:tadi|baru) (?:di)?tutup", lambda m: ("navigate", {"action": "reopen_tab"})),
     (r"(?:ke )?paling (atas|bawah)(?: halaman)?", lambda m: ("navigate", {"action": "top" if m[1] == "atas" else "bottom"})),
     # ── offline local semantic RAG ("indeks dokumen", "cari di dokumen saya tentang ...") ──
-    (r"(?:indeks|perbarui indeks|scan indeks|memindai indeks) (?:dokumen|berkas|file|catatan|materi|pengetahuan)(?: (?:saya|ku|lokal))?(?: (?:di |folder )?(.+))?",
+    # ── Obsidian Second Brain & Skill Notes (checked before generic notes/RAG) ──
+    (r"(?:buka|tampilkan|lihat) (?:papan |pusat |panel )?tugas (?:di )?obsidian",
+     lambda m: ("open_obsidian_tasks", {})),
+    (r"(?:tutup|sembunyikan) (?:papan |pusat |panel )?tugas (?:di )?obsidian",
+     lambda m: ("close_obsidian_tasks", {})),
+    (r"(?:(?:apa saja|apa aja|apa|cek|sebutkan|bacakan|lihat|daftar|list) )?tugas(?: saya)?"
+     r"(?: (?:yang )?(hari ini|besok|lusa|terlambat|tanpa tenggat|selesai|aktif))? (?:di )?obsidian"
+     r"(?: (?:yang )?(hari ini|besok|lusa|terlambat|tanpa tenggat|selesai|aktif))?",
+     lambda m: ("obsidian_list_tasks", {"period": m[1] or m[2] or "aktif"})),
+    (r"(?:tambah|tambahkan|catat|buat) tugas (?:di )?obsidian (.{2,500})",
+     lambda m: ("obsidian_add_task", {"task": m[1], "topic": "", "category": "daily"})),
+    (r"(?:tunda|jadwalkan|ubah tenggat) tugas (.{2,160}?) (?:di )?obsidian (?:sampai|ke|jadi|untuk) (.{2,35})|"
+     r"(?:tunda|jadwalkan|ubah tenggat) tugas (.{2,160}?) (?:sampai|ke|jadi|untuk) (.{2,35}?) (?:di )?obsidian",
+     lambda m: ("obsidian_reschedule_task", {"query": (m[1] or m[3]).strip(), "due": (m[2] or m[4]).strip()})),
+    (r"(?:buka|tampilkan|lihat|liat) (?:canvas|kanvas|peta visual|peta) otak digidaw(?: (?:di |ke )?obsidian)?",
+     lambda m: ("obsidian_open_canvas", {})),
+    (r"(?:buka|tampilkan|lihat|liat) (?:isi )?otak digidaw(?: (?:di |ke )?obsidian)?",
+     lambda m: ("obsidian_open_brain", {})),
+    (r"(?:sinkron(?:kan)?|perbarui|update|ekspor|salin) (?:isi )?otak digidaw(?: (?:ke|di) obsidian)?",
+     lambda m: ("obsidian_sync_brain", {})),
+    (r"(?:buka|edit|ubah) instruksi (?:pribadi|digidaw)(?: (?:di |ke )?obsidian)?",
+     lambda m: ("obsidian_open_instructions", {})),
+    (r"(?:muat ulang|reload|refresh|sinkron(?:kan)?) instruksi (?:obsidian|digidaw|pribadi)",
+     lambda m: ("obsidian_reload_instructions", {})),
+    (r"(?:jalankan|jalanin|eksekusi|mulai) (?:playbook|sop)(?: obsidian)? (.{2,80})",
+     lambda m: ("obsidian_run_playbook", {"name": m[1].strip()})),
+    (r"(?:buat|bikin|simpan|jalankan)? ?(?:review|rekap|rangkuman) mingguan(?: (?:di |ke )?obsidian)?",
+     lambda m: ("obsidian_weekly_review", {})),
+    (r"(?:cari|carikan|cariin|cek|tanya)(?: di| ke)? (?:obsidian|vault obsidian)(?: tentang| soal| mengenai)? (.{2,200})|"
+     r"(?:cari|carikan|cariin)(?: di)? catatan (?:skill|proyek|kuliah|playbook)(?: obsidian)?(?: tentang| soal| mengenai)? (.{2,200})|"
+     r"di obsidian(?: saya| ku)? (.{2,200})",
+     lambda m: ("obsidian_search", {"query": (m[1] or m[2] or m[3]).strip()})),
+    (r"(?:indeks|perbarui indeks|scan indeks|memindai indeks) (?:dokumen|berkas|file|catatan|materi|pengetahuan|obsidian)(?: (?:saya|ku|lokal))?(?: (?:di |folder )?(.+))?",
      lambda m: ("index_local_knowledge", {"folder": (m[1] or "").strip()})),
     (r"(?:status|cek|lihat) indeks (?:dokumen|pengetahuan|catatan|lokal)(?: saya)?",
      lambda m: ("knowledge_index_status", {})),
@@ -728,6 +789,60 @@ EVERYDAY = [
     (r"(?:putar|setel|mainkan|lanjutkan) (?:lagu|musik)(?: yang)? terakhir|lanjutkan (?:lagu|musik)(?: yang)? (?:tadi|sebelumnya)", lambda m: ("media_control", {"action": "play"})),
     (r"(?:matikan|hentikan|stop|pause) (?:musik|lagu)(?:nya)? (\d+) (menit|jam|detik) lagi",
      lambda m: ("sleep_timer", {"minutes": _in_minutes(m[1], m[2]), "target": "music"})),
+    # ── Obsidian Second Brain v2 (linking, skill mastery, tasks, analysis/dev capture, quiz, audit) ──
+    (r"(?:hubungkan|tautkan|sambungkan) (?:catatan|node|skill|proyek|kuliah|playbook|obsidian) (?:(?:skill|proyek|kuliah|playbook) )?(.{2,50}?) (?:ke|dengan|sama) (?:(?:catatan|node|skill|proyek|kuliah|playbook) )?(.{2,50})",
+     lambda m: ("obsidian_link_notes", {"source": m[1].strip(), "target": m[2].strip()})),
+    (r"(?:naikkan|tingkatkan) level skill (.{2,50}?)(?: (?:ke|jadi|menjadi) (pemula|dasar|bertumbuh|menengah|mahir|ahli))?",
+     lambda m: ("obsidian_update_skill", {"skill": m[1].strip(), "level": m[2] or "naik"})),
+    (r"(?:ubah|ganti|atur|set) level skill (.{2,50}?) (?:ke|jadi|menjadi) (pemula|dasar|bertumbuh|menengah|mahir|ahli)",
+     lambda m: ("obsidian_update_skill", {"skill": m[1].strip(), "level": m[2]})),
+    (r"(?:ubah|ganti|atur|set) status skill (.{2,50}?) (?:ke|jadi|menjadi) (aktif|fokus|selesai|arsip|jeda)",
+     lambda m: ("obsidian_update_skill", {"skill": m[1].strip(), "status": m[2]})),
+    (r"(?:tambah|tambahkan|buat|catat) (?:target|tugas|checklist) (skill|proyek|kuliah|playbook) (.{2,300})",
+     lambda m: (lambda t, c: ("obsidian_add_task", {"topic": t, "task": c or t, "category": m[1]}))(*__import__("obsidian_notes").parse_cat_body(m[1], m[2]))),
+    (r"(?:tambah|tambahkan|buat|catat) (?:target|fokus|tugas) harian(?: obsidian)? (.{2,300})",
+     lambda m: ("obsidian_add_task", {"task": m[1].strip(), "topic": "", "category": "daily"})),
+    (r"(?:tandai selesai|selesaikan|centang)(?: tugas| target)? (.{2,120}?) (?:di |pada )?obsidian",
+     lambda m: ("obsidian_complete_task", {"query": m[1].strip()})),
+    (r"simpan hasil (?:analisis|analisa|riset|pencarian)(?: terakhir)? (?:ke|di) obsidian(?: (skill|proyek|kuliah|playbook|inbox))?(?: (.{2,60}))?",
+     lambda m: ("obsidian_save_last_analysis", {"category": m[1] or "inbox", "topic": (m[2] or "").strip()})),
+    (r"(?:catat|simpan) (?:progres|log|perubahan) (?:koding|coding|git)(?: proyek)?(?: (.{2,40}?))? (?:ke|di) obsidian",
+     lambda m: ("obsidian_save_dev_log", {"project": (m[1] or "").strip()})),
+    (r"(?:simpan |catat )?(?:rekap|rangkuman) hari ini (?:ke|di) obsidian",
+     lambda m: ("obsidian_daily_recap", {})),
+    (r"(?:uji|kuis|tes pemahaman|tes) (?:skill|catatan|materi)(?: obsidian)? (.{2,60})",
+     lambda m: ("obsidian_quiz", {"topic": re.sub(r"\s+(?:saya|ku|aku)$", "", m[1].strip())})),
+    (r"(?:audit|cek kesehatan|ringkas progres) (?:vault )?obsidian|cek catatan yatim(?: di obsidian)?|ringkas progres skill(?: saya| ku)?",
+     lambda m: ("obsidian_vault_insights", {})),
+    # ── Obsidian notes (skill, proyek, kuliah, playbook, daily, inbox) ──
+    (r"(?:catat|catatkan|tulis|tambah|tambahkan)(?: ke)? (?:catatan harian|jurnal harian|daily note|log harian)(?: obsidian)? (.{2,350})|"
+     r"catat harian(?: obsidian)? (.{2,350})",
+     lambda m: ("obsidian_daily_log", {"content": (m[1] or m[2]).strip()})),
+    (r"(?:catat|catatkan|tulis|buat|bikin|tambah|tambahkan|simpan)(?: ke| di)?(?: catatan| note)?(?: obsidian)? "
+     r"(skill|proyek|project|kuliah|matkul|playbook|sop) (.{2,350})",
+     lambda m: (lambda t, c: ("obsidian_add_note", {"topic": t, "content": c, "category": m[1]}))(*__import__("obsidian_notes").parse_cat_body(m[1], m[2]))),
+    (r"(?:catat|catatkan|tulis|tambah|tambahkan|simpan)(?: catatan)? (?:ke|di) obsidian (.{2,350})",
+     lambda m: ("obsidian_add_note", {"topic": "", "content": m[1].strip(), "category": "inbox"})),
+    (r"(?:daftar|list|lihat|cek|apa saja|apa aja) catatan (skill|proyek|kuliah|playbook|harian|obsidian)(?: (?:di )?obsidian)?(?: saya| ku)?|"
+     r"(?:daftar|list|lihat|cek) (skill|playbook)(?: (?:di )?obsidian)?(?: saya| ku)?|"
+     r"catatan obsidian(?: saya| ku)?(?: apa saja| apa aja)?",
+     lambda m: ("obsidian_list_notes", {"category": "" if (m[1] or m[2] or "") in ("", "obsidian") else (m[1] or m[2])})),
+    (r"(?:baca|bacakan|lihat isi|isi) (?:catatan|note) (?:obsidian|skill|proyek|kuliah|playbook)(?: obsidian)? (.{2,100})|"
+     r"(?:baca|bacakan) obsidian (.{2,100})",
+     lambda m: ("obsidian_read_note", {"query": (m[1] or m[2]).strip()})),
+    (r"(?:buka|tampilkan|lihat|liat|perlihatkan|tunjukkan) (?:(?:jaringan (?:saraf|syaraf|otak)|neural ?graph|graph|graf)(?: (?:saraf|syaraf|otak|catatan|pengetahuan|skill|obsidian|digidaw|memori|view))*|"
+     r"(?:peta|node) (?:saraf|syaraf|otak|catatan|pengetahuan|skill|obsidian|digidaw|memori)(?: (?:otak|catatan|pengetahuan|obsidian|digidaw))*)|"
+     r"(?:jaringan (?:saraf|syaraf|otak)|graph|neural ?graph) (?:catatan|pengetahuan|obsidian|digidaw|skill)",
+     lambda m: ("open_knowledge_graph", {})),
+    (r"(?:tutup|sembunyikan|keluar(?: dari)?) (?:jaringan (?:saraf|syaraf|otak)|neural ?graph|graph|graf|node)(?: (?:saraf|syaraf|otak|catatan|pengetahuan|skill|obsidian|digidaw|memori|view))*",
+     lambda m: ("close_knowledge_graph", {})),
+    (r"(?:buka|tampilkan|lihat|liat|perlihatkan|tunjukkan) (?:semua )?(?:isi )?(?:catatan|note) (?:digidaw )?(?:di |ke )?obsidian|"
+     r"(?:buka|tampilkan|lihat|liat) semua (?:isi )?(?:catatan|note)(?: digidaw)? obsidian|"
+     r"(?:sinkron(?:kan)?|ekspor|pindahkan|salin) (?:semua )?(?:isi )?catatan(?: digidaw)? (?:ke|di) obsidian",
+     lambda m: ("obsidian_open_all_notes", {})),
+    (r"(?:buka|tampilkan) (?:catatan|note) (?:obsidian|skill|proyek|kuliah|playbook)(?: obsidian)? (.{2,100})|"
+     r"buka (?:vault )?obsidian (.{2,100})",
+     lambda m: ("obsidian_open_note", {"query": (m[1] or m[2]).strip()})),
     # ── notes ──
     (r"(?:tambah|tambahkan)(?: ke)? catatan (.{2,300})", lambda m: ("append_to_last_note", {"content": m[1], "show": False})),
     (r"(?:baca|bacakan)(?: lagi)? catatan(?: (?:terakhir|saya|ku|tadi))?|catatan terakhir(?: saya)?(?: apa)?|apa catatan (?:terakhir|tadi)(?: saya)?",

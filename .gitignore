@@ -17,6 +17,9 @@ project_versions.json
 logs/
 temp_audio/
 models/
+knowledge_index.db
+knowledge_index.db-wal
+knowledge_index.db-shm
 browser_profile/
 browser_profile_linux/
 browser_profile_firefox/

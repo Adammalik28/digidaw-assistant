@@ -786,13 +786,13 @@
       </div>
       <div class="brand-text">
         <h1>Daftar Perintah Digidaw</h1>
-        <div class="brand-sub"><span class="dot-live"></span> 309 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
+        <div class="brand-sub"><span class="dot-live"></span> 344 SKILL AKTIF · ARCH LINUX + HYPRLAND</div>
       </div>
     </div>
 
     <div class="search-wrap">
       <span class="search-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="M20 20l-3.8-3.8"/></svg></span>
-      <input type="text" id="searchInput" class="search-input" placeholder="Cari perintah: ruang kerja, keyboard, gestur, kesehatan, antigravity, lampu…" autocomplete="off" aria-label="Cari perintah">
+      <input type="text" id="searchInput" class="search-input" placeholder="Cari perintah: obsidian, otak digidaw, playbook, tunjuk layar, gestur, makro, keyboard, ruang kerja…" autocomplete="off" aria-label="Cari perintah">
       <div class="search-right">
         <button type="button" class="clear-btn" id="clearSearch" hidden aria-label="Hapus pencarian">✕</button>
         <span class="kbd" id="slashHint">/</span>
@@ -827,6 +827,7 @@
         <button class="cat-btn" data-cat="media"><span class="cat-ico" data-ico="media"></span><span class="cat-label">Musik &amp; Audio</span><span class="cat-num" data-count="media">0</span></button>
         <button class="cat-btn" data-cat="time"><span class="cat-ico" data-ico="time"></span><span class="cat-label">Timer &amp; Alarm</span><span class="cat-num" data-count="time">0</span></button>
         <button class="cat-btn" data-cat="notes"><span class="cat-ico" data-ico="notes"></span><span class="cat-label">Catatan, Memori &amp; File</span><span class="cat-num" data-count="notes">0</span></button>
+        <button class="cat-btn" data-cat="obsidian"><span class="cat-ico" data-ico="obsidian"></span><span class="cat-label">Obsidian &amp; Otak Digidaw</span><span class="cat-num" data-count="obsidian">0</span></button>
         <button class="cat-btn" data-cat="agenda"><span class="cat-ico" data-ico="agenda"></span><span class="cat-label">Agenda &amp; Kuliah</span><span class="cat-num" data-count="agenda">0</span></button>
         <button class="cat-btn" data-cat="msg"><span class="cat-ico" data-ico="msg"></span><span class="cat-label">WhatsApp &amp; Notifikasi</span><span class="cat-num" data-count="msg">0</span></button>
         <button class="cat-btn" data-cat="lamp"><span class="cat-ico" data-ico="lamp"></span><span class="cat-label">Smart Lampu</span><span class="cat-num" data-count="lamp">0</span></button>
@@ -860,6 +861,14 @@
         </button>
         <button type="button" class="quick-pill" data-quick="buka terminal">
           <div class="qp-meta"><b>Buka Terminal Floating</b><span>Langsung di tengah layar</span></div>
+          <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+        </button>
+        <button type="button" class="quick-pill" data-quick="buka jaringan otak">
+          <div class="qp-meta"><b>Jaringan Otak</b><span>Live Neural Firing &amp; Graph</span></div>
+          <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+        </button>
+        <button type="button" class="quick-pill" data-quick="buka papan tugas obsidian">
+          <div class="qp-meta"><b>Papan Tugas Obsidian</b><span>Checklist, tenggat &amp; terlambat</span></div>
           <span class="qp-go"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
         </button>
       </div>
@@ -903,6 +912,7 @@ const ICONS = {
   media: '<svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   time: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
   notes: '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  obsidian: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><circle cx="12" cy="13" r="2"/><line x1="12" y1="7.5" x2="12" y2="11"/><line x1="10.4" y1="14.2" x2="6.8" y2="16.6"/><line x1="13.6" y1="14.2" x2="17.2" y2="16.6"/><line x1="10.3" y1="6.8" x2="6.3" y2="15.8"/><line x1="13.7" y1="6.8" x2="17.7" y2="15.8"/></svg>',
   agenda: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
   msg: '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
   lamp: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>',
@@ -1038,6 +1048,20 @@ const DATABASE = [
   },
   {
     cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "respons suara singkat / lengkap / otomatis", run: "respons suara otomatis",
+    desc: "Mengatur panjang jawaban lisan Digidaw: 'singkat' mengutamakan inti jawaban, 'lengkap' menonaktifkan pemendekan adaptif, dan 'otomatis' menyesuaikan konteks.",
+    variations: ["respons suara singkat", "respons suara lengkap", "respons suara otomatis", "atur gaya jawaban suara jadi ringkas"],
+    badge: "fast", badgeLabel: "Gaya Suara"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
+    voice: "simpan percakapan sebagai [nama] / lanjutkan percakapan [nama]", run: "simpan percakapan sebagai [nama]",
+    desc: "Menyimpan pasangan tanya-jawab terakhir sebagai penanda lokal di laptop (dengan persetujuan), membacanya kembali di percakapan aktif, atau mengecek hubungan antardata lokal ('konteks [topik]').",
+    variations: ["simpan percakapan sebagai skripsi", "lanjutkan percakapan skripsi", "konteks skripsi"],
+    badge: "smart", badgeLabel: "Penanda"
+  },
+  {
+    cat: "core", catName: "Inti, Mode Suara & Kehadiran",
     voice: "daftar perintah / tutup daftar perintah", run: "daftar perintah",
     desc: "Membuka atau menutup jendela panduan interaktif floating Daftar Perintah Digidaw ini.",
     variations: ["buka daftar perintah", "panduan perintah", "kamu bisa apa"],
@@ -1056,7 +1080,7 @@ const DATABASE = [
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "buka ruang kerja [nama] / jalankan sesi [nama]", run: "buka ruang kerja [nama]",
     desc: "Memulihkan ruang kerja tersimpan secara aman: menata ulang jendela yang sudah ada ke workspace asalnya, membuka aplikasi yang belum jalan, serta memulihkan pengaturan laptop.",
-    variations: ["pulihkan sesi skripsi", "jalankan sesi tes", "pulihkan sesi", "ganti ruang kerja ke [nama]"],
+    variations: ["pulihkan sesi skripsi", "jalankan sesi tes", "lanjutkan sesi terakhir", "ganti ruang kerja ke [nama]"],
     badge: "fast", badgeLabel: "Pulihkan"
   },
   {
@@ -1117,6 +1141,34 @@ const DATABASE = [
   },
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "buka pengaturan / buka HyprControl", run: "buka pengaturan",
+    desc: "Membuka aplikasi Pengaturan Hyprland (HyprControl di ~/Project/hyprland), atau langsung menuju tab tertentu seperti suara, jaringan, Bluetooth, atau tampilan. (Untuk pengaturan Digidaw, ucapkan 'buka pengaturan digidaw'.)",
+    variations: ["buka pengaturan", "buka HyprControl", "buka pengaturan jaringan", "buka pengaturan tampilan"],
+    badge: "fast", badgeLabel: "HyprControl"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "apa yang saya tunjuk / jelaskan ini / baca ini", run: "apa yang saya tunjuk",
+    desc: "Point & Speak di Hyprland: membaca elemen, teks, ikon, atau tombol tepat di bawah kursor dengan bingkai sorotan biru lokal + lanjutan 'apa maksudnya' / 'jelaskan yang tadi'.",
+    variations: ["ini apa", "baca di bawah kursor", "jelaskan yang saya tunjuk", "apa maksudnya", "jelaskan teks yang tadi"],
+    badge: "smart", badgeLabel: "Point & Speak"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "terjemahkan ini / kenapa error ini / bandingkan ini dengan yang tadi", run: "terjemahkan ini",
+    desc: "Point & Speak lanjutan: menerjemahkan teks di bawah kursor ke bahasa Indonesia (lokal atau 'dengan Gemini'), mendiagnosa pesan error yang ditunjuk, atau membandingkannya dengan objek yang ditunjuk sebelumnya.",
+    variations: ["terjemahkan yang saya tunjuk", "apa artinya", "apa artinya dengan gemini", "kenapa pesan error ini", "bandingkan ini dengan yang tadi"],
+    badge: "smart", badgeLabel: "Point & Speak"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
+    voice: "buka yang saya tunjuk / klik ini / pindahkan ini ke workspace [nomor]", run: "pindahkan ini ke workspace [nomor]",
+    desc: "Point & Speak aksi: membuka atau mengklik target tepat di bawah kursor (klik selalu meminta konfirmasi dan batal bila sasaran berubah), atau memindahkan jendela di bawah kursor ke workspace tujuan.",
+    variations: ["buka ini", "klik yang saya tunjuk", "pindahkan jendela ini ke workspace 3"],
+    badge: "fast", badgeLabel: "Point & Speak"
+  },
+  {
+    cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "klik tombol [login / mulai / fullscreen]",
     desc: "Klik Tombol Instan (~0,01–0,3 dtk lokal via pintasan semantik + pohon aksesibilitas AT-SPI2 + cache piksel + RapidOCR dwibahasa ID/EN), klik di posisi kursor, dan fallback AI Vision hibrida.",
     variations: ["klik tombol login", "klik tombol mulai", "klik kanan tombol mulai", "klik dua kali tombol skip iklan", "klik di sini", "klik kanan di sini"],
@@ -1132,8 +1184,8 @@ const DATABASE = [
   {
     cat: "desktop", catName: "Hyprland, Ruang Kerja, Browser & Layar",
     voice: "mode gesture / profil gestur [presentasi / media / browser]", run: "mode gesture",
-    desc: "Kendalikan kursor lewat kamera v3 (auto-mengalah saat mouse/keyboard fisik dipakai, magnet snap tombol AT-SPI2, kompensasi jarak tangan, deteksi tangan kanan/kiri, profil per-aplikasi otomatis): Cubit telunjuk = klik kiri / 2x / drag · Tengah = klik kanan · Manis = klik tengah · 2 jari = scroll vertikal/horizontal + inersia · Peace = play/fullscreen · 3 jari kiri/kanan/atas/bawah = tab/slide/maximize/kembali · Cubit 2 tangan = zoom · Shaka = volume · Telapak terbuka/kepal = istirahat.",
-    variations: ["mode gestur trackpad", "profil gestur presentasi", "profil gestur otomatis", "naikkan sensitivitas gestur", "sensitivitas gestur 20", "kalibrasi gestur", "buka pratinjau gestur", "matikan mode gestur"],
+    desc: "Kendalikan kursor lewat kamera v3 (auto-mengalah saat mouse/keyboard fisik dipakai, magnet snap tombol AT-SPI2, kompensasi jarak tangan, profil per-aplikasi otomatis): Cubit telunjuk = klik kiri / 2x / drag · Tengah = klik kanan · Manis = klik tengah · 2 jari = scroll vertikal/horizontal + inersia · Peace = play/fullscreen · Usap telapak tangan terbuka kiri/kanan & 3 jari = pindah workspace · Cubit 2 tangan = zoom · Shaka = volume · Telapak diam / kepal = istirahat.",
+    variations: ["mode gestur trackpad", "profil gestur presentasi", "profil gestur otomatis", "naikkan sensitivitas gestur", "sensitivitas gestur 20", "kalibrasi gestur", "reset kalibrasi gestur", "status mode gestur", "buka pratinjau gestur", "matikan mode gestur"],
     badge: "fast", badgeLabel: "Gestur Kamera v3"
   },
   {
@@ -1279,9 +1331,23 @@ const DATABASE = [
   },
   {
     cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
-    voice: "lampu seperti biasa / apa kebiasaanku", run: "apa kebiasaanku",
-    desc: "Digidaw mempelajari pola harian & urutan kebiasaan Anda secara otomatis; jalankan pola jam ini atau minta rekomendasi rutinitas dari kebiasaan.",
-    variations: ["musik seperti biasa", "seperti biasa saja", "saran rutinitas baru", "apa yang kamu lakukan otomatis", "jangan lakukan itu otomatis"],
+    voice: "siapkan sesi belajar 25 menit / siapkan sesi ngoding 45 menit", run: "siapkan sesi belajar 25 menit",
+    desc: "Rencana sesi kerja otomatis (Studio): menawarkan sesi ruang kerja atau aplikasi yang cocok (belajar/kuliah/ngoding/kerja), mengaktifkan fokus pesan, memasang timer (1–180 menit), dan menyebut agenda terdekat.",
+    variations: ["siapkan semuanya untuk saya mengerjakan tugas kuliah", "siapkan sesi kerja 45 menit", "ulangi langkah gagal", "lanjutkan sesi terakhir"],
+    badge: "smart", badgeLabel: "Sesi Fokus"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "rekam makro [nama] / selesai rekam makro", run: "rekam makro [nama]",
+    desc: "Merekam hingga 10 perintah suara beruntun selama 5 menit (buka aplikasi, workspace, volume, kecerahan, timer, lampu) langsung menjadi rutinitas baru yang bisa dipanggil kapan saja.",
+    variations: ["rekam makro pagi", "selesai rekam makro", "batal rekam makro", "jalankan rutinitas pagi"],
+    badge: "smart", badgeLabel: "Makro"
+  },
+  {
+    cat: "auto", catName: "Aturan Otomatis, Rutinitas & Pantauan",
+    voice: "lampu seperti biasa / apa kebiasaanku / saran kebiasaan hari ini", run: "saran kebiasaan hari ini",
+    desc: "Digidaw mempelajari pola harian & urutan kebiasaan Anda secara otomatis; jalankan pola jam ini atau minta rekomendasi makro & rutinitas dari kebiasaan berulang.",
+    variations: ["musik seperti biasa", "seperti biasa saja", "saran kebiasaan hari ini", "saran rutinitas baru", "apa yang kamu lakukan otomatis", "jangan lakukan itu otomatis"],
     badge: "smart", badgeLabel: "Adaptif"
   },
   {
@@ -1435,6 +1501,13 @@ const DATABASE = [
     variations: ["jadikan lagu Hindia sebagai alarm", "pengaturan suara alarm"],
     badge: "fast", badgeLabel: "Nada"
   },
+  {
+    cat: "time", catName: "Timer, Alarm & Pengingat",
+    voice: "volume alarm 100 persen / volume alarm ikuti volume laptop", run: "volume alarm 100 persen",
+    desc: "Mengatur apakah bunyi alarm selalu penuh 100% tanpa terpengaruh volume aktif laptop, atau mengikuti volume sistem yang sedang dipakai (juga bisa diubah di Pengaturan Suara).",
+    variations: ["aktifkan mode volume alarm penuh", "volume alarm jangan ikuti volume laptop", "volume alarm sesuai volume sekarang", "matikan mode volume alarm 100 persen"],
+    badge: "fast", badgeLabel: "Vol Alarm"
+  },
 
   // ─────────────────────── 7. CATATAN, MEMORI & BERKAS ───────────────────────
   {
@@ -1508,6 +1581,99 @@ const DATABASE = [
     badge: "fast", badgeLabel: "Kelola"
   },
 
+  // ─────────────────────── 7B. OBSIDIAN & OTAK DIGIDAW ───────────────────────
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "catat skill [topik]: [isi] / catat harian [isi]", run: "catat harian [isi]",
+    desc: "Obsidian Second Brain: menambah atau memperbarui catatan Skill, Proyek, Kuliah, Playbook/SOP, Jurnal Harian (Daily Note), atau Inbox cepat di Vault Obsidian lengkap dengan auto-[[wikilink]].",
+    variations: ["catat skill Python: pakai context manager", "catat proyek Digidaw: uji fitur selesai", "catat kuliah Jaringan: bedakan TCP dan UDP", "catat playbook Backup: cek rsync dulu", "catat ke obsidian ide dashboard baru"],
+    badge: "fast", badgeLabel: "Second Brain"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "daftar catatan obsidian / baca catatan skill [nama] / cari di obsidian tentang [topik]", run: "daftar catatan obsidian",
+    desc: "Melihat daftar catatan vault per kategori, membacakan ringkasan satu catatan, mencari offline di seluruh catatan Obsidian via RAG FTS5+embedding, atau membuka satu catatan langsung di aplikasi Obsidian.",
+    variations: ["daftar catatan skill", "baca catatan skill Python", "cari di obsidian tentang PipeWire", "buka catatan obsidian Home", "buka semua isi catatan digidaw di obsidian"],
+    badge: "offline", badgeLabel: "Vault & RAG"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "buka jaringan otak / tutup jaringan otak", run: "buka jaringan otak",
+    desc: "Membuka Jaringan Saraf Otak interaktif (/graph) milik Digidaw: menampilkan Live Neural Firing saat tool dieksekusi, skala Hebbian 7 hari, buat node baru, mode Hubungkan, edit Markdown inline, dan filter Yatim/Tugas.",
+    variations: ["buka graph catatan", "tampilkan node saraf otak", "tutup jaringan otak"],
+    badge: "fast", badgeLabel: "Live Neural"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "hubungkan catatan [A] ke [B]", run: "hubungkan catatan [A] ke [B]",
+    desc: "Menautkan dua catatan Obsidian secara timbal balik menggunakan [[wikilink]] agar langsung tersambung sebagai sinapsis di Jaringan Otak maupun Graph View Obsidian.",
+    variations: ["hubungkan catatan Python ke Digidaw", "tautkan skill Linux ke Hyprland"],
+    badge: "fast", badgeLabel: "Wikilink"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "naikkan level skill [nama] ke mahir / ubah status skill [nama] jadi fokus", run: "naikkan level skill [nama] ke mahir",
+    desc: "Mengatur tingkat penguasaan skill (pemula, dasar, bertumbuh, menengah, mahir, ahli) dan status (aktif, fokus, selesai, jeda, arsip), sekaligus menyinkronkan tabel Skills MOC.md otomatis.",
+    variations: ["naikkan level skill Python", "ubah level skill Linux ke mahir", "ubah status skill Jaringan jadi fokus"],
+    badge: "fast", badgeLabel: "Skill MOC"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "uji skill [nama] saya / audit vault obsidian", run: "audit vault obsidian",
+    desc: "Membuat kuis active-recall dari catatan skill/kuliah Anda untuk menguji pemahaman, atau mengaudit kesehatan vault (progres skill, catatan yatim tanpa tautan, tugas terbuka, dan node hub utama).",
+    variations: ["uji skill Python saya", "kuis catatan Jaringan", "cek catatan yatim di obsidian", "ringkas progres skill saya"],
+    badge: "smart", badgeLabel: "Kuis & Audit"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "buka papan tugas obsidian / tugas obsidian hari ini", run: "buka papan tugas obsidian",
+    desc: "Papan Tugas Obsidian lintas catatan (/obsidian-tasks): lihat tugas hari ini/besok/terlambat/tanpa tenggat, tambah checklist baru dengan tenggat (📅), tunda tenggat, dan centang selesai (✅) langsung ke file Markdown.",
+    variations: ["tambah tugas di obsidian kirim laporan tenggat besok", "tambah target skill Python: pelajari FastAPI", "tugas terlambat di obsidian", "tunda tugas laporan di obsidian sampai lusa", "tandai selesai laporan di obsidian", "tutup papan tugas obsidian"],
+    badge: "fast", badgeLabel: "Papan Tugas"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "simpan hasil analisis ke obsidian / catat progres koding ke obsidian", run: "rekap hari ini ke obsidian",
+    desc: "Jembatan tangkap otomatis dari Digidaw ke Obsidian: menyimpan hasil analisis dokumen/riset web terakhir, mencatat log perubahan git proyek koding, dan menyimpan rekap aktivitas hari ini ke Daily Note.",
+    variations: ["simpan hasil riset ke obsidian", "catat progres koding digidaw ke obsidian", "rekap hari ini ke obsidian"],
+    badge: "smart", badgeLabel: "Auto-Capture"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "buka otak digidaw di obsidian / sinkronkan otak digidaw ke obsidian", run: "buka otak digidaw di obsidian",
+    desc: "Cermin otomatis seluruh isi otak Digidaw ke 07-Otak-Digidaw/ (344 skill & top 10 pemakaian 7 hari, arsitektur AI, memori, kebiasaan, rutinitas/otomasi, jadwal, proyek & diagnostik — tanpa rahasia/API key & auto-sync di latar).",
+    variations: ["lihat isi otak digidaw", "sinkronkan otak digidaw ke obsidian", "perbarui otak digidaw"],
+    badge: "fast", badgeLabel: "Otak Digidaw"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "buka canvas otak digidaw", run: "buka canvas otak digidaw",
+    desc: "Membuat dan membuka papan diagram visual native Obsidian Canvas (07-Otak-Digidaw/Peta Otak Digidaw.canvas) yang memetakan Home, Arsitektur AI, 6 domain skill, 6 lobus otak, dan 2 catatan instruksi.",
+    variations: ["buka peta otak digidaw di obsidian", "tampilkan canvas otak digidaw"],
+    badge: "fast", badgeLabel: "Canvas"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "buka instruksi digidaw / muat ulang instruksi obsidian", run: "buka instruksi digidaw",
+    desc: "Otak Dua Arah (07-Otak-Digidaw/Instruksi/): edit Instruksi Pribadi.md agar aturan & gaya jawaban Anda langsung disuntikkan ke AI Gemini & Ollama, serta Kamus Koreksi Suara.md untuk koreksi otomatis salah dengar.",
+    variations: ["edit instruksi pribadi di obsidian", "muat ulang instruksi obsidian", "sinkronkan instruksi digidaw"],
+    badge: "smart", badgeLabel: "Two-Way AI"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "jalankan playbook [nama]", run: "jalankan playbook Mode Fokus Kerja",
+    desc: "Mengeksekusi daftar langkah di blok ```digidaw-steps``` pada catatan SOP/Playbook di 05-Playbooks/ secara berurutan dengan validasi whitelist ketat dan proteksi keselamatan safety.py.",
+    variations: ["jalankan playbook Mode Fokus Kerja", "eksekusi sop [nama]"],
+    badge: "smart", badgeLabel: "Playbook SOP"
+  },
+  {
+    cat: "obsidian", catName: "Obsidian, Jaringan Otak & Otak Digidaw",
+    voice: "buat review mingguan di obsidian", run: "buat review mingguan di obsidian",
+    desc: "Menghasilkan catatan review mingguan otomatis (01-Daily/Weekly-YYYY-Www.md) berisi tautan Daily Notes, progres skill & proyek, tugas selesai vs terlambat, serta statistik pemakaian tool Digidaw 7 hari.",
+    variations: ["rekap mingguan obsidian", "rangkuman mingguan di obsidian"],
+    badge: "smart", badgeLabel: "Weekly Review"
+  },
+
   // ─────────────────────── 8. AGENDA, KULIAH & KALENDER ───────────────────────
   {
     cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
@@ -1553,6 +1719,20 @@ const DATABASE = [
   },
   {
     cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "masukkan jadwal di layar ke agenda", run: "masukkan jadwal di layar ke agenda",
+    desc: "Vision-to-Agenda: memindai jadwal, rapat, atau tenggat tugas yang tampak di layar saat ini lalu menyimpannya ke kalender agenda Digidaw.",
+    variations: ["catat deadline di layar ke agenda", "simpan jadwal dari layar ke agenda", "ekstrak acara di layar"],
+    badge: "ai", badgeLabel: "Layar→Agenda"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
+    voice: "laporan pagi / briefing pagi", run: "laporan pagi",
+    desc: "Membacakan ringkasan pagi lengkap: cuaca, jadwal kuliah & agenda hari ini, tugas Obsidian jatuh tempo / terlambat, serta berita utama sesuai topik favorit Anda.",
+    variations: ["briefing harian", "bacakan laporan pagi", "berita pagi"],
+    badge: "smart", badgeLabel: "Briefing"
+  },
+  {
+    cat: "agenda", catName: "Agenda, Jadwal Kuliah & Rekap Harian",
     voice: "rekap hari ini / screen time hari ini", run: "screen time hari ini",
     desc: "Ringkasan produktivitas harian: durasi pemakaian laptop, aplikasi yang paling lama dipakai, serta jumlah perintah hari ini.",
     variations: ["sudah berapa lama di depan layar", "laporan aktivitas hari ini"],
@@ -1587,6 +1767,20 @@ const DATABASE = [
     desc: "Merangkum seluruh notifikasi aplikasi dan grup yang menumpuk dalam satu kalimat ringkas, atau membersihkan daftar notifikasi.",
     variations: ["ringkas pesan masuk", "bersihkan notifikasi"],
     badge: "fast", badgeLabel: "Ringkas"
+  },
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "ringkas chat dari [nama] / rangkum pesan WhatsApp", run: "rangkum pesan WhatsApp",
+    desc: "Merangkum pesan masuk atau obrolan grup yang belum dibaca secara 100% privat menggunakan otak lokal Ollama tanpa mengirim isi chat ke cloud.",
+    variations: ["ringkas chat dari Budi", "rangkum obrolan grup WhatsApp", "apa inti pesan masuk"],
+    badge: "offline", badgeLabel: "Ringkas Lokal"
+  },
+  {
+    cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
+    voice: "fokus pesan 30 menit / akhiri fokus pesan", run: "fokus pesan 30 menit",
+    desc: "Menyaring pengumuman pesan biasa sementara selama durasi fokus (1–180 menit) sambil tetap meloloskan panggilan telepon dan kontak prioritas.",
+    variations: ["fokus pesan 45 menit", "akhiri fokus pesan"],
+    badge: "fast", badgeLabel: "Fokus Pesan"
   },
   {
     cat: "msg", catName: "WhatsApp, Panggilan & Notifikasi",
@@ -1722,7 +1916,7 @@ const DATABASE = [
     cat: "sys", catName: "Laptop, Arch Linux, Keamanan & Sysadmin",
     voice: "daftar proyek / buka proyek [nama] / mode kuliah", run: "daftar proyek",
     desc: "Kokpit developer & mode kuliah: melihat daftar proyek koding (tanpa folder sementara /tmp), cek perubahan git satu proyek, membuka terminal langsung di proyek tersebut, atau mengaktifkan Mode Kuliah (jeda media, DND, kecerahan 65%, jadwal hari ini & deadline).",
-    variations: ["status proyek digidaw", "buka proyek hyprland", "mode kuliah", "ringkas chat dari [nama]"],
+    variations: ["status proyek digidaw", "buka proyek hyprland", "mode kuliah", "buka proyek yang kemarin saya kerjakan"],
     badge: "fast", badgeLabel: "Dev & Kuliah"
   },
   {
@@ -1798,6 +1992,13 @@ const DATABASE = [
     desc: "Menyusun dokumen rapi siap pakai (.pdf, .docx, .xlsx, .pptx, .md) lengkap dengan struktur isi sesuai permintaan Anda.",
     variations: ["buat file PDF ringkasan materi jaringan komputer", "buat tabel Excel anggaran bulanan", "buat presentasi PowerPoint keamanan siber"],
     badge: "ai", badgeLabel: "Dokumen"
+  },
+  {
+    cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",
+    voice: "bantu debug kode ini / apa yang ada di layar ini", run: "bantu debug kode ini",
+    desc: "Menganalisis tangkapan layar secara langsung dengan Vision AI untuk mendiagnosa pesan error kode/terminal, menjelaskan tampilan layar, atau memberi langkah perbaikan.",
+    variations: ["kenapa kodenya error", "cek error di terminal", "ada bug apa di layar", "layarku lagi buka apa"],
+    badge: "ai", badgeLabel: "Vision AI"
   },
   {
     cat: "ai", catName: "AI Kreatif, Gambar, Dokumen & Obrolan",

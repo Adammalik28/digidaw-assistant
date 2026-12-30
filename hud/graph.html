@@ -1,0 +1,1791 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jaringan Otak Digidaw</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='26' fill='%23060b14' stroke='%2338bdf8' stroke-width='3'/%3E%3Cline x1='20' y1='22' x2='44' y2='24' stroke='%2338bdf8' stroke-width='2'/%3E%3Cline x1='20' y1='22' x2='30' y2='44' stroke='%23c084fc' stroke-width='2'/%3E%3Cline x1='44' y1='24' x2='30' y2='44' stroke='%2334d399' stroke-width='2'/%3E%3Ccircle cx='20' cy='22' r='5' fill='%2338bdf8'/%3E%3Ccircle cx='44' cy='24' r='5' fill='%23c084fc'/%3E%3Ccircle cx='30' cy='44' r='5' fill='%2334d399'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #050912;
+    --panel: rgba(11, 18, 30, 0.92);
+    --panel-2: #121c2e;
+    --line: rgba(148, 198, 240, 0.14);
+    --line-strong: rgba(56, 189, 248, 0.38);
+    --cyan: #38bdf8;
+    --amber: #fbbf24;
+    --emerald: #34d399;
+    --text: #ecf4fb;
+    --muted: #8aa0b8;
+    --font-display: 'Chakra Petch', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 13px;
+    user-select: none;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  [hidden] { display: none !important; }
+  body { display: grid; grid-template-rows: auto minmax(0,1fr); }
+  * { scrollbar-width: thin; scrollbar-color: #32425b transparent; }
+  svg { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+  .btn { min-height: 34px; padding: 6px 12px; font-size: 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: #161f31; color: #d4e0f4; font-weight: 600; white-space: nowrap; }
+  .btn.square { width: 35px; padding: 0; }
+  .btn:hover, .pill:hover, #toolList button:hover, .result:hover { border-color: #485f81; background: #202f49; }
+  .btn[aria-pressed="true"], .btn.active, .btn[aria-expanded="true"] { background: #1c334a; border-color: #2b536e; color: #8ddbff; }
+  .btn.warn-active, #toggleOrphans[aria-pressed="true"] { border-color: #866232; background: #33271b; color: #ffd888; }
+  .btn.primary { background: linear-gradient(110deg,#88eaff,#92bcff); color: #071d35; border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.12); }
+  button:disabled { opacity: .5; cursor: default; }
+  .topbar { display: flex; align-items: center; gap: 9px; padding: 14px 18px; background: #101725; border-bottom: 1px solid var(--line); }
+  .brand { margin-right: auto; min-width: 0; display: flex; align-items: center; gap: 11px; }
+  .brand > div { min-width: 0; }
+  .brand svg { width: 37px; height: 37px; padding: 6px; border-radius: 12px; color: #c9c4ff; background: linear-gradient(130deg,#413968,#20334f); }
+  .brand svg circle { fill: #b1cfff; stroke: #191f36; stroke-width: 1; }
+  h1 { margin: 0 0 2px; font-size: 17px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+  h1 span { color: #b0afff; }
+  #vaultSubtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+  .tools { position: relative; }
+  #toolList { position: absolute; top: calc(100% + 7px); right: 0; border-radius: 13px; padding: 6px; z-index: 30; width: 214px;
+    background: #131e31; border: 1px solid #2b3950; box-shadow: 0 15px 40px #0008; }
+  #toolList button { width: 100%; background: transparent; border: none; padding: 10px; justify-content: flex-start; border-radius: 8px; }
+  main { display: flex; min-height: 0; position: relative; }
+  #explorer { flex: none; display: flex; flex-direction: column; width: clamp(264px,21vw,328px); background: #0e1421;
+    border-right: 1px solid var(--line); min-height: 0; overflow-y: auto; }
+  .explorer-head { padding: 19px 16px 12px; }
+  .section-title, .sidebar-label, .filters { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .section-title { font-size: 16px; font-weight: 650; }
+  #resetFilters { background: none; padding: 4px; border: none; color: #91d5ff; font-size: 12px; }
+  .search { margin: 14px 0 10px; display: flex; align-items: center; gap: 8px; padding: 9px 10px; background: #090f1c; color: var(--muted); border-radius: 10px; border: 1px solid #28344b; }
+  .search:focus-within { border-color: var(--cyan); }
+  .search input { min-width: 0; flex: 1; outline: none; border: 0; padding: 0; background: none; color: var(--text); }
+  .search input::placeholder { color: var(--muted); }
+  .search kbd { font-size: 11px; border: 1px solid #354159; border-radius: 4px; padding: 1px 5px; }
+  .filters button { flex: auto; min-height: 32px; padding: 6px; }
+  #numTasks { color: #65e0bd; }
+  #numOrphans { color: #ffc97b; }
+  .sidebar-label { font-weight: 650; font-size: 10px; text-transform: uppercase; color: #99acc8; letter-spacing: .1em; padding: 9px 18px; }
+  #results { flex: 1; min-height: 112px; overflow-y: auto; padding: 0 8px; }
+  #results p { margin: 8px 10px; color: var(--muted); line-height: 1.6; }
+  .result { width: 100%; display: flex; gap: 10px; padding: 10px 10px; text-align: left; border-radius: 9px; background: transparent; border: none; color: #d6e1f5; font-weight: 500; }
+  .result[aria-current="true"], .result:focus-visible { background: #21324e; color: white; }
+  .result .name { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .result small { font-size: 12px; color: #9cb0cb; font-variant-numeric: tabular-nums; }
+  .result em { font-size: 11px; font-style: normal; color: #75edcf; padding: 1px 5px; border-radius: 5px; background: #153035; }
+  .categories { border-top: 1px solid var(--line); padding: 6px 16px 18px; }
+  .categories .sidebar-label { padding-inline: 2px; }
+  .legend-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { border-radius: 8px; padding: 5px 8px; border: 1px solid var(--line); font-size: 11.5px; color: #dde7fa; background: #151f31; }
+  .pill.off { color: #93a2be; text-decoration: line-through; background: transparent; }
+  .pill.off .pill-dot { opacity: .4; }
+  .pill-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+  #map { min-width: 0; flex: 1; display: flex; flex-direction: column; background: radial-gradient(ellipse at 53% 47%, #12233d 0, #0b1426 50%, #080d18 89%); }
+  .map-head, .map-foot, .zoom-box { display: flex; align-items: center; gap: 6px; }
+  .map-head, .map-foot { padding: 15px 18px; font-size: 12px; color: #9db1cd; flex-wrap: wrap; }
+  .map-head { padding-bottom: 3px; }
+  .map-head .btn { min-height: 29px; padding: 5px 10px; border-radius: 20px; color: #b4c6e1; }
+  .map-head .btn[aria-pressed="true"] { background: #13293e; color: #a0dbff; }
+  .map-head .btn[aria-pressed="true"]::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #70d1ff; }
+  #clearMapFilter { color: #bdc7ff; background: #1a2140; border-color: #333e64; }
+  .map-foot { padding-top: 3px; }
+  #statsText { margin-right: auto; font-weight: 500; }
+  .zoom-box { margin-left: auto; background: #131e31; border-radius: 11px; border: 1px solid var(--line); gap: 1px; }
+  .zoom-box .btn { background: transparent; border: none; font-size: 18px; }
+  .zoom-box .btn:hover { background: var(--panel-2); }
+  #zoomFit { font-size: 12px; min-width: 58px; font-variant-numeric: tabular-nums; }
+  .stage { position: relative; flex: 1; min-height: 0; }
+  #graphCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  #graphCanvas.grabbing { cursor: grabbing; }
+  #graphCanvas.pointer { cursor: pointer; }
+  #graphCanvas.connect { cursor: crosshair; }
+  #mapNotice { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center; gap: 14px; text-align: center; padding: 16px; color: #c6d4ee; }
+  .connect-banner, #exitFocus { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: #192743;
+    border: 1px solid #415781; border-radius: 13px; padding: 8px 12px; font-size: 12px; box-shadow: 0 6px 18px #05081466; }
+  .connect-banner { display: none; width: max-content; max-width: 94%; overflow-wrap: anywhere; background: #2b231d; border-color: #82623c; color: #ffe0a2; }
+  .connect-banner.show { display: block; }
+  .inspector { display: none; width: clamp(320px, 26vw, 400px); background: #101725; border-left: 1px solid var(--line); user-select: text;
+    flex-direction: column; gap: 12px; padding: 17px; overflow-y: auto; overflow-wrap: anywhere; }
+  .inspector.open { display: flex; }
+  .inspector > * { flex-shrink: 0; }
+  .inspector .btn { padding: 5px 9px; min-height: 30px; }
+  .inspector .insp-body, .inspector .insp-editor { min-height: 130px; font-size: 13px; }
+  .insp-add { flex-wrap: wrap; }
+  .ctrl-input, .ctrl-select { min-width: 0; background: #111b30; padding: 10px; color: var(--text); border: 1px solid #324361; border-radius: 9px; }
+  .modal-card { max-height: 100%; overflow-y: auto; }
+  .modal-row > * { min-width: 0; }
+  @media (max-width: 1100px) {
+    #explorer { position: absolute; inset: 0 auto 0 0; width: min(305px,94%); z-index: 10; box-shadow: 10px 0 35px #0006; }
+  }
+  @media (max-width: 820px) {
+    main { flex-direction: column; }
+    main:has(.inspector.open) .map-head { display: none; }
+    main:has(.inspector.open) .map-foot { padding-block: 0 6px; }
+    .inspector.open { width: 100%; height: 46%; padding: 12px 16px; border: none; border-top: 1px solid var(--line); }
+    .inspector:has(.insp-editor.show) { height: 75%; }
+    .insp-head { position: sticky; top: -12px; background: #101725; padding-block: 8px; z-index: 1; }
+    .topbar { gap: 6px; padding: 12px; }
+    h1 span, .topbar .btn span, .map-foot span { display: none; }
+    .topbar .btn { width: 34px; padding: 0; }
+    .map-head, .map-foot { padding-inline: 10px; }
+  }
+  @media (max-width: 580px) {
+    .brand svg { display: none; }
+    h1 { font-size: 14px; }
+    .map-head { justify-content: center; }
+    #clearMapFilter { width: 100%; }
+    #statsText { width: 100%; text-align: center; padding-bottom: 4px; }
+    .zoom-box { margin-left: 0; }
+    #btnFit { margin-left: auto; }
+    .map-head .btn { font-size: 11px; }
+  }
+  @media (max-width: 380px) {
+    .topbar { padding-inline: 6px; gap: 3px; }
+    .topbar .btn { width: 31px; }
+    .map-head { padding-inline: 4px; gap: 3px; }
+    .map-head .btn { padding-inline: 7px; }
+  }
+
+  .insp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .insp-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+    color: #f0f9ff;
+    line-height: 1.25;
+  }
+  .insp-meta { display: flex; flex-wrap: wrap; gap: 5px; font-size: 11px; color: var(--muted); align-items: center; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(16, 26, 44, 0.9);
+    font-weight: 600;
+    font-size: 11px;
+  }
+  .insp-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .insp-section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .insp-links { display: flex; flex-wrap: wrap; gap: 5px; max-height: 76px; overflow-y: auto; }
+  .link-chip {
+    padding: 3px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: rgba(20, 34, 56, 0.85);
+    font-size: 11px;
+    color: #c8e6ff;
+  }
+  .link-chip:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.16); }
+
+  .insp-tasks-wrap { display: none; flex-direction: column; gap: 5px; }
+  .insp-tasks-wrap.show { display: flex; }
+  .insp-tasks {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 110px;
+    overflow-y: auto;
+    padding: 6px 8px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: rgba(6, 12, 24, 0.72);
+  }
+  .task-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    font-size: 12px;
+    line-height: 1.35;
+    cursor: pointer;
+  }
+  .task-row.done { color: var(--muted); text-decoration: line-through; }
+
+  .insp-body, .insp-editor {
+    flex: 1;
+    min-height: 90px;
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: rgba(4, 8, 16, 0.76);
+    font-size: 12px;
+    line-height: 1.55;
+    color: #d7e7f6;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .insp-editor {
+    display: none;
+    resize: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    border-color: var(--line-strong);
+  }
+  .insp-body h3 { color: #eef6ff; font-size: 14px; margin: 15px 0 6px; }
+  .insp-body h3:first-child { margin-top: 0; font-size: 16px; }
+  .insp-body div + div { margin-top: 6px; }
+  .insp-body code, .insp-body pre { color: #96f0e2; background: #162639; border-radius: 5px; padding: 2px 4px; white-space: pre-wrap; }
+  .insp-body pre { padding: 10px; }
+  .wiki { color: #b3bdec; }
+  button.wiki { display: inline; background: transparent; border: none; padding: 0; color: #80d9ff; text-align: left; overflow-wrap: anywhere; }
+  button.wiki:hover { text-decoration: underline; }
+  .insp-editor.show { display: block; }
+  .insp-edit-bar { display: none; gap: 6px; justify-content: flex-end; }
+  .insp-edit-bar.show { display: flex; }
+
+  .insp-add { display: flex; gap: 6px; }
+  .insp-add input {
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: rgba(5, 10, 20, 0.85);
+    font-size: 12px;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(2, 6, 14, 0.68);
+    backdrop-filter: blur(6px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: 430px;
+    max-width: 100%;
+    padding: 16px;
+    border-radius: 14px;
+    background: #0c1424;
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.65);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .modal-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 16px;
+    color: #eaf8ff;
+  }
+  .modal-row { display: flex; gap: 8px; }
+  .modal-row > * { flex: 1; }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%) translateY(20px);
+    z-index: 45;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(12, 24, 42, 0.96);
+    border: 1px solid var(--line-strong);
+    color: #e6f6ff;
+    font-size: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    max-width: 78vw;
+    text-align: center;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <button id="toggleExplorer" class="btn square" type="button" aria-expanded="true" aria-controls="explorer" aria-label="Daftar catatan" title="Daftar catatan (/)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+  </button>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 2-6 9-4-11"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="9" r="3"/><circle cx="10" cy="18" r="3"/></svg>
+    <div>
+      <h1>Jaringan Otak <span>Digidaw</span></h1>
+      <div id="vaultSubtitle">Memuat vault Obsidian…</div>
+    </div>
+  </div>
+  <button id="btnTaskBoard" class="btn" type="button" aria-label="Papan Tugas" title="Papan Tugas">
+    <svg viewBox="0 0 24 24"><path d="M19 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h10M8 11l4 4 9-11"/></svg><span>Papan Tugas</span>
+  </button>
+  <button id="toggleConnect" class="btn" type="button" aria-pressed="false" aria-label="Hubungkan" title="Hubungkan dua catatan">
+    <svg viewBox="0 0 24 24"><path d="m10 14 4-4M9 9l4-4a4.25 4.25 0 0 1 6 6l-3 3M15 15l-4 4a4.25 4.25 0 0 1-6-6l3-3"/></svg><span>Hubungkan</span>
+  </button>
+  <button id="btnNewNode" class="btn primary" type="button" aria-label="Catatan baru" title="Catatan baru">
+    <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg><span>Catatan baru</span>
+  </button>
+  <div class="tools">
+    <button id="btnTools" type="button" class="btn square" aria-label="Alat vault" title="Alat vault" aria-expanded="false" aria-controls="toolList">
+      <svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></svg>
+    </button>
+    <div id="toolList" hidden>
+      <button id="btnSyncBrain" type="button">Sinkronkan Otak Digidaw</button>
+      <button id="btnOpenBrain" type="button">Buka Otak Digidaw ↗</button>
+      <button id="btnOpenCanvas" type="button">Buka Canvas Otak ↗</button>
+      <button id="btnOpenInst" type="button">Instruksi Pribadi ↗</button>
+      <button id="btnWeeklyReview" type="button">Buat Review Mingguan</button>
+      <button id="btnAudit" type="button">Audit catatan</button>
+      <button id="btnSync" type="button">Sinkronkan indeks</button>
+      <button id="btnOpenObs" type="button">Buka Obsidian ↗</button>
+      <button id="btnAllObs" type="button">Buka semua di Obsidian ↗</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <aside id="explorer" aria-label="Jelajahi catatan">
+    <div class="explorer-head">
+      <div class="section-title">Jelajahi <button id="resetFilters" type="button">Atur ulang</button></div>
+      <label class="search">
+        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="searchBox" type="search" placeholder="Cari catatan atau tag" aria-label="Cari catatan atau tag" aria-controls="results" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </label>
+      <div class="filters">
+        <button id="toggleTasks" class="btn" type="button" title="Pilih catatan dengan tugas aktif">Tugas aktif <b id="numTasks">0</b></button>
+        <button id="toggleOrphans" class="btn" type="button" title="Pilih catatan yang belum terhubung">Yatim <b id="numOrphans">0</b></button>
+      </div>
+    </div>
+    <div class="sidebar-label"><span id="resultCount" aria-live="polite">Memuat…</span><span>Koneksi</span></div>
+    <div id="results"></div>
+    <section class="categories" aria-label="Kategori">
+      <div class="sidebar-label">Kategori</div>
+      <div class="legend-pills" id="legendPills"></div>
+    </section>
+  </aside>
+
+  <section id="map" aria-label="Graf catatan">
+    <div class="map-head">
+      <span id="statsText"></span>
+      <button id="clearMapFilter" class="btn" type="button" hidden title="Hapus pencarian dan filter"></button>
+      <button id="toggleTags" class="btn" type="button" title="Sertakan simpul tag">Tag</button>
+      <button id="toggleMem" class="btn" type="button" title="Sertakan memori jangka panjang Digidaw">Memori</button>
+      <button id="togglePulse" class="btn" type="button" title="Animasikan aliran koneksi">Impuls</button>
+      <button id="toggleLabels" class="btn" type="button" title="Tampilkan nama catatan">Label</button>
+    </div>
+    <div class="stage">
+      <canvas id="graphCanvas" aria-label="Graf interaktif. Gunakan daftar catatan untuk navigasi dengan papan ketik."></canvas>
+      <div id="connectBanner" class="connect-banner" role="status"></div>
+      <button id="exitFocus" type="button" class="btn" hidden>← Kembali ke semua simpul</button>
+      <div id="mapNotice" role="status"><strong id="noticeText">Menyiapkan jaringan…</strong>
+        <button class="btn" id="noticeAction" type="button" hidden>Coba lagi</button>
+      </div>
+    </div>
+    <div class="map-foot">
+      <span>Seret simpul untuk mengatur posisi</span>
+      <div class="zoom-box">
+        <button id="zoomOut" class="btn square" type="button" aria-label="Perkecil">−</button>
+        <button id="zoomFit" class="btn" type="button" title="Sesuaikan dengan layar (R)">100%</button>
+        <button id="zoomIn" class="btn square" type="button" aria-label="Perbesar">+</button>
+      </div>
+      <button id="btnFit" class="btn" type="button" title="Pusatkan graf (R)">
+        <svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="3"/></svg>Pusatkan
+      </button>
+    </div>
+  </section>
+
+<aside id="inspector" class="inspector" aria-label="Rincian Node">
+  <div class="insp-head">
+    <h2 id="inspTitle" class="insp-title">—</h2>
+    <button id="inspClose" aria-label="Tutup detail catatan" class="btn" type="button" style="padding:3px 8px;">✕</button>
+  </div>
+  <div id="inspMeta" class="insp-meta"></div>
+  <div class="insp-actions">
+    <button id="inspOpenObs" class="btn primary" type="button">Buka di Obsidian</button>
+    <button id="inspEditBtn" class="btn" type="button">Edit</button>
+    <button id="inspQuizBtn" class="btn" type="button">Kuis</button>
+    <button id="inspFocus" title="Tampilkan hanya simpul ini dan koneksi langsungnya" class="btn" type="button">Fokus</button>
+  </div>
+  <div id="inspLevelWrap" style="display:none;align-items:center;gap:8px;font-size:12px;">
+    <span class="insp-section-title" style="margin:0;">Level Skill:</span>
+    <select id="inspLevelSel" class="ctrl-select" style="padding:3px 8px;">
+      <option value="dasar">dasar</option>
+      <option value="bertumbuh">bertumbuh</option>
+      <option value="menengah">menengah</option>
+      <option value="mahir">mahir</option>
+      <option value="ahli">ahli</option>
+    </select>
+  </div>
+  <div class="insp-section-title" id="inspLinksTitle">Koneksi Sinapsis</div>
+  <div id="inspLinks" class="insp-links"></div>
+  <div id="inspTasksWrap" class="insp-tasks-wrap">
+    <div class="insp-section-title" id="inspTasksTitle">Checklist Tugas</div>
+    <div id="inspTasks" class="insp-tasks"></div>
+  </div>
+  <div class="insp-section-title">Isi Catatan</div>
+  <div id="inspBody" class="insp-body"></div>
+  <textarea id="inspEditor" class="insp-editor" spellcheck="false"></textarea>
+  <div id="inspEditBar" class="insp-edit-bar">
+    <button id="inspCancelEdit" class="btn" type="button">Batal</button>
+    <button id="inspSaveEdit" class="btn primary" type="button">Simpan ke Obsidian</button>
+  </div>
+  <div id="inspAddWrap" class="insp-add">
+    <input id="inspAddInput" type="text" aria-label="Tambah catatan atau target" placeholder="Tambah catatan atau target…">
+    <button id="inspAddBtn" class="btn primary" type="button">Catat</button>
+    <button id="inspAddTaskBtn" class="btn" type="button" title="Simpan sebagai checklist - [ ]">+ Target</button>
+  </div>
+</aside>
+</main>
+
+<div id="newNodeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="newHeading">
+  <form id="newNodeForm" class="modal-card">
+    <h3 id="newHeading" class="modal-title">Catatan baru di Obsidian</h3>
+    <div class="modal-row">
+      <select id="newNodeCat" class="ctrl-select" aria-label="Kategori">
+        <option value="skill">Skill (02-Skills)</option>
+        <option value="proyek">Proyek (04-Proyek)</option>
+        <option value="kuliah">Kuliah (03-Kuliah)</option>
+        <option value="playbook">Playbook / SOP (05-Playbooks)</option>
+        <option value="inbox">Inbox (00-Inbox)</option>
+      </select>
+      <input id="newNodeTitle" class="ctrl-input" type="text" maxlength="80" aria-label="Judul catatan" placeholder="Judul catatan, mis. Docker" required>
+    </div>
+    <textarea id="newNodeContent" class="ctrl-input" rows="4" maxlength="1500" aria-label="Catatan awal" placeholder="Tulis catatan awal…"></textarea>
+    <small>Jika judul sudah ada, isi akan ditambahkan ke catatan tersebut.</small>
+    <select id="newNodeParent" class="ctrl-select" aria-label="Hubungkan ke catatan lain">
+      <option value="">(Opsional) Hubungkan langsung ke node…</option>
+    </select>
+    <div class="modal-row" style="justify-content:flex-end;">
+      <button id="newNodeCancel" class="btn" type="button">Batal</button>
+      <button id="newNodeSubmit" class="btn primary" type="submit">Buat catatan</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+const TOKEN = "__DIGIDAW_TOKEN__";
+const $ = (id) => document.getElementById(id);
+
+const CAT_META = {
+  moc:      { label: "Home / MOC", color: "#38bdf8", glow: "rgba(56, 189, 248, 0.55)" },
+  skill:    { label: "Skill",      color: "#60a5fa", glow: "rgba(96, 165, 250, 0.55)" },
+  proyek:   { label: "Proyek",     color: "#c084fc", glow: "rgba(192, 132, 252, 0.55)" },
+  kuliah:   { label: "Kuliah",     color: "#fbbf24", glow: "rgba(251, 191, 36, 0.55)" },
+  playbook: { label: "Playbook",   color: "#34d399", glow: "rgba(52, 211, 153, 0.55)" },
+  daily:    { label: "Harian",     color: "#fb7185", glow: "rgba(251, 113, 133, 0.55)" },
+  digidaw:  { label: "Digidaw",    color: "#2dd4bf", glow: "rgba(45, 212, 191, 0.55)" },
+  brain:    { label: "Otak Digidaw", color: "#22d3ee", glow: "rgba(34, 211, 238, 0.58)" },
+  inbox:    { label: "Inbox",      color: "#94a3b8", glow: "rgba(148, 163, 184, 0.45)" },
+  tag:      { label: "Tag",        color: "#818cf8", glow: "rgba(129, 140, 248, 0.45)" },
+  memory:   { label: "Memori",     color: "#f472b6", glow: "rgba(244, 114, 182, 0.52)" },
+};
+
+const state = {
+  nodes: [],
+  edges: [],
+  nodeMap: new Map(),
+  adj: new Map(),
+  pulses: [],
+  fires: new Map(),
+  liveSparks: [],
+  includeTags: true,
+  includeMemories: false,
+  highlightOrphans: false,
+  highlightTasks: false,
+  connectMode: false,
+  connectSourceId: null,
+  editing: false,
+  showPulse: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  dirty: true,
+  autoFit: true,
+  available: false,
+  local: false,
+  showLabels: true,
+  hiddenCats: new Set(),
+  search: "",
+  cam: { x: 0, y: 0, zoom: 1.0 },
+  hoverId: null,
+  selectedId: null,
+  dragId: null,
+  panning: false,
+  panStart: { x: 0, y: 0, cx: 0, cy: 0 },
+  pointerDownAt: { x: 0, y: 0, moved: false },
+  alpha: 1.0,
+  width: window.innerWidth,
+  height: window.innerHeight,
+  dpr: Math.min(window.devicePixelRatio || 1, 2),
+};
+
+const canvas = $("graphCanvas");
+const ctx = canvas.getContext("2d");
+
+let toastTimer = null;
+function showToast(msg, ms = 3200) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+function resizeCanvas() {
+  state.width = canvas.clientWidth;
+  state.height = canvas.clientHeight;
+  state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(state.width * state.dpr);
+  canvas.height = Math.floor(state.height * state.dpr);
+  if (state.autoFit) fitCamera();
+  state.dirty = true;
+}
+new ResizeObserver(resizeCanvas).observe(canvas);
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+function screenToWorld(sx, sy) {
+  return {
+    x: (sx - state.width / 2) / state.cam.zoom + state.cam.x,
+    y: (sy - state.height / 2) / state.cam.zoom + state.cam.y,
+  };
+}
+function worldToScreen(wx, wy) {
+  return {
+    x: (wx - state.cam.x) * state.cam.zoom + state.width / 2,
+    y: (wy - state.cam.y) * state.cam.zoom + state.height / 2,
+  };
+}
+
+function nodeRadius(n) {
+  const heatBoost = (n.heat || 0) * 4.5;
+  if (n.category === "tag") return 5.5 + Math.min(n.degree, 8) * 0.7;
+  if (n.category === "moc") return 11 + Math.min(n.degree, 12) * 0.9 + heatBoost;
+  return 7.5 + Math.min(n.degree, 10) * 0.85 + heatBoost;
+}
+
+const narrow = matchMedia("(max-width: 1100px)");
+function setExplorer(open) {
+  $("explorer").hidden = !open;
+  $("toggleExplorer").setAttribute("aria-expanded", String(open));
+}
+setExplorer(!narrow.matches);
+narrow.addEventListener("change", () => setExplorer(!narrow.matches));
+$("toggleExplorer").onclick = () => setExplorer($("explorer").hidden);
+
+function toolsOpen(open) {
+  $("toolList").hidden = !open;
+  $("btnTools").setAttribute("aria-expanded", String(open));
+}
+$("btnTools").onclick = () => toolsOpen($("toolList").hidden);
+document.addEventListener("click", e => {
+  if (!$("btnTools").contains(e.target)) toolsOpen(false);
+  if (narrow.matches && !e.composedPath().includes($("explorer")) && !$("toggleExplorer").contains(e.target)) setExplorer(false);
+});
+document.addEventListener("focusin", e => {
+  if (!e.target.closest(".tools")) toolsOpen(false);
+});
+
+function isNodeVisible(n) {
+  return !state.hiddenCats.has(n.category) &&
+    (!state.local || n.id === state.selectedId || state.adj.get(state.selectedId)?.has(n.id));
+}
+function matchesSearch(n) {
+  return !state.search || n.searchText.includes(state.search);
+}
+function passesFilter(n) {
+  return (!state.highlightTasks && !state.highlightOrphans) ||
+    (state.highlightTasks && n.open_tasks > 0) || (state.highlightOrphans && n.orphan);
+}
+
+function resetFilters() {
+  state.search = $("searchBox").value = "";
+  state.hiddenCats.clear();
+  state.highlightOrphans = state.highlightTasks = false;
+  refreshExplorer();
+  fitCamera();
+}
+$("resetFilters").onclick = resetFilters;
+$("clearMapFilter").onclick = resetFilters;
+
+function notice(message, action, callback) {
+  $("mapNotice").hidden = !message;
+  $("noticeText").textContent = message || "";
+  $("noticeAction").hidden = !action;
+  $("noticeAction").textContent = action || "";
+  $("noticeAction").onclick = callback || null;
+}
+
+function refreshExplorer() {
+  state.dirty = true;
+  const visible = state.nodes.filter(isNodeVisible);
+  $("numTasks").textContent = visible.reduce((sum, n) => sum + (n.open_tasks || 0), 0);
+  $("numOrphans").textContent = visible.filter(n => n.orphan).length;
+  const results = visible.filter(n => matchesSearch(n) && passesFilter(n));
+  const rank = n => state.search && n.title.toLowerCase().startsWith(state.search) ? 1 : 0;
+  results.sort((a, b) => rank(b) - rank(a) || b.degree - a.degree || a.title.localeCompare(b.title, "id"));
+  const filtered = state.search || state.highlightTasks || state.highlightOrphans || state.hiddenCats.size;
+  $("resultCount").textContent = results.length + (filtered ? " hasil" : " simpul");
+  $("resetFilters").disabled = !filtered;
+  $("clearMapFilter").hidden = !filtered;
+  $("clearMapFilter").textContent = results.length + " hasil  ×";
+  $("toggleTasks").setAttribute("aria-pressed", state.highlightTasks);
+  $("toggleOrphans").setAttribute("aria-pressed", state.highlightOrphans);
+  $("inspFocus").setAttribute("aria-pressed", state.local);
+  $("inspFocus").textContent = state.local ? "Lihat semua" : "Fokus";
+  $("exitFocus").hidden = !state.local;
+  const edges = state.edges.filter(e => isNodeVisible(state.nodeMap.get(e.source)) && isNodeVisible(state.nodeMap.get(e.target)));
+  $("statsText").textContent = visible.length + " simpul  ·  " + edges.length + " koneksi";
+  renderLegend();
+
+  const list = $("results");
+  const fragment = document.createDocumentFragment();
+  for (const node of results) {
+    const meta = CAT_META[node.category] || CAT_META.inbox;
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "result";
+    row.title = node.title + " · " + meta.label;
+    row.setAttribute("aria-current", String(node.id === state.selectedId));
+    const dot = document.createElement("span");
+    dot.className = "pill-dot";
+    dot.style.backgroundColor = meta.color;
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = node.title;
+    row.append(dot, name);
+    if (node.open_tasks) {
+      const task = document.createElement("em");
+      task.textContent = node.open_tasks + " tugas";
+      row.append(task);
+    }
+    const degree = document.createElement("small");
+    degree.textContent = node.degree;
+    row.append(degree);
+    row.onclick = () => {
+      if (state.connectMode) chooseLink(node);
+      else selectNode(node);
+    };
+    fragment.append(row);
+  }
+  if (!results.length) {
+    const hint = document.createElement("p");
+    hint.textContent = filtered ? "Tidak ada hasil. Ubah kata kunci atau atur ulang filter." : "Belum ada catatan.";
+    fragment.append(hint);
+  }
+  list.replaceChildren(fragment);
+  if (!state.available) return;
+  if (!state.nodes.length) notice("Vault ini belum memiliki catatan.", "Buat catatan pertama", () => $("btnNewNode").click());
+  else if (!visible.length) notice("Semua kategori disembunyikan.", "Tampilkan semua", resetFilters);
+  else notice("");
+}
+
+function selectNode(node) {
+  if (state.editing) return showToast("Simpan atau batalkan suntingan terlebih dahulu.");
+  state.hoverId = null;
+  state.hiddenCats.delete(node.category);
+  if (narrow.matches) setExplorer(false);
+  openInspector(node);
+  if (state.local) fitCamera();
+  else focusNode(node);
+  $("inspClose").focus({preventScroll:true});
+}
+$("searchBox").oninput = e => {
+  state.search = e.target.value.trim().toLowerCase();
+  $("results").scrollTop = 0;
+  refreshExplorer();
+};
+$("explorer").addEventListener("keydown", e => {
+  const search = $("searchBox");
+  const result = e.target.closest(".result");
+  if (e.target !== search && !result) return;
+  const first = $("results").querySelector(".result");
+  if (!first) return;
+  if (e.key === "Enter" && !result) { e.preventDefault(); first.click(); }
+  if (e.key === "ArrowDown") { e.preventDefault(); (result ? result.nextElementSibling || first : first).focus(); }
+  if (e.key === "ArrowUp") { e.preventDefault(); (result ? result.previousElementSibling || search : $("results").lastElementChild).focus(); }
+});
+
+function localView(on) {
+  state.local = Boolean(on && state.selectedId);
+  if (state.local) {
+    setConnectMode(false);
+    state.hiddenCats.delete(state.nodeMap.get(state.selectedId).category);
+    state.search = $("searchBox").value = "";
+    state.highlightTasks = state.highlightOrphans = false;
+  }
+  refreshExplorer();
+  fitCamera();
+}
+$("exitFocus").onclick = () => localView(false);
+
+function setConnectMode(on) {
+  if (on && state.editing) return showToast("Simpan atau batalkan suntingan terlebih dahulu.");
+  if (on && state.local) localView(false);
+  if (on && state.selectedId) closeInspector();
+  state.connectMode = Boolean(on);
+  state.connectSourceId = null;
+  state.dirty = true;
+  $("toggleConnect").classList.toggle("warn-active", state.connectMode);
+  $("toggleConnect").setAttribute("aria-pressed", state.connectMode);
+  canvas.classList.toggle("connect", state.connectMode);
+  $("connectBanner").textContent = "Pilih catatan sumber, lalu tujuan untuk membuat tautan. Esc untuk batal.";
+  $("connectBanner").classList.toggle("show", state.connectMode);
+}
+
+async function chooseLink(node) {
+  if (!node?.rel) return showToast("Pilih catatan Obsidian untuk dihubungkan.");
+  const source = state.nodeMap.get(state.connectSourceId);
+  if (!source || source.id === node.id) {
+    if (source) return setConnectMode(true);
+    state.connectSourceId = node.id;
+    state.dirty = true;
+    $("connectBanner").textContent = "Pilih tujuan tautan dari “" + node.title + "”. Esc untuk batal.";
+    showToast("Sumber dipilih. Pilih catatan tujuan.");
+    return;
+  }
+  setConnectMode(false);
+  const r = await apiPost("/api/obsidian", {op:"link", source:source.title, target:node.title});
+  showToast(r.message || r.error || "Terhubung.");
+  if (r.ok) await loadGraph(true);
+}
+
+
+function renderLegend() {
+  const wrap = $("legendPills");
+  wrap.textContent = "";
+  const present = new Set(state.nodes.map((n) => n.category));
+  Object.entries(CAT_META).forEach(([key, meta]) => {
+    if (!present.has(key)) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill" + (state.hiddenCats.has(key) ? " off" : "");
+    const dot = document.createElement("span");
+    dot.className = "pill-dot";
+    dot.style.background = meta.color;
+    b.setAttribute("aria-pressed", String(!state.hiddenCats.has(key)));
+    dot.style.boxShadow = `0 0 8px ${meta.color}`;
+    const txt = document.createElement("span");
+    txt.textContent = meta.label;
+    b.append(dot, txt);
+    b.addEventListener("click", () => {
+      if (state.hiddenCats.has(key)) state.hiddenCats.delete(key);
+      else state.hiddenCats.add(key);
+      refreshExplorer();
+      fitCamera();
+    });
+    wrap.appendChild(b);
+  });
+}
+
+function initPulses() {
+  state.pulses = [];
+  const count = Math.min(Math.max(12, Math.floor(state.edges.length * 0.9)), 42);
+  for (let i = 0; i < count; i++) {
+    if (!state.edges.length) break;
+    state.pulses.push({
+      edgeIdx: Math.floor(Math.random() * state.edges.length),
+      t: Math.random(),
+      speed: 0.004 + Math.random() * 0.007,
+      dir: Math.random() < 0.5 ? 1 : -1,
+    });
+  }
+}
+
+async function apiPost(path, body) {
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN },
+      body: JSON.stringify(body || {}),
+    });
+    return await res.json();
+  } catch {
+    return {ok:false, error:"Koneksi HUD terputus. Periksa catatan sebelum mencoba lagi."};
+  }
+}
+
+let loadSequence = 0;
+async function loadGraph(keepPositions = false) {
+  const sequence = ++loadSequence;
+  const oldPos = new Map();
+  if (keepPositions) state.nodes.forEach((n) => oldPos.set(n.id, { x: n.x, y: n.y }));
+  const url = `/api/obsidian/graph?tags=${state.includeTags ? 1 : 0}&memories=${state.includeMemories ? 1 : 0}`;
+  let data;
+  try {
+    const res = await fetch(url, { headers: { "X-Digidaw-Token": TOKEN } });
+    if (!res.ok) throw new Error();
+    data = await res.json();
+    if (sequence !== loadSequence) return;
+  } catch {
+    if (sequence !== loadSequence) return;
+    if (state.available) return showToast("Gagal memuat ulang. Tampilan sebelumnya dipertahankan.");
+    $("vaultSubtitle").textContent = "Koneksi terputus";
+    notice("Jaringan belum dapat dimuat.", "Coba lagi", () => loadGraph(false));
+    $("resultCount").textContent = "Gagal memuat";
+    return;
+  }
+  state.available = !!data?.available;
+  if (!state.available) {
+    $("vaultSubtitle").textContent = "Vault belum ditemukan";
+    state.nodes = [];
+    state.edges = [];
+    state.nodeMap.clear();
+    state.adj.clear();
+    setConnectMode(false);
+    if (!state.editing) closeInspector();
+    refreshExplorer();
+    notice("Periksa lokasi vault Obsidian di pengaturan Digidaw.", "Coba lagi", () => loadGraph(false));
+    return;
+  }
+
+  $("vaultSubtitle").textContent = data.vault_name || "Obsidian";
+  const catOrder = Object.keys(CAT_META);
+  const total = Math.max(data.nodes.length, 1);
+
+  state.nodes = data.nodes.map((raw, idx) => {
+    const prev = oldPos.get(raw.id);
+    const cIdx = Math.max(0, catOrder.indexOf(raw.category));
+    const baseAngle = (cIdx / catOrder.length) * Math.PI * 2 + (idx / total) * 1.4;
+    const dist = raw.title.toLowerCase() === "home" ? 0 : (raw.category === "moc" ? 95 : 175 + (idx % 7) * 28);
+    return {
+      ...raw,
+      searchText: [raw.title, raw.preview, raw.body, ...(raw.tags || []).map(t => "#" + t)].join(" ").toLowerCase(),
+      x: prev ? prev.x : Math.cos(baseAngle) * dist,
+      y: prev ? prev.y : Math.sin(baseAngle) * dist,
+      vx: 0,
+      vy: 0,
+    };
+  });
+
+  state.nodeMap = new Map(state.nodes.map((n) => [n.id, n]));
+  state.edges = data.edges.filter((e) => state.nodeMap.has(e.source) && state.nodeMap.has(e.target));
+  state.adj = new Map();
+  state.nodes.forEach((n) => state.adj.set(n.id, new Set()));
+  state.edges.forEach((e) => {
+    state.adj.get(e.source).add(e.target);
+    state.adj.get(e.target).add(e.source);
+  });
+
+  initPulses();
+  if (!keepPositions || oldPos.size !== state.nodes.length || state.nodes.some(n => !oldPos.has(n.id))) {
+    state.alpha = 1;
+    // Settle small graphs before the first paint, with a bounded cost for large vaults.
+    const iterations = Math.min(95, Math.floor(150000 / Math.max(1, state.nodes.length ** 2)));
+    for (let i = 0; i < iterations; i++) stepPhysics();
+  }
+  if (state.editing) refreshExplorer();
+  else if (state.nodeMap.has(state.selectedId)) openInspector(state.nodeMap.get(state.selectedId));
+  else closeInspector();
+  if (!keepPositions || state.autoFit) fitCamera();
+}
+
+function fitCamera() {
+  state.autoFit = true;
+  state.dirty = true;
+  const vis = state.nodes.filter(isNodeVisible);
+  if (!vis.length) return;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  vis.forEach((n) => {
+    if (n.x < minX) minX = n.x; if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y; if (n.y > maxY) maxY = n.y;
+  });
+  const padX = Math.min(state.width * 0.18, 92);
+  const padY = Math.min(state.height * 0.17, 60);
+  state.cam.x = (minX + maxX) / 2;
+  state.cam.y = (minY + maxY) / 2;
+  state.cam.zoom = Math.max(0.04, Math.min(1.85,
+    (state.width - 2 * padX) / Math.max(1, maxX - minX),
+    (state.height - 2 * padY) / Math.max(1, maxY - minY)));
+}
+
+function focusNode(node) {
+  if (!node) return;
+  state.autoFit = false;
+  state.dirty = true;
+  state.cam.x = node.x;
+  state.cam.y = node.y;
+  state.cam.zoom = Math.max(state.cam.zoom, 1.15);
+}
+
+function setEditingMode(on, documentData) {
+  state.editing = Boolean(on);
+  state.editDocument = documentData;
+  if (on) $("inspEditor").value = documentData.body;
+  for (const ctrl of $("inspector").querySelectorAll(".task-row input, #inspAddWrap button, #inspLevelSel")) ctrl.disabled = on;
+  $("inspBody").style.display = state.editing ? "none" : "block";
+  $("inspEditor").classList.toggle("show", state.editing);
+  $("inspEditBar").classList.toggle("show", state.editing);
+  $("inspEditBtn").classList.toggle("active", state.editing);
+}
+
+// A small read-only Markdown preview. Vault text never becomes HTML.
+function renderPreview(node) {
+  const body = $("inspBody");
+  body.replaceChildren();
+  const normalize = value => value.trim().replace(/\.md$/i, "").toLowerCase();
+  const links = new Map();
+  for (const item of state.nodes) {
+    if (!item.rel) continue;
+    const key = normalize(item.title);
+    links.set(key, links.has(key) ? null : item);
+  }
+  for (const item of state.nodes) {
+    if (item.rel?.includes("/")) links.set(normalize(item.rel), item);
+  }
+
+  function inline(row, text) {
+    const parts = text.split(/(\[\[[^\]\n]+\]\]|\*\*[^*]+\*\*|`[^`]+`)/g);
+    parts.forEach((part, index) => {
+      if (!(index % 2)) return row.append(part);
+      if (part.startsWith("[[")) {
+        const [target, alias] = part.slice(2, -2).split("|");
+        const dest = links.get(normalize(target.split("#")[0]));
+        const link = document.createElement(dest ? "button" : "span");
+        link.textContent = alias || target;
+        link.className = "wiki";
+        if (dest) {
+          link.type = "button";
+          link.title = "Buka " + dest.title;
+          link.onclick = () => selectNode(dest);
+        } else link.title = "Tautan belum dikenali di graf";
+        row.append(link);
+      } else {
+        const bold = part.startsWith("**");
+        const token = document.createElement(bold ? "strong" : "code");
+        token.textContent = bold ? part.slice(2,-2) : part.slice(1,-1);
+        row.append(token);
+      }
+    });
+  }
+
+  let code = null;
+  for (const line of (node.body || node.preview || "(catatan kosong)").split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      code = code ? null : document.createElement("pre");
+      if (code) body.append(code);
+      continue;
+    }
+    if (code) { code.append(line + "\n"); continue; }
+    if (!line.trim()) continue;
+    const heading = line.match(/^#{1,6}\s+(.+)$/);
+    if (heading && !body.childElementCount && heading[1] === node.title) continue;
+    const row = document.createElement(heading ? "h3" : "div");
+    if (heading) inline(row, heading[1]);
+    else if (/^\s*[-*]\s*$/.test(line)) row.textContent = "—";
+    else inline(row, line.replace(/^(\s*)[-*] \[([ xX])\] /, (_, indent, mark) =>
+      indent + (mark === " " ? "☐ " : "☑ ")).replace(/^(\s*)[-*] /, "$1• "));
+    body.append(row);
+  }
+}
+
+function openInspector(node) {
+  if (!node) return;
+  if (state.editing) return showToast("Simpan atau batalkan suntingan terlebih dahulu.");
+  const changed = state.selectedId !== node.id;
+  state.selectedId = node.id;
+  setEditingMode(false);
+  const meta = CAT_META[node.category] || CAT_META.inbox;
+  $("inspTitle").textContent = node.title;
+
+  const metaEl = $("inspMeta");
+  metaEl.textContent = "";
+  const catBadge = document.createElement("span");
+  catBadge.className = "badge";
+  const cdot = document.createElement("span");
+  cdot.className = "pill-dot";
+  cdot.style.background = meta.color;
+  catBadge.append(cdot, document.createTextNode(meta.label));
+  metaEl.appendChild(catBadge);
+
+  const degBadge = document.createElement("span");
+  degBadge.className = "badge";
+  degBadge.textContent = `${node.degree} koneksi`;
+  metaEl.appendChild(degBadge);
+
+  if (node.orphan) {
+    const ob = document.createElement("span");
+    ob.className = "badge";
+    ob.style.borderColor = "rgba(251,191,36,0.5)";
+    ob.style.color = "#ffe8a3";
+    ob.textContent = "Yatim";
+    metaEl.appendChild(ob);
+  }
+  (node.tags || []).slice(0, 4).forEach((t) => {
+    const tb = document.createElement("span");
+    tb.className = "badge";
+    tb.textContent = `#${t}`;
+    metaEl.appendChild(tb);
+  });
+
+  $("inspOpenObs").style.display = node.rel ? "" : "none";
+  $("inspEditBtn").style.display = (node.editable && node.rel) ? "" : "none";
+  $("inspQuizBtn").style.display = (node.rel && ["skill", "kuliah", "playbook"].includes(node.category)) ? "" : "none";
+  $("inspAddWrap").style.display = (node.editable && node.category !== "moc" && node.category !== "digidaw") ? "flex" : "none";
+  if (changed) {
+    $("inspAddInput").value = "";
+    $("inspector").scrollTop = $("inspBody").scrollTop = 0;
+  }
+
+  const isSkill = node.category === "skill";
+  $("inspLevelWrap").style.display = isSkill ? "flex" : "none";
+  if (isSkill) $("inspLevelSel").value = node.level || "dasar";
+
+  const linksEl = $("inspLinks");
+  linksEl.textContent = "";
+  const neighbors = [...(state.adj.get(node.id) || [])]
+    .map((id) => state.nodeMap.get(id))
+    .filter(Boolean)
+    .sort((a, b) => b.degree - a.degree);
+  $("inspLinksTitle").textContent = `Terhubung dengan (${neighbors.length})`;
+  if (!neighbors.length) {
+    const empty = document.createElement("span");
+    empty.style.color = "#6f869f";
+    empty.style.fontSize = "11px";
+    empty.textContent = "Belum terhubung — pakai tombol Hubungkan di atas.";
+    linksEl.appendChild(empty);
+  } else {
+    neighbors.forEach((nb) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "link-chip";
+      chip.textContent = nb.title;
+      chip.addEventListener("click", () => { selectNode(nb); });
+      linksEl.appendChild(chip);
+    });
+  }
+
+  // Interactive checklist tasks
+  const tasks = node.tasks || [];
+  const tasksWrap = $("inspTasksWrap");
+  const tasksEl = $("inspTasks");
+  tasksEl.textContent = "";
+  if (tasks.length && node.rel && node.editable) {
+    tasksWrap.classList.add("show");
+    $("inspTasksTitle").textContent = `Checklist Tugas (${tasks.filter((t) => !t.done).length} aktif / ${tasks.length})`;
+    tasks.forEach((t) => {
+      const row = document.createElement("label");
+      row.className = "task-row" + (t.done ? " done" : "");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = Boolean(t.done);
+      cb.addEventListener("change", async () => {
+        cb.disabled = true;
+        const r = await apiPost("/api/obsidian", { op: "toggle_task", rel: node.rel, line: t.line, revision: node.revision });
+        if (r.ok) {
+          showToast(r.done ? `Selesai: ${r.task}` : `Dibuka lagi: ${r.task}`);
+          await loadGraph(true);
+        } else {
+          cb.checked = t.done;
+          cb.disabled = false;
+          showToast(r.error || "Gagal mengubah tugas.");
+          await loadGraph(true);
+        }
+      });
+      const sp = document.createElement("span");
+      sp.textContent = t.text + (t.due ? " · " + t.due : "");
+      row.append(cb, sp);
+      tasksEl.appendChild(row);
+    });
+  } else {
+    tasksWrap.classList.remove("show");
+  }
+
+  renderPreview(node);
+  $("inspector").classList.add("open");
+  refreshExplorer();
+}
+
+function closeInspector() {
+  if (state.editing) return showToast("Simpan atau batalkan suntingan terlebih dahulu.");
+  if (state.selectedId) state.autoFit = true;
+  state.selectedId = null;
+  state.local = false;
+  setEditingMode(false);
+  $("inspector").classList.remove("open");
+  refreshExplorer();
+  if (state.autoFit) fitCamera();
+}
+
+function hitTest(sx, sy) {
+  const w = screenToWorld(sx, sy);
+  let best = null, bestDist = Infinity;
+  for (let i = state.nodes.length - 1; i >= 0; i--) {
+    const n = state.nodes[i];
+    if (!isNodeVisible(n)) continue;
+    const r = (screenRadius(n) + 7) / state.cam.zoom;
+    const dx = w.x - n.x, dy = w.y - n.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= r * r && d2 < bestDist) { best = n; bestDist = d2; }
+  }
+  return best;
+}
+
+function stepPhysics() {
+  if (state.alpha < 0.008 && !state.dragId) return;
+  const nodes = state.nodes, nLen = nodes.length;
+  const repel = 6200, centerK = 0.010;
+
+  for (let i = 0; i < nLen; i++) {
+    const a = nodes[i];
+    if (!isNodeVisible(a)) continue;
+    for (let j = i + 1; j < nLen; j++) {
+      const b = nodes[j];
+      if (!isNodeVisible(b)) continue;
+      let dx = a.x - b.x, dy = a.y - b.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 1) { dx = (Math.random() - 0.5) * 2; dy = (Math.random() - 0.5) * 2; d2 = 4; }
+      if (d2 > 260000) continue;
+      const dist = Math.sqrt(d2);
+      const f = (repel / d2) * state.alpha;
+      const fx = (dx / dist) * f, fy = (dy / dist) * f;
+      a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+    }
+  }
+
+  for (let i = 0; i < state.edges.length; i++) {
+    const e = state.edges[i];
+    const a = state.nodeMap.get(e.source), b = state.nodeMap.get(e.target);
+    if (!a || !b || !isNodeVisible(a) || !isNodeVisible(b)) continue;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    const ideal = e.kind === "wikilink" ? 130 : (e.kind === "memory" ? 115 : 165);
+    const k = e.kind === "wikilink" ? 0.048 : 0.024;
+    const f = (dist - ideal) * k * state.alpha;
+    const fx = (dx / dist) * f, fy = (dy / dist) * f;
+    a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+  }
+
+  for (let i = 0; i < nLen; i++) {
+    const n = nodes[i];
+    if (!isNodeVisible(n)) continue;
+    if (n.id === state.dragId) { n.vx = 0; n.vy = 0; continue; }
+    const pull = n.title.toLowerCase() === "home" ? centerK * 2.4 : centerK;
+    n.vx += -n.x * pull * state.alpha;
+    n.vy += -n.y * pull * state.alpha;
+    n.vx *= 0.84; n.vy *= 0.84;
+    n.x += Math.max(-18, Math.min(18, n.vx));
+    n.y += Math.max(-18, Math.min(18, n.vy));
+  }
+  state.alpha *= state.dragId ? 0.992 : 0.985;
+}
+
+function drawGraph() {
+  ctx.save();
+  ctx.scale(state.dpr, state.dpr);
+  ctx.clearRect(0, 0, state.width, state.height);
+
+  const gridStep = 28;
+  ctx.fillStyle = "rgba(140,183,255,.14)";
+  const ox = (state.width / 2 - state.cam.x * state.cam.zoom) % gridStep;
+  const oy = (state.height / 2 - state.cam.y * state.cam.zoom) % gridStep;
+  for (let x = ox; x < state.width; x += gridStep)
+    for (let y = oy; y < state.height; y += gridStep) ctx.fillRect(x, y, 1.3, 1.3);
+
+  const focusId = state.hoverId || state.selectedId;
+  const focusNeighbors = focusId ? (state.adj.get(focusId) || new Set()) : null;
+  const hasSearch = Boolean(state.search);
+  const filterMode = state.highlightOrphans || state.highlightTasks;
+  const labels = [], occupied = [];
+  const zoom = Math.round(state.cam.zoom * 100) + "%";
+  if ($("zoomFit").textContent !== zoom) $("zoomFit").textContent = zoom;
+
+  for (let i = 0; i < state.edges.length; i++) {
+    const e = state.edges[i];
+    const a = state.nodeMap.get(e.source), b = state.nodeMap.get(e.target);
+    if (!a || !b || !isNodeVisible(a) || !isNodeVisible(b)) continue;
+    const p1 = worldToScreen(a.x, a.y), p2 = worldToScreen(b.x, b.y);
+    const active = focusId ? (e.source === focusId || e.target === focusId) : false;
+    const dim = Boolean(focusId && !active)
+      || Boolean(hasSearch && !(matchesSearch(a) || matchesSearch(b)))
+      || Boolean(filterMode && !(passesFilter(a) || passesFilter(b)));
+
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    const mx = (p1.x + p2.x) / 2 + (p2.y - p1.y) * 0.07;
+    const my = (p1.y + p2.y) / 2 - (p2.x - p1.x) * 0.07;
+    ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
+
+    if (active) {
+      ctx.strokeStyle = e.kind === "wikilink" ? "rgba(56, 189, 248, 0.85)" : "rgba(192, 132, 252, 0.72)";
+      ctx.lineWidth = 2.0;
+    } else if (dim) {
+      ctx.strokeStyle = "rgba(110, 145, 190, 0.07)";
+      ctx.lineWidth = 0.8;
+    } else {
+      ctx.strokeStyle = e.kind === "wikilink" ? "rgba(109, 182, 255, 0.48)" : "rgba(153, 153, 255, 0.34)";
+      ctx.lineWidth = e.kind === "wikilink" ? 1.25 : 0.9;
+    }
+    ctx.stroke();
+  }
+
+  if (state.showPulse && state.edges.length) {
+    for (let i = 0; i < state.pulses.length; i++) {
+      const p = state.pulses[i];
+      p.t += p.speed * p.dir;
+      if (p.t > 1 || p.t < 0) {
+        p.edgeIdx = Math.floor(Math.random() * state.edges.length);
+        p.dir = Math.random() < 0.5 ? 1 : -1;
+        p.t = p.dir > 0 ? 0 : 1;
+      }
+      const e = state.edges[p.edgeIdx];
+      if (!e) continue;
+      const a = state.nodeMap.get(e.source), b = state.nodeMap.get(e.target);
+      if (!a || !b || !isNodeVisible(a) || !isNodeVisible(b)) continue;
+      if (focusId && e.source !== focusId && e.target !== focusId) continue;
+      if (!matchesSearch(a) && !matchesSearch(b) || !passesFilter(a) && !passesFilter(b)) continue;
+      const p1 = worldToScreen(a.x, a.y), p2 = worldToScreen(b.x, b.y);
+      const mx = (p1.x + p2.x) / 2 + (p2.y - p1.y) * 0.07;
+      const my = (p1.y + p2.y) / 2 - (p2.x - p1.x) * 0.07;
+      const u = 1 - p.t;
+      const px = u * u * p1.x + 2 * u * p.t * mx + p.t * p.t * p2.x;
+      const py = u * u * p1.y + 2 * u * p.t * my + p.t * p.t * p2.y;
+      const col = (CAT_META[a.category] || CAT_META.moc).color;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 10;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  // Live neural sparks triggered by real Digidaw SSE tool calls
+  const nowPerf = performance.now();
+  if (state.liveSparks.length) {
+    state.liveSparks = state.liveSparks.filter((sp) => {
+      sp.t += sp.speed;
+      if (sp.t >= 1) return false;
+      if (sp.t < 0) return true;
+      const a = state.nodeMap.get(sp.from), b = state.nodeMap.get(sp.to);
+      if (!a || !b || !isNodeVisible(a) || !isNodeVisible(b)) return false;
+      const p1 = worldToScreen(a.x, a.y), p2 = worldToScreen(b.x, b.y);
+      const mx = (p1.x + p2.x) / 2 + (p2.y - p1.y) * 0.07;
+      const my = (p1.y + p2.y) / 2 - (p2.x - p1.x) * 0.07;
+      const u = 1 - sp.t;
+      const px = u * u * p1.x + 2 * u * sp.t * mx + sp.t * sp.t * p2.x;
+      const py = u * u * p1.y + 2 * u * sp.t * my + sp.t * sp.t * p2.y;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = "#fde047";
+      ctx.shadowColor = "#38bdf8";
+      ctx.shadowBlur = 14;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      return true;
+    });
+  }
+
+  for (let i = 0; i < state.nodes.length; i++) {
+    const n = state.nodes[i];
+    if (!isNodeVisible(n)) continue;
+    const pos = worldToScreen(n.x, n.y);
+    if (pos.x < -80 || pos.x > state.width + 80 || pos.y < -80 || pos.y > state.height + 80) continue;
+
+    const meta = CAT_META[n.category] || CAT_META.inbox;
+    const r = screenRadius(n);
+    occupied.push({ x: pos.x, y: pos.y, w: r + 3, h: r + 3 });
+    const fireUntil = state.fires.get(n.id) || 0;
+    const fireFrac = fireUntil > nowPerf ? Math.min(1, (fireUntil - nowPerf) / 2600) : 0;
+    if (fireUntil && fireFrac <= 0) state.fires.delete(n.id);
+    const isFocus = n.id === focusId || n.id === state.connectSourceId;
+    const isNeighbor = Boolean(focusNeighbors && focusNeighbors.has(n.id));
+    const isSearchHit = hasSearch && matchesSearch(n);
+    const isFilterHit = filterMode && passesFilter(n);
+    const dim = !isFocus && !fireFrac && ((focusId && !isNeighbor) || !matchesSearch(n) || !passesFilter(n));
+
+    if (!dim) {
+      const glowScale = (isFocus ? 3.2 : 2.3) + (n.heat || 0) * 0.8 + fireFrac * 1.6;
+      const grad = ctx.createRadialGradient(pos.x, pos.y, r * 0.3, pos.x, pos.y, r * glowScale);
+      grad.addColorStop(0, fireFrac > 0 ? "rgba(253, 224, 71, 0.72)" : meta.glow);
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r * glowScale, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    if (fireFrac > 0) {
+      const ringR = r + (1 - fireFrac) * 28;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(fireFrac * 0.85).toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, isFocus ? r * 1.18 : r, 0, Math.PI * 2);
+    ctx.fillStyle = dim ? "rgba(95, 118, 146, 0.22)" : meta.color;
+    ctx.fill();
+
+    if (n.id === state.connectSourceId) {
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else if (isFocus || isSearchHit || (state.highlightOrphans && n.orphan)) {
+      ctx.strokeStyle = (state.highlightOrphans && n.orphan) ? "#fbbf24" : "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    if (!dim && r >= 5) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r * 0.68, 0, Math.PI * 2);
+      ctx.fillStyle = "#0a1429";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r * 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = meta.color;
+      ctx.fill();
+    }
+
+    // Small open-task count badge
+    if (!dim && (n.open_tasks || 0) > 0 && state.cam.zoom >= 0.55) {
+      const bx = pos.x + r * 0.85, by = pos.y - r * 0.85;
+      ctx.beginPath();
+      ctx.arc(bx, by, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#10b981";
+      ctx.fill();
+      ctx.font = "700 9px system-ui";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#04120c";
+      ctx.fillText(String(Math.min(n.open_tasks, 9)), bx, by + 0.5);
+    }
+
+    if (isFocus || (!dim && (isNeighbor || isSearchHit || isFilterHit ||
+        (state.showLabels && (state.cam.zoom >= 0.55 || n.degree > 2 || state.nodes.length < 80))))) {
+      labels.push({pos, r, n, priority: isFocus ? 4 : isNeighbor ? 3 : isSearchHit || isFilterHit ? 2 : 1});
+    }
+  }
+  // Place the most useful labels first. Keep text clear of nodes and other labels.
+  labels.sort((a,b) => b.priority - a.priority || b.n.degree - a.n.degree);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const {pos, r, n, priority} of labels) {
+    if (pos.x < 0 || pos.y < 0 || pos.x > state.width || pos.y > state.height) continue;
+    const focus = priority === 4;
+    ctx.font = focus ? "700 13px system-ui" : "550 12px system-ui";
+    const maxChars = focus ? 44 : 28;
+    const title = n.title.length > maxChars ? n.title.slice(0,maxChars - 1) + "…" : n.title;
+    const w = Math.min(ctx.measureText(title).width / 2 + 6, state.width / 2 - 4);
+    if (w <= 6) continue;
+    const h = 10;
+    for (const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      const x = Math.max(w, Math.min(state.width - w, pos.x + dx * (r + w + 6)));
+      const y = pos.y + dy * (r + h + 6);
+      if (y < h || y > state.height - h) continue;
+      if (occupied.some(o => Math.abs(o.x - x) < o.w + w && Math.abs(o.y - y) < o.h + h + 1)) continue;
+      occupied.push({x,y,w,h});
+      ctx.fillStyle = focus ? "#284464" : "rgba(8,16,33,.84)";
+      ctx.beginPath();
+      ctx.roundRect(x-w, y-h, 2*w, 2*h, 6);
+      ctx.fill();
+      ctx.fillStyle = focus ? "#fff" : "#deebff";
+      ctx.fillText(title, x, y, w*2-10);
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+function screenRadius(node) {
+  return Math.max(4, nodeRadius(node) * Math.pow(state.cam.zoom, 0.72));
+}
+
+let lastDraw = 0;
+function tick(now) {
+  const moving = state.alpha >= 0.008 || state.dragId;
+  const firing = state.fires.size > 0 || state.liveSparks.length > 0;
+  const animate = moving || firing || (state.showPulse && state.edges.length);
+  if (!document.hidden && (state.dirty || (animate && now - lastDraw >= 32))) {
+    lastDraw = now;
+    if (moving) {
+      stepPhysics();
+      if (state.autoFit) fitCamera();
+    }
+    drawGraph();
+    state.dirty = false;
+  }
+  requestAnimationFrame(tick);
+}
+
+function triggerNeuralFire(tool, domain) {
+  const until = performance.now() + 2600;
+  const findByTitle = (t) => t ? state.nodes.find((n) => n.title.toLowerCase() === t.toLowerCase()) : null;
+  const hub = findByTitle("Otak Digidaw") || findByTitle("Home");
+  const skillsHub = findByTitle("Daftar Skill Digidaw");
+  const domNode = findByTitle(domain);
+  const chain = [hub, skillsHub, domNode].filter(Boolean);
+  chain.forEach((n) => state.fires.set(n.id, until));
+  for (let i = 0; i < chain.length - 1; i++) {
+    state.liveSparks.push({ from: chain[i].id, to: chain[i + 1].id, t: 0, speed: 0.028 });
+    state.liveSparks.push({ from: chain[i].id, to: chain[i + 1].id, t: -0.18, speed: 0.028 });
+  }
+  if (domNode) {
+    const nbs = [...(state.adj.get(domNode.id) || [])].slice(0, 4);
+    nbs.forEach((nbId) => {
+      state.fires.set(nbId, until - 400);
+      state.liveSparks.push({ from: domNode.id, to: nbId, t: 0, speed: 0.024 });
+    });
+  }
+  if (tool) showToast(`⚡ Otak Digidaw aktif: ${tool}`, 2200);
+  state.dirty = true;
+}
+
+if (TOKEN && TOKEN !== "__DIGIDAW_TOKEN__" && typeof EventSource !== "undefined") {
+  try {
+    const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data || "{}");
+        if (msg.type === "neural_fire") triggerNeuralFire(msg.tool || "", msg.domain || "");
+      } catch (_err) {}
+    };
+  } catch (_err) {}
+}
+
+canvas.addEventListener("pointerdown", (ev) => {
+  if (!ev.isPrimary || ev.button !== 0) return;
+  canvas.setPointerCapture(ev.pointerId);
+  const hit = hitTest(ev.offsetX, ev.offsetY);
+  state.pointerDownAt = { x: ev.clientX, y: ev.clientY, moved: false };
+  if (hit && !state.connectMode) {
+    state.dragId = hit.id;
+    canvas.classList.add("grabbing");
+  } else if (!hit) {
+    state.panning = true;
+    state.panStart = { x: ev.clientX, y: ev.clientY, cx: state.cam.x, cy: state.cam.y };
+    canvas.classList.add("grabbing");
+  }
+});
+
+canvas.addEventListener("pointermove", (ev) => {
+  if (!ev.isPrimary) return;
+  const dx0 = ev.clientX - state.pointerDownAt.x, dy0 = ev.clientY - state.pointerDownAt.y;
+  if (dx0 * dx0 + dy0 * dy0 > 25) state.pointerDownAt.moved = true;
+  if ((state.dragId || state.panning) && !state.pointerDownAt.moved) return;
+  if (state.dragId || state.panning) state.autoFit = false;
+  state.dirty = true;
+  if (state.dragId) {
+    const n = state.nodeMap.get(state.dragId);
+    if (n) {
+      const w = screenToWorld(ev.offsetX, ev.offsetY);
+      n.x = w.x; n.y = w.y;
+      state.alpha = Math.max(state.alpha, 0.35);
+    }
+    return;
+  }
+  if (state.panning) {
+    state.cam.x = state.panStart.cx - (ev.clientX - state.panStart.x) / state.cam.zoom;
+    state.cam.y = state.panStart.cy - (ev.clientY - state.panStart.y) / state.cam.zoom;
+    return;
+  }
+  const hit = hitTest(ev.offsetX, ev.offsetY);
+  state.hoverId = hit ? hit.id : null;
+  canvas.classList.toggle("pointer", Boolean(hit) && !state.connectMode);
+});
+
+canvas.addEventListener("pointerup", async (ev) => {
+  if (!ev.isPrimary || ev.button !== 0) return;
+  const wasClick = !state.pointerDownAt.moved;
+  const hit = wasClick ? hitTest(ev.offsetX, ev.offsetY) : null;
+  state.dragId = null;
+  state.panning = false;
+  canvas.classList.remove("grabbing");
+  if (!wasClick) return;
+
+  if (state.connectMode) return chooseLink(hit);
+  if (hit) selectNode(hit);
+  else closeInspector();
+});
+canvas.addEventListener("pointercancel", () => {
+  state.dragId = null;
+  state.panning = false;
+  canvas.classList.remove("grabbing");
+});
+canvas.addEventListener("pointerleave", () => {
+  state.hoverId = null;
+  state.dirty = true;
+});
+
+function zoomBy(factor) {
+  state.autoFit = false;
+  state.dirty = true;
+  state.cam.zoom = Math.max(0.04, Math.min(3.5, state.cam.zoom * factor));
+}
+
+canvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const before = screenToWorld(ev.offsetX, ev.offsetY);
+  const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+  zoomBy(factor);
+  const after = screenToWorld(ev.offsetX, ev.offsetY);
+  state.cam.x += before.x - after.x;
+  state.cam.y += before.y - after.y;
+}, { passive: false });
+
+// Toolbar bindings
+for (const [id, field] of Object.entries({
+  toggleTags:"includeTags", toggleMem:"includeMemories", toggleOrphans:"highlightOrphans",
+  toggleTasks:"highlightTasks", togglePulse:"showPulse", toggleLabels:"showLabels"
+})) {
+  const button = $(id);
+  button.setAttribute("aria-pressed", state[field]);
+  button.onclick = () => {
+    state[field] = !state[field];
+    button.setAttribute("aria-pressed", state[field]);
+    state.dirty = true;
+    if (id === "toggleTags" || id === "toggleMem") loadGraph(true);
+    if (id === "toggleTasks" || id === "toggleOrphans") refreshExplorer();
+  };
+}
+$("toggleConnect").addEventListener("click", () => setConnectMode(!state.connectMode));
+$("btnSyncBrain").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "sync_brain" });
+  showToast(r.message || r.error || "Otak Digidaw disinkronkan.", 5000);
+  if (r.ok) loadGraph(true);
+});
+$("btnOpenBrain").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "open_brain" });
+  showToast(r.message || r.error || "Membuka Otak Digidaw di Obsidian.", 5000);
+  if (r.ok) loadGraph(true);
+});
+$("btnOpenCanvas").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "open_canvas" });
+  showToast(r.message || r.error || "Membuka Canvas Otak Digidaw di Obsidian.", 5000);
+});
+$("btnOpenInst").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "open_instructions" });
+  showToast(r.message || r.error || "Membuka Instruksi Pribadi di Obsidian.", 5000);
+});
+$("btnWeeklyReview").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "weekly_review" });
+  showToast(r.message || r.error || "Review mingguan dibuat.", 6000);
+  if (r.ok) loadGraph(true);
+});
+$("btnAudit").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "insights" });
+  showToast(r.message || r.error || "Audit selesai.", 6000);
+});
+$("btnSync").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "sync" });
+  showToast(r.message || r.error || "Indeks Obsidian tersinkron.");
+  loadGraph(true);
+});
+$("btnFit").addEventListener("click", fitCamera);
+$("zoomFit").addEventListener("click", fitCamera);
+$("zoomIn").addEventListener("click", () => zoomBy(1.2));
+$("zoomOut").addEventListener("click", () => zoomBy(1 / 1.2));
+$("btnOpenObs").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "open", query: "" });
+  showToast(r.message || r.error || "Membuka Obsidian.");
+});
+$("btnAllObs").addEventListener("click", async () => {
+  const r = await apiPost("/api/obsidian", { op: "open_all" });
+  showToast(r.message || r.error || "Membuka semua catatan di Obsidian.");
+  loadGraph(true);
+});
+
+// New Node modal
+$("btnNewNode").addEventListener("click", () => {
+  if (state.editing) return showToast("Simpan atau batalkan suntingan terlebih dahulu.");
+  if (state.connectMode) setConnectMode(false);
+  const sel = $("newNodeParent");
+  sel.textContent = "";
+  const first = document.createElement("option");
+  first.value = "";
+  first.textContent = "Hubungkan ke catatan lain (opsional)";
+  sel.appendChild(first);
+  state.nodes
+    .filter((n) => n.rel && n.category !== "digidaw")
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .forEach((n) => {
+      const o = document.createElement("option");
+      o.value = n.title;
+      o.textContent = `[${n.category}] ${n.title}`;
+      sel.appendChild(o);
+    });
+  $("newNodeTitle").value = "";
+  $("newNodeContent").value = "";
+  $("newNodeModal").classList.add("open");
+  $("newNodeTitle").focus();
+});
+$("newNodeCancel").addEventListener("click", () => {
+  $("newNodeModal").classList.remove("open");
+  $("btnNewNode").focus();
+});
+$("newNodeForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if ($("newNodeSubmit").disabled) return;
+  const cat = $("newNodeCat").value;
+  const title = $("newNodeTitle").value.trim();
+  const content = $("newNodeContent").value.trim() || `Catatan awal untuk ${title}.`;
+  const parent = $("newNodeParent").value;
+  if (!title) { showToast("Isi judul catatan dulu."); return; }
+  const controls = [...ev.currentTarget.elements];
+  controls.forEach(control => control.disabled = true);
+  $("newNodeSubmit").textContent = "Menyimpan…";
+  const r = await apiPost("/api/obsidian", { op: "add", category: cat, topic: title, content });
+  let message = r.message || r.error;
+  if (r.ok && parent) {
+    const link = await apiPost("/api/obsidian", { op: "link", source: title, target: parent });
+    if (!link.ok) message = "Catatan disimpan. Tautan gagal dibuat. " + (link.error || "");
+  }
+  controls.forEach(control => control.disabled = false);
+  $("newNodeSubmit").textContent = "Buat catatan";
+  if (!r.ok) {
+    showToast(message || "Catatan gagal disimpan.");
+    $("newNodeTitle").focus();
+    return;
+  }
+  $("newNodeModal").classList.remove("open");
+  showToast(message || "Catatan dibuat.");
+  await loadGraph(true);
+  const created = state.nodes.find(n => n.category === cat && n.title.toLowerCase() === title.toLowerCase());
+  if (created) {
+    resetFilters();
+    selectNode(created);
+  }
+});
+
+// Inspector controls
+$("btnTaskBoard").addEventListener("click", async () => {
+  const r = await apiPost("/api/action", { action: "open_obsidian_tasks" });
+  if (!r.ok) showToast(r.error || "Papan tugas belum bisa dibuka.");
+});
+$("inspClose").addEventListener("click", closeInspector);
+$("inspFocus").addEventListener("click", () => localView(!state.local));
+$("inspOpenObs").addEventListener("click", async () => {
+  const n = state.selectedId ? state.nodeMap.get(state.selectedId) : null;
+  if (!n) return;
+  const r = await apiPost("/api/obsidian", { op: "open", query: n.rel });
+  showToast(r.message || r.error || `Membuka ${n.title} di Obsidian.`);
+});
+$("inspEditBtn").addEventListener("click", async () => {
+  const n = state.nodeMap.get(state.selectedId);
+  if (!n?.editable || state.editing) return;
+  const r = await apiPost("/api/obsidian", { op: "read_body", rel: n.rel });
+  if (n.id !== state.selectedId || state.editing) return;
+  if (!r.ok) return showToast(r.error || "Gagal memuat isi lengkap.");
+  setEditingMode(true, {...r, rel: n.rel});
+});
+$("inspCancelEdit").addEventListener("click", () => {
+  setEditingMode(false);
+  loadGraph(true);
+});
+window.addEventListener("beforeunload", (event) => {
+  if (state.editing && state.editDocument.body !== $("inspEditor").value) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+});
+$("inspSaveEdit").addEventListener("click", async () => {
+  if (!state.editing) return;
+  const {rel, revision} = state.editDocument;
+  $("inspSaveEdit").disabled = $("inspCancelEdit").disabled = $("inspEditor").readOnly = true;
+  const r = await apiPost("/api/obsidian", { op: "save_body", rel, revision, body: $("inspEditor").value });
+  $("inspSaveEdit").disabled = $("inspCancelEdit").disabled = $("inspEditor").readOnly = false;
+  showToast(r.message || r.error || "Tersimpan.");
+  if (r.ok) {
+    setEditingMode(false);
+    await loadGraph(true);
+  }
+});
+$("inspQuizBtn").addEventListener("click", async () => {
+  const n = state.selectedId ? state.nodeMap.get(state.selectedId) : null;
+  if (!n) return;
+  showToast("Menyiapkan kuis active-recall…", 2000);
+  const r = await apiPost("/api/obsidian", { op: "quiz", topic: n.title });
+  showToast(r.message || r.error || "Kuis siap.", 8500);
+});
+$("inspLevelSel").addEventListener("change", async (ev) => {
+  const n = state.selectedId ? state.nodeMap.get(state.selectedId) : null;
+  if (!n) return;
+  const r = await apiPost("/api/obsidian", { op: "update_skill", skill: n.title, level: ev.target.value });
+  showToast(r.message || r.error || "Level skill diperbarui.");
+  if (r.ok) await loadGraph(true);
+});
+$("inspAddBtn").addEventListener("click", async () => {
+  const n = state.selectedId ? state.nodeMap.get(state.selectedId) : null;
+  const content = $("inspAddInput").value.trim();
+  if (!n || !content) return;
+  const body = n.category === "daily" ? { op: "daily", content } : { op: "add", category: n.category, topic: n.title, content };
+  const r = await apiPost("/api/obsidian", body);
+  showToast(r.message || r.error || "Tersimpan.");
+  if (r.ok) { $("inspAddInput").value = ""; await loadGraph(true); }
+});
+$("inspAddTaskBtn").addEventListener("click", async () => {
+  const n = state.selectedId ? state.nodeMap.get(state.selectedId) : null;
+  const task = $("inspAddInput").value.trim();
+  if (!n || !task) return;
+  const r = await apiPost("/api/obsidian", { op: "add_task", task, rel: n.rel, revision: n.revision });
+  showToast(r.message || r.error || "Target ditambahkan.");
+  if (r.ok) { $("inspAddInput").value = ""; await loadGraph(true); }
+});
+$("inspAddInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("inspAddBtn").click(); });
+
+window.addEventListener("keydown", ev => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+  const modal = $("newNodeModal");
+  if (modal.classList.contains("open")) {
+    if (ev.key === "Escape") $("newNodeCancel").click();
+    if (ev.key === "Tab") {
+      const controls = [...$("newNodeForm").elements].filter(c => !c.disabled);
+      if (!controls.length) return;
+      const current = controls.indexOf(document.activeElement);
+      ev.preventDefault();
+      controls[(current + (ev.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
+    }
+    return;
+  }
+  if (ev.key === "Escape" && !$("toolList").hidden) {
+    toolsOpen(false);
+    $("btnTools").focus();
+    return;
+  }
+  if (ev.target.matches?.("input,textarea,select")) {
+    if (ev.key === "Escape") {
+      if (ev.target === $("searchBox") && state.search) {
+        ev.preventDefault();
+        state.search = ev.target.value = "";
+        refreshExplorer();
+      } else ev.target.blur();
+    }
+    return;
+  }
+  if (ev.key === "Escape") {
+    if (state.connectMode) setConnectMode(false);
+    else if (narrow.matches && !$("explorer").hidden) setExplorer(false);
+    else if (state.local) localView(false);
+    else closeInspector();
+  } else if (ev.key === "r" || ev.key === "R") fitCamera();
+  else if (ev.key === "/") {
+    ev.preventDefault();
+    setExplorer(true);
+    $("searchBox").focus();
+    $("searchBox").select();
+  }
+});
+
+loadGraph(false);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

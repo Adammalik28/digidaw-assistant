@@ -414,6 +414,13 @@ def _agenda_part() -> tuple[list[str], int]:
         parts.append(f"Besok ada {_spoken_list(tomorrow)}.")
     if [i for i in alarms.snapshot() if i["kind"] in ("alarm", "reminder") and i["due"][:10] == today_date.isoformat()]:
         parts.append(alarms.list_timers())
+    try:
+        import obsidian_notes
+        obs_line = obsidian_notes.morning_tasks_line()
+        if obs_line:
+            parts.append(obs_line)
+    except Exception:
+        pass
     return parts, count
 
 

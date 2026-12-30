@@ -555,6 +555,12 @@
         <button type="button" data-say="mode kuliah">Mode kuliah</button>
         <button type="button" data-say="mode fokus">Mode fokus</button>
         <button type="button" data-say="daftar proyek">Proyek</button>
+        <button type="button" data-say="daftar catatan skill">Obsidian Skill</button>
+        <button type="button" data-say="tugas obsidian hari ini">Tugas Obsidian hari ini</button>
+        <button type="button" data-say="tugas obsidian terlambat">Tugas terlambat</button>
+        <button type="button" data-say="buka semua isi catatan digidaw di obsidian">Semua di Obsidian</button>
+        <button type="button" data-say="buka otak digidaw di obsidian">Otak Digidaw</button>
+        <button type="button" data-say="buka jaringan otak">Jaringan Otak</button>
         <button type="button" data-say="apakah ada telepon masuk">Cek telepon</button>
         <button type="button" data-say="berita hari ini">Berita</button>
         <button type="button" data-say="buka catatan">Catatan</button>
@@ -1939,7 +1945,7 @@
     const profMap = { auto: "Auto", desktop: "Desktop", browser: "Browser", presentation: "Slide", media: "Media" };
     const ov = g.profile_override && g.profile_override !== "auto" ? (profMap[g.profile_override] || g.profile_override) : `Auto (${profMap[g.profile] || "Desktop"})`;
     const sens = typeof g.sensitivity === "number" ? g.sensitivity : 22;
-    $("mobGestMeta").textContent = on ? `Aktif · ${modeLbl} · S${sens}` : `Nonaktif · S${sens}`;
+    $("mobGestMeta").textContent = on ? `${g.yield_label || "Aktif"} · ${modeLbl} · S${sens}` : `Nonaktif · S${sens}`;
     $("mobGestToggle").textContent = on ? "Matikan Gestur" : "Nyalakan Gestur";
     $("mobGestToggle").style.borderColor = on ? "rgba(52,211,153,.55)" : "";
     $("mobGestToggle").style.color = on ? "#6ee7b7" : "";

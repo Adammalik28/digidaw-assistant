@@ -34,6 +34,7 @@ class TestStudio(unittest.TestCase):
         workflow._retry.clear()
         workflow._recent.clear()
         performance._samples.clear()
+        performance._sample_times.clear()
         performance._failures.clear()
         self.enterContext(patch.object(config, "ADAPTIVE_LATENCY", True))
         self.enterContext(patch.object(config, "ADAPTIVE_AUDIO", True))
@@ -55,6 +56,44 @@ class TestStudio(unittest.TestCase):
         self.assertTrue(performance.cooling("Ollama"))
         performance.outcome("Ollama", True)
         self.assertFalse(performance.cooling("Ollama"))
+
+    def test_hybrid_latency_recovery_and_quota(self):
+        self.enterContext(patch.object(config, "BRAIN_MODE", "hybrid"))
+        self.enterContext(patch("stt.stt_engine.online", True, create=True))
+        self.enterContext(patch("local_llm.is_cold", return_value=False))
+        self.enterContext(patch("llm.configured_keys", return_value=["fake"]))
+        candidates = self.enterContext(patch("llm.candidates", return_value=["gemini-test"]))
+        local = self.enterContext(patch("brain.ask_local", return_value="lokal"))
+        agent = self.enterContext(patch("brain.ask_agent", return_value="online"))
+        prompt = "apa itu gravitasi"
+        for seconds in (4, 4, .5, 4):
+            performance.observe("qwen_short", seconds)
+        self.assertEqual(brain._think(prompt), "lokal")
+        performance.observe("qwen_short", 4)
+        self.assertEqual(brain._think(prompt), "online")
+        self.assertEqual(brain._think("buka aplikasi apa saja"), "lokal")
+        with patch.object(config, "ADAPTIVE_LATENCY", False):
+            self.assertEqual(brain._think(prompt), "lokal")
+        with patch.object(config, "BRAIN_MODE", "local"):
+            self.assertEqual(brain._think(prompt), "lokal")
+        with patch.object(performance.time, "monotonic", return_value=time.monotonic() + 61):
+            self.assertEqual(brain._think(prompt), "lokal")
+        agent.return_value = None
+        self.assertEqual(brain._think(prompt), "lokal")
+        local.assert_called_with(prompt, offline=True)
+        agent.reset_mock()
+        candidates.return_value = []
+        self.assertEqual(brain._think(prompt), "lokal")
+        local.assert_called_with(prompt, offline=True, tools_only=False)
+        local.return_value = None
+        self.assertIsNone(brain._think(prompt))
+        agent.assert_not_called()
+        candidates.return_value = ["gemini-test"]
+        local.return_value = "lokal"
+        for _ in range(5):
+            performance.observe("gemini_first", 7)
+        self.assertEqual(brain._think(prompt), "lokal")
+        agent.assert_not_called()
 
     def test_meter_and_device(self):
         listening.select("source A")

@@ -5,15 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DIGIDAW HUD</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%23070b12' stroke='%234ad4ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='11' fill='%234ad4ff'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
     color-scheme: dark;
-    --bg: #070b12; --surface: #0e151f; --surface-2: #151e2b; --surface-3: #1d2839;
+    --bg: #080c15; --surface: #101725; --surface-2: #172134; --surface-3: #222f47;
     --line: rgba(166, 205, 238, 0.10); --line-2: rgba(166, 205, 238, 0.22);
-    --text: #ecf4fb; --text-2: #a3b5c6; --text-3: #7a8c9e;
+    --text: #ecf4fb; --text-2: #a3b5c6; --text-3: #91a4be;
     --accent: #4ad4ff; --accent-ink: #032330; --accent-soft: rgba(74, 212, 255, 0.13);
     --warm: #ffb44f; --good: #52e5a6; --bad: #ff6f6f;
     --state: var(--accent);
@@ -41,8 +38,8 @@
   /* top bar */
   .topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 46px; }
   .brand { display: flex; align-items: center; gap: 11px; flex: none; }
-  .logo { position: relative; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--state); display: grid; place-items: center; transition: border-color 0.3s; }
-  .logo::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--state); box-shadow: 0 0 12px var(--state); transition: background 0.3s; }
+  .logo { position: relative; width: 37px; height: 37px; border-radius: 12px; background: linear-gradient(135deg, #75edfc, #9494ff); color: #0a1531; display: grid; place-items: center; transition: border-color 0.3s; }
+  .logo svg { width: 24px; }
   .brand-name { font: 700 19px/1 var(--tech); letter-spacing: 0.1em; }
   .brand-sub { font-size: 11.5px; color: var(--text-3); margin-top: 3px; max-width: 170px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .status-strip { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 12px; color: var(--text-3); }
@@ -80,6 +77,8 @@
   .tab.on { background: var(--surface-3); color: var(--text); }
   .tab .n { margin-left: 5px; font: 500 11px var(--tech); color: var(--text-3); } .tab .n.live { color: var(--warm); }
   .ws-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 9px; }
+  #sysPanel .ws-title { flex-wrap: wrap; gap: 6px; }
+  #uptime { margin-left: auto; }
 
   /* today */
   .wx { display: flex; align-items: center; gap: 12px; }
@@ -155,7 +154,7 @@
   .center { display: flex; flex-direction: column; min-height: 0; }
   .reactor-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; }
   .reactor-stage { position: relative; flex: 0 1 auto; height: min(48vh, 470px); aspect-ratio: 1; max-width: 100%; display: grid; place-items: center; }
-  .reactor-stage #reactor { width: 86%; height: 86%; display: block; }
+  .reactor-stage #reactor { position: absolute; inset: 5%; width: 90%; height: 90%; display: block; }
   .hud-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; color: var(--state); transition: color 0.4s; will-change: transform; }
   .hud-ring text { font: 500 9px var(--tech); letter-spacing: 0.34em; fill: currentColor; opacity: 0.5; }
   .hud-ring .thin { fill: none; stroke: currentColor; stroke-width: 0.6; opacity: 0.22; }
@@ -173,7 +172,7 @@
   html.calm .hud-ring, html.calm .eq i, html.calm .dot.check, html.calm .digidaw-line .caret, html.calm .badge.show,
   html.calm .build-bar div { animation-play-state: paused !important; }
   html.calm .gauge .bar, html.calm .sec-ring .bar { transition: none; }
-  body.state-paused #reactor { filter: grayscale(0.85) brightness(0.72); }
+  body.state-paused #reactor { opacity: 0.76; }
   .state-label { font: 700 16px var(--tech); letter-spacing: 0.42em; padding-left: 0.42em; color: var(--state); margin-top: 8px; transition: color 0.3s; }
   .listen-bar { flex: none; width: 170px; height: 3px; margin: 7px auto 0; border-radius: 3px; background: var(--surface-3); overflow: hidden; visibility: hidden; }
   .listen-bar.on { visibility: visible; }
@@ -563,20 +562,112 @@
   .alarm-card .a-kind { letter-spacing: 0.3em; } .alarm-card .a-time { text-shadow: none; animation-name: alarmGlowSoft; }
   @keyframes alarmGlowSoft { 50% { opacity: 0.74; } }
 
+  /* Navigation and command surface */
+  .app:has(.setup-banner:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr); }
+  .topbar { padding: 0 3px 10px; border-bottom: 1px solid var(--line); }
+  .top-btn[aria-expanded="true"], .top-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+  .more-wrap { position: relative; z-index: 10; }
+  #moreActions { position: absolute; top: calc(100% + 6px); right: 0; width: 213px; padding: 5px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line-2); box-shadow: 0 10px 32px #0008; }
+  #moreActions button { width: 100%; display: flex; padding: 0 10px; gap: 10px; font-size: 13px; }
+  #moreActions button:hover { background: var(--surface-3); }
+  #moreActions .danger { color: #ff969f; }
+  .status-strip > span:not(.badge), .status-strip .ai-ind { background: transparent; border-color: transparent; padding-inline: 6px; }
+  .status-strip > span:first-child { background: #122527; border-radius: 20px; padding: 0 10px; }
+  .status-strip > span:first-child:has(.dot:not(.on)) { background: var(--surface-2); }
+  .dot.on + #connText { color: var(--good); }
+  .workspace { display: grid; gap: 7px; }
+  .workspace button { text-align: left; border-radius: 15px; border: 1px solid var(--line); padding: 13px 16px; cursor: pointer; color: var(--text); }
+  .workspace button:hover { border-color: #aea6ff; filter: brightness(1.12); }
+  .workspace .brain-link { position: relative; display: grid; gap: 3px; border-color: #41436b; overflow: hidden;
+    background: radial-gradient(ellipse at 80% 0%, #48417a66, transparent 60%), linear-gradient(110deg,#201e3e,#162039); }
+  .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: .17em; color: #bcb6ff; }
+  .brain-link strong { font-size: 19px; letter-spacing: -.025em; }
+  .work-detail { color: #c2c7e7; font-size: 12px; }
+  .network { position: absolute; right: -3%; width: 51%; top: 50%; transform: translateY(-50%); }
+  .network circle { filter: drop-shadow(0 0 5px #9ea0ff); }
+  .tasks-link { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; background: var(--surface); }
+  .tasks-link svg { width: 17px; color: #7ee8d3; }
+  .tasks-link svg:last-child { margin-left: auto; color: var(--text-2); }
+  .panel-title { color: #d8e4f5; font-size: 14px; }
+  .state-label { font-size: 14px; letter-spacing: .22em; padding-left: .22em; }
+  .state-hint.warn { color: #f3c684; }
+  .state-label:has(~ .state-hint.warn) { color: #ffc573; }
+  .listen-bar:not(.on) { display: none; }
+  .transcript { flex-shrink: 0; min-height: 32px; max-height: min(15vh,130px); scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  #youLine:empty { display: none; }
+  .command-bar { background: linear-gradient(100deg, #141f30, #151b2b); border-color: #3c506e; box-shadow: 0 6px 28px #02041233; }
+  .command-bar:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
+  .command-bar kbd { padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--text-2); font-size: 12px; }
+  .command-bar:focus-within kbd, #cmdInput:not(:placeholder-shown) + kbd { display: none; }
+  .icon-btn.send { background: linear-gradient(125deg,#6eeaff,#8fb3ff); }
+  .reactor-stage { min-height: 0; }
+  .deck-grid { max-height: min(30vh, 292px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; padding: 2px; }
+  .log-panel .panel-title { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+  #logCount { font-size: 11px; padding: 2px 7px; background: var(--surface-3); border-radius: 7px; margin-right: auto; color: #b6c5df; }
+  #logFindBtn { width: 28px; height: 28px; }
+  #logFindBtn svg { width: 16px; }
+  #logFind { border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface-2); padding: 8px 10px; margin: 2px 2px 12px; min-width: 0; font: 13px var(--sans); color: var(--text); }
+  #logEmpty { flex: 1; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 6px; color: var(--text-3); font-size: 12px; text-align: center; }
+  #logEmpty:not([hidden]) ~ #log { display: none; }
+  #logEmpty svg { width: 44px; height: 44px; padding: 11px; border-radius: 15px; color: #8ab8ff; background: #1a2943; margin-bottom: 5px; }
+  #logEmpty strong { font-size: 15px; color: #dce8fc; }
+  .examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; margin: 8px auto 0; }
+  .examples button { padding: 6px 11px; border-radius: 20px; background: var(--surface-2); border: 1px solid var(--line-2); color: #c6d9f1; cursor: pointer; }
+  .examples button:hover { border-color: var(--accent); color: var(--accent); }
+  .msg.user { background: #142638; border-radius: 12px; padding: 9px 12px; margin-left: 12%; }
+  .msg.digidaw { padding: 3px 6px; }
+  .app.focused .main { grid-template-columns: minmax(0,1fr); }
+  .focused .col, .focused .ai-deck { display: none; }
+  .app.focused .center { padding-bottom: 6vh; }
+  .app.focused .reactor-stage { height: min(55vh, 500px, 85vw); }
+  @media (min-width: 1100px) {
+    .main { grid-template-columns: minmax(282px, 24%) minmax(0, 1fr) minmax(300px, 27%); }
+    .ai-deck.compact .deck-grid { grid-template-columns: repeat(auto-fill,minmax(128px,1fr)); }
+    .ai-deck .deck-grid { max-height: min(24vh, 276px); }
+  }
+  @media (min-width: 1100px) and (max-height: 800px) {
+    .ai-deck.compact #aiGrid { grid-template-columns: repeat(auto-fill,minmax(99px,1fr)); }
+    .ai-deck.compact #aiGrid .ai-card { display: block; }
+    .ai-deck.compact #aiGrid .ai-ico { display: none; }
+    .ai-deck.compact #aiGrid .ai-name { display: block; }
+    .ai-deck.compact #aiGrid { max-height: 148px; }
+  }
+
+
   /* a window that isn't full width: the reactor on top, the panels under it */
-  @media (max-width: 1240px) {
+  @media (max-width: 1099px), (max-height: 610px) {
     body { overflow: auto; }
     .app { height: auto; min-height: 100vh; }
-    .main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow-anchor: none; }
     .center { grid-column: 1 / -1; order: -1; }
     .reactor-stage { height: min(40vh, 400px); }
     .col { overflow: visible; }
     .log-panel { min-height: 340px; max-height: 480px; }
     .brand-sub { display: none; }
   }
-  @media (max-width: 980px) { .status-strip { display: none; } }
+  @media (max-width: 1180px) {
+    .status-strip > .ai-ind, .status-strip > [title="Tombol bicara"] { display: none; }
+  }
+  @media (max-width: 1099px) {
+    .topbar { flex-wrap: wrap; }
+    .app { grid-template-rows: auto auto; }
+  }
+  @media (max-width: 870px) {
+    .status-strip { order: 3; width: 100%; }
+    .topbar { gap: 8px; }
+    .clock { display: none; }
+  }
+  @media (max-width: 600px) {
+    .app { padding: 8px; }
+    .brand-name { font-size: 15px; }
+    .top-right { gap: 1px; }
+    .top-btn { width: 31px; }
+    .topbar { justify-content: center; }
+    .command-bar kbd { display: none; }
+    .command-bar input { font-size: 14px; }
+  }
   @media (max-width: 720px) { .main { grid-template-columns: minmax(0, 1fr); } .clock #date { display: none; } }
-  @media (max-height: 760px) and (min-width: 1241px) {
+  @media (max-height: 760px) and (min-width: 1100px) {
     .reactor-stage { height: min(36vh, 300px); min-height: 0; }
     .state-hint { font-size: 12px; margin-top: 2px; }
     .transcript { min-height: 42px; margin-top: 5px; }
@@ -596,7 +687,7 @@
 <div class="app">
   <header class="topbar">
     <div class="brand">
-      <div class="logo" aria-hidden="true"></div>
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2"/></svg></div>
       <div><div class="brand-name">DIGIDAW</div><div class="brand-sub" id="brandSubtitle">Asisten pribadi</div></div>
     </div>
     <div class="status-strip">
@@ -615,9 +706,6 @@
       <button class="top-btn" id="gestureBtn" title="Mode Gestur Tangan (Ctrl+Alt+G) · Klik kanan: Menu Perintah Gestur" aria-label="Mode Gestur Tangan">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.3L3.3 16.9a2 2 0 0 1 2.8-2.8L8 16"/></svg>
       </button>
-      <button class="top-btn" id="kbdBtn" title="Pengaturan Lampu RGB Keyboard (4 Zona &amp; Efek)" aria-label="Pengaturan Lampu Keyboard">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
-      </button>
       <button class="top-btn" id="silentBtn" title="Mode Tanpa Suara (tidak berbicara &amp; eksekusi langsung tanpa konfirmasi)" aria-label="Mode Tanpa Suara">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="silentIcon"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
       </button>
@@ -627,12 +715,23 @@
       <button class="top-btn" id="cpBtn" title="Control Panel" aria-label="Buka Control Panel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
+      <button class="top-btn" id="focusBtn" type="button" title="Mode fokus" aria-label="Mode fokus" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
+      <div class="more-wrap">
+        <button class="top-btn" id="moreBtn" title="Lainnya" aria-label="Lainnya" aria-expanded="false" aria-controls="moreActions">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+        </button>
+        <div id="moreActions" hidden>
+      <button class="top-btn" id="kbdBtn" title="Pengaturan Lampu RGB Keyboard (4 Zona &amp; Efek)" aria-label="Pengaturan Lampu Keyboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>Lampu keyboard
+      </button>
       <button class="top-btn" id="restartBtn" title="Restart Digidaw (memuat ulang kode &amp; pengaturan, ±10 detik)" aria-label="Restart Digidaw">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>Mulai ulang Digidaw
       </button>
       <button class="top-btn danger" id="powerBtn" title="Matikan Digidaw" aria-label="Matikan Digidaw">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>Matikan Digidaw
       </button>
+        </div>
+      </div>
       <div class="clock"><div id="clock">00:00:00</div><div id="date">—</div></div>
     </div>
   </header>
@@ -648,6 +747,27 @@
   <main class="main">
     <!-- LEFT: today, the machine, the room -->
     <section class="col">
+      <nav class="workspace" aria-label="Obsidian">
+        <button type="button" class="brain-link" data-action="open_knowledge_graph">
+          <span class="eyebrow">OBSIDIAN</span>
+          <strong>Jaringan Otak</strong>
+          <span class="work-detail">Jelajahi catatan ↗</span>
+          <svg class="network" viewBox="0 0 156 110" aria-hidden="true">
+            <defs><linearGradient id="wire" x2="1" y2=".32"><stop stop-color="#a094ff"/><stop offset="1" stop-color="#63e6ff"/></linearGradient></defs>
+            <g fill="none" stroke="url(#wire)" stroke-width=".9">
+              <path d="M10 67L40 20 86 41 118 10 143 54 105 90 86 41 41 81 40 20 68 6 86 41 143 54M10 67L41 81 105 90 110 59 118 10 68 6M40 20L110 59 143 54M41 81L110 59M105 90L149 108" opacity=".55"/>
+              <path d="M86 41L110 59 105 90M40 20L86 41 41 81" stroke-width="1.4"/>
+            </g>
+            <g fill="#bfafff"><circle cx="10" cy="67" r="2"/><circle cx="40" cy="20" r="5"/><circle cx="41" cy="81" r="4"/><circle cx="68" cy="6" r="2"/><circle cx="105" cy="90" r="4"/></g>
+            <g fill="#8ceaff"><circle cx="110" cy="59" r="4"/><circle cx="118" cy="10" r="3"/><circle cx="143" cy="54" r="3"/></g>
+            <circle cx="86" cy="41" r="15" stroke="#cabaff" fill="#b1aaff" fill-opacity=".17" stroke-opacity=".55"/><circle cx="86" cy="41" r="7" fill="#e1dfff"/>
+          </svg>
+        </button>
+        <button type="button" class="tasks-link" data-action="open_obsidian_tasks">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h10M8 11l4 4 9-11"/></svg>Papan Tugas
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+        </button>
+      </nav>
       <div class="panel" id="todayPanel">
         <div class="panel-title">Hari ini <button class="link" type="button" data-cmd="buka agenda">Buka agenda</button></div>
         <div class="wx">
@@ -735,7 +855,7 @@
         <div class="listen-bar" id="listenBar"><div></div></div>
         <div class="state-hint" id="stateHint">Ucapkan "Digidaw" atau ketik perintah di bawah</div>
         <div class="transcript">
-          <div class="you-line" id="youLine">&nbsp;</div>
+          <div class="you-line" id="youLine"></div>
           <div class="digidaw-line" id="digidawLine">Menunggu sambungan ke Digidaw…</div>
         </div>
       </div>
@@ -743,9 +863,10 @@
         <button type="button" class="icon-btn" id="micBtn" title="Bicara sekarang" aria-label="Bicara sekarang" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M3 3l18 18" stroke-width="2.6"/></svg>
         </button>
-        <input id="cmdInput" maxlength="2000" aria-label="Perintah untuk Digidaw (tekan / untuk fokus)">
+        <input placeholder="Ketik perintah atau pertanyaan…" id="cmdInput" maxlength="2000" aria-label="Perintah untuk Digidaw (tekan / untuk fokus)">
+        <kbd aria-hidden="true">/</kbd>
         <button type="button" class="icon-btn" id="stopBtn" title="Hentikan suara (Esc)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
-        <button type="submit" class="icon-btn send" title="Kirim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+        <button type="submit" class="icon-btn send" title="Kirim" aria-label="Kirim perintah"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
       </form>
       <section class="ai-deck" id="aiDeck" aria-label="Koneksi AI, agen, dan ingatan Digidaw">
         <div class="deck-head">
@@ -771,8 +892,21 @@
     <!-- RIGHT: the conversation, music, work -->
     <section class="col">
       <div class="panel log-panel">
-        <div class="panel-title">Percakapan <span class="tag" id="logCount">0</span></div>
-        <div id="log"><div class="empty">Belum ada percakapan.</div></div>
+        <div class="panel-title">Percakapan <span class="tag" id="logCount">0</span>
+          <button type="button" class="top-btn" id="logFindBtn" title="Cari percakapan" aria-label="Cari percakapan" aria-expanded="false" aria-controls="logFind" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg></button>
+        </div>
+        <input type="search" id="logFind" aria-label="Cari pesan" placeholder="Cari pesan…" hidden>
+        <div id="logEmpty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14a3 3 0 0 1-3 3h-6l-6 4v-4a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3zM7 8h9M7 12h5"/></svg>
+          <strong>Mulai percakapan</strong>
+          <span>Pilih contoh untuk mengisi kolom perintah.</span>
+          <div class="examples">
+            <button type="button" data-example="Apa agenda saya hari ini?">Agenda hari ini</button>
+            <button type="button" data-example="Cek baterai">Cek baterai</button>
+          </div>
+        </div>
+        <div class="empty" id="logNone" hidden>Pesan tidak ditemukan.</div>
+        <div id="log"></div>
       </div>
 
       <div class="panel">
@@ -954,7 +1088,7 @@
     box.hidden = false;
     const tick = () => {
       if (!gesturePreviewOpen || !gestureActive) return stopGesturePreview();
-      if (document.hidden) return;
+      if (document.hidden || img.hidden) return;
       img.src = `/api/gesture/preview?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`;
     };
     tick();
@@ -965,6 +1099,9 @@
     const wasActive = gestureActive;
     const on = !!(g && g.active);
     gestureActive = on;
+    const preview = $("gesturePreviewImg");
+    preview.hidden = !on || g.yield_reason === "fullscreen";
+    if (preview.hidden) preview.removeAttribute("src");
     const btn = $("gestureBtn"), badge = $("gestureBadge");
     if (btn) {
       btn.classList.toggle("on", on);
@@ -974,7 +1111,7 @@
       badge.classList.toggle("show", on);
       const poseLabel = GESTURE_POSE_ID[g && g.pose] || ((g && g.pose) || "SIAGA").toUpperCase();
       const act = g && g.last_action ? ` · ${g.last_action}` : "";
-      badge.textContent = on ? `GESTUR · ${poseLabel}${act}` : "GESTUR AKTIF";
+      badge.textContent = on ? `GESTUR · ${g.yield_label || poseLabel + act}` : "GESTUR AKTIF";
     }
     const meta = $("gesturePreviewMeta");
     if (meta && g) {
@@ -1010,13 +1147,40 @@
   async function post(path, body) {
     try {
       const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Digidaw-Token": TOKEN }, body: JSON.stringify(body) });
-      if (response.ok) return true;
+      if (response.ok) {
+        if (body.action === "open_knowledge_graph" || body.action === "open_obsidian_tasks") {
+          const data = await response.json();
+          if (data.ok === false) {
+            toast("Jendela Obsidian belum bisa dibuka. Periksa peramban di pengaturan Digidaw.", "warning");
+            return false;
+          }
+        }
+        return true;
+      }
       toast(response.status === 403 ? "Sesi HUD kedaluwarsa. Muat ulang halaman." : "Digidaw belum bisa menerima permintaan ini.", "warning");
     } catch (e) { toast("Tidak bisa menghubungi Digidaw.", "warning"); }
     return false;
   }
   const sendCommand = (text) => post("/api/command", { text });
   const sendAction = (action) => post("/api/action", { action });
+
+  function moreActions(open) {
+    $("moreActions").hidden = !open;
+    $("moreBtn").setAttribute("aria-expanded", String(open));
+  }
+  $("moreBtn").onclick = () => moreActions($("moreActions").hidden);
+  document.addEventListener("click", ev => {
+    if (!$("moreBtn").contains(ev.target)) moreActions(false);
+  });
+  document.addEventListener("focusin", ev => {
+    if (!ev.target.closest(".more-wrap")) moreActions(false);
+  });
+  $("focusBtn").onclick = () => {
+    const on = document.querySelector(".app").classList.toggle("focused");
+    $("focusBtn").setAttribute("aria-pressed", String(on));
+    $("focusBtn").title = on ? "Keluar dari mode fokus" : "Mode fokus";
+    if (on) $("cmdInput").focus();
+  };
 
   $("cmdForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1068,9 +1232,15 @@
   document.addEventListener("keydown", (e) => {
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-    if (e.key === "/" && !cp.open && !typing && document.activeElement !== $("cmdInput")) { e.preventDefault(); $("cmdInput").focus(); }
+    if (e.key === "/" && !cp.open && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      $("cmdInput").focus({preventScroll:true});
+      $("cmdForm").scrollIntoView({block:"center"});
+    }
     if (e.key === "Escape") {
       if (e.repeat) return;
+      if (!$("moreActions").hidden) { moreActions(false); $("moreBtn").focus(); return; }
+      if (document.activeElement === $("logFind")) { e.preventDefault(); searchLog(false); return; }
       if (!$("alarmBanner").hidden) { sendAction("alarm_stop"); return; }
       if (cp.open) {
         if (cp.search) { cp.search = ""; $("cpSearch").value = ""; renderSettings(cp.section || "Setup Cepat"); return; }
@@ -1162,10 +1332,44 @@
     return 2 * row[b.length] / (a.length + b.length) >= 0.5;
   }
   function fmtTime(ts) { return new Date(ts * 1000).toLocaleTimeString("id-ID", { hour12: false }).replace(/\./g, ":"); }
+  function filterLog() {
+    if (!logCount) {
+      $("logFind").hidden = true;
+      $("logFind").value = "";
+      $("logFindBtn").setAttribute("aria-expanded", "false");
+    }
+    const query = $("logFind").value.trim().toLowerCase();
+    const log = $("log");
+    let count = 0;
+    for (const row of log.children) {
+      row.hidden = !!query && !row.textContent.toLowerCase().includes(query);
+      if (!row.hidden) count++;
+    }
+    $("logEmpty").hidden = !!logCount;
+    $("logFindBtn").hidden = !logCount;
+    $("logNone").hidden = !logCount || count > 0;
+    $("logCount").textContent = query ? count + " / " + log.childElementCount : logCount;
+  }
+  function searchLog(open) {
+    $("logFind").hidden = !open;
+    $("logFindBtn").setAttribute("aria-expanded", String(open));
+    if (open) return $("logFind").focus();
+    $("logFind").value = "";
+    filterLog();
+    $("logFindBtn").focus();
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+  $("logFindBtn").onclick = () => searchLog($("logFind").hidden);
+  $("logFind").oninput = filterLog;
+  document.querySelectorAll("[data-example]").forEach(button => button.onclick = () => {
+    const input = $("cmdInput");
+    if (!input.value) input.value = button.dataset.example;
+    input.focus();
+  });
+
   function addLog(ev, animate = true) {
     const log = $("log");
-    const empty = log.querySelector(".empty");
-    if (empty) empty.remove();
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
     const el = document.createElement("div");
     if (ev.type === "heard") {
       el.className = "msg heard";
@@ -1217,9 +1421,11 @@
     if (!animate) el.style.animation = "none";
     log.appendChild(el);
     while (log.children.length > 120) log.firstChild.remove();
-    log.scrollTop = log.scrollHeight;
     logCount++;
-    $("logCount").textContent = logCount;
+    if (animate) {
+      filterLog();
+      if (atEnd && !$("logFind").value) log.scrollTop = log.scrollHeight;
+    }
   }
 
   // ── subtitles ──
@@ -1857,13 +2063,15 @@
         $("hotkey").textContent = ev.hotkey || "CTRL+ALT+D";
         $("hotkey").parentElement.hidden = !voiceEnabled;
         $("dictBadge").classList.toggle("show", !!ev.state.dictation);
-        $("log").innerHTML = '<div class="empty">Belum ada percakapan.</div>';
+        $("log").replaceChildren();
         logCount = 0;
         (ev.history || []).forEach((h) => addLog(h, false));
+        filterLog();
+        $("log").scrollTop = $("log").scrollHeight;
         const lastJ = [...(ev.history || [])].reverse().find((h) => h.type === "digidaw");
         $("digidawLine").textContent = lastJ ? lastJ.text : "Ada yang bisa saya bantu?";
         const lastU = [...(ev.history || [])].reverse().find((h) => h.type === "user");
-        if (lastU) $("youLine").textContent = `› ${lastU.text}`;
+        $("youLine").textContent = lastU ? `› ${lastU.text}` : "";
         escToTalk = ev.esc_to_talk || "off";
         setStatus(ev.state.status);
         updateStats(ev.stats);
@@ -1949,12 +2157,12 @@
     es.onmessage = (e) => { try { handle(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   }
 
-  // ── arc reactor ──
+  // ── animated voice indicator ──
   const reactor = {
     canvas: $("reactor"), state: "idle", t: 0, level: 0, ripples: [], last: performance.now(),
     ripple() { this.ripples.push({ r: 0.55, a: 0.8 }); },
   };
-  const COLORS = { idle: [74, 212, 255], listening: [82, 229, 166], thinking: [255, 180, 79], speaking: [74, 212, 255], paused: [125, 139, 153] };
+  const COLORS = { idle: [74, 212, 255], listening: [82, 229, 166], thinking: [255, 180, 79], speaking: [74, 212, 255], paused: [149, 167, 205] };
   const SPEED = { idle: 0.25, listening: 0.9, thinking: 2.2, speaking: 0.6, paused: 0.08 };
   const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
   let col = [...COLORS.idle];
@@ -1991,9 +2199,9 @@
 
   function drawReactor(now) {
     const c = reactor.canvas, dpr = window.devicePixelRatio || 1;
-    const size = c.clientWidth;
+    const size = c.getBoundingClientRect().width;
     if (!size) return requestAnimationFrame(drawReactor);
-    if (c.width !== Math.round(size * dpr)) { c.width = c.height = Math.round(size * dpr); }
+    if (c.width !== Math.round(size * dpr) || c.width !== c.height) { c.width = c.height = Math.round(size * dpr); }
     const ctx = c.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const dt = Math.min(0.05, (now - reactor.last) / 1000);
@@ -2009,92 +2217,45 @@
     ctx.save();
     ctx.translate(size / 2, size / 2);
 
-    // glow behind it all (a gradient: shadowBlur on every stroke cost a whole core)
-    const glow = ctx.createRadialGradient(0, 0, R * 0.05, 0, 0, R);
-    glow.addColorStop(0, rgba(col, 0.3 + L * 0.3));
-    glow.addColorStop(0.42, rgba(col, 0.06 + L * 0.07));
+    // Smooth nested contours are drawn in one pass per strand, without blur filters.
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    glow.addColorStop(0, rgba(col, 0.19 + L * 0.22));
+    glow.addColorStop(0.45, rgba(col, 0.05));
+    glow.addColorStop(0.75, "rgba(114,110,249,.16)");
     glow.addColorStop(1, rgba(col, 0));
     ctx.fillStyle = glow;
     ctx.fillRect(-R, -R, R * 2, R * 2);
-
-    // a scale around the edge
-    ctx.save();
-    ctx.rotate(t * 0.15);
-    ctx.beginPath();
-    for (let i = 0; i < 120; i++) {
-      if (i % 10 === 0) continue;
-      const a = (i / 120) * TAU, x = Math.cos(a), y = Math.sin(a);
-      ctx.moveTo(x * R * 0.985, y * R * 0.985); ctx.lineTo(x * R * 0.955, y * R * 0.955);
-    }
-    ctx.strokeStyle = rgba(col, 0.26); ctx.lineWidth = 1; ctx.stroke();
-    ctx.beginPath();
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * TAU, x = Math.cos(a), y = Math.sin(a);
-      ctx.moveTo(x * R * 0.985, y * R * 0.985); ctx.lineTo(x * R * 0.925, y * R * 0.925);
-    }
-    ctx.strokeStyle = rgba(col, 0.8); ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.restore();
-
-    // three long arcs, turning the other way
-    ctx.save();
-    ctx.rotate(-t * 0.45);
-    ctx.lineCap = "round"; ctx.lineWidth = Math.max(2, R * 0.016);
-    ctx.strokeStyle = rgba(col, 0.82);
-    [[0, 1.5], [2.3, 0.75], [3.6, 1.9]].forEach(([from, span]) => { ctx.beginPath(); ctx.arc(0, 0, R * 0.865, from, from + span); ctx.stroke(); });
-    ctx.lineCap = "butt"; ctx.restore();
-    ctx.beginPath(); ctx.arc(0, 0, R * 0.865, 0, TAU); ctx.strokeStyle = rgba(col, 0.12); ctx.lineWidth = 1; ctx.stroke();
-
-    // the voice: bars that grow while Digidaw talks and listens
-    ctx.beginPath();
-    for (let i = 0; i < 96; i++) {
-      const a = (i / 96) * TAU + t * 0.1, n = Math.abs(Math.sin(i * 1.7 + now / 120) * Math.cos(i * 0.6 - now / 190));
-      const r1 = R * 0.7, r2 = r1 + R * (0.012 + L * 0.115 * n), x = Math.cos(a), y = Math.sin(a);
-      ctx.moveTo(x * r1, y * r1); ctx.lineTo(x * r2, y * r2);
-    }
-    ctx.strokeStyle = rgba(col, 0.28 + L * 0.6); ctx.lineWidth = 1.8; ctx.stroke();
-
-    // dashed ring
-    ctx.save();
-    ctx.rotate(t * 0.8);
-    ctx.setLineDash([R * 0.016, R * 0.034]);
-    ctx.beginPath(); ctx.arc(0, 0, R * 0.665, 0, TAU);
-    ctx.lineWidth = 1.6; ctx.strokeStyle = rgba(col, 0.5); ctx.stroke();
-    ctx.restore();
-
-    // thinking: three lights going round
-    if (st === "thinking") {
-      for (let i = 0; i < 3; i++) {
-        const a = t * 2.4 + i * 0.45;
-        ctx.fillStyle = rgba(col, 1 - i * 0.28);
-        ctx.beginPath(); ctx.arc(Math.cos(a) * R * 0.6, Math.sin(a) * R * 0.6, R * 0.02 - i * 1.2, 0, TAU); ctx.fill();
+    const light = ctx.createLinearGradient(-R, -R * 0.5, R, R * 0.6);
+    light.addColorStop(0, "#a88aff");
+    light.addColorStop(0.38, rgba(col, 1));
+    light.addColorStop(0.7, "#85a0ff");
+    light.addColorStop(1, rgba(col, 1));
+    ctx.strokeStyle = light;
+    ctx.lineJoin = ctx.lineCap = "round";
+    for (let layer = 0; layer < 32; layer++) {
+      const p = layer / 31;
+      ctx.beginPath();
+      for (let j = 0; j < 108; j++) {
+        const a = j / 108 * TAU;
+        const wave = Math.sin(a * 3 + t * 1.8 + p * 4) * 0.092
+          + Math.cos(a * 2 - t * 2.4 + p * 3) * 0.082
+          + Math.sin(a * 5 - t * 1.5 - p * 3) * (0.028 + L * 0.052);
+        const radius = R * (0.58 + p * 0.19 + wave);
+        ctx.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
       }
-    }
-
-    // the coils of the reactor
-    ctx.save();
-    ctx.rotate(t * 0.12);
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * TAU, span = (TAU / 10) * 0.72;
-      ctx.moveTo(Math.cos(a) * R * 0.53, Math.sin(a) * R * 0.53);
-      ctx.arc(0, 0, R * 0.53, a, a + span);
-      ctx.arc(0, 0, R * 0.39, a + span, a, true);
       ctx.closePath();
+      ctx.lineWidth = layer % 8 === 0 ? 1.35 : 0.85;
+      ctx.globalAlpha = layer % 8 === 0 ? 0.72 : 0.29;
+      ctx.stroke();
     }
-    ctx.fillStyle = rgba(col, 0.13 + L * 0.34); ctx.fill();
-    ctx.strokeStyle = rgba(col, 0.78); ctx.lineWidth = 1.2; ctx.stroke();
-    ctx.restore();
-
-    // the core
-    ctx.beginPath(); ctx.arc(0, 0, R * 0.33, 0, TAU); ctx.strokeStyle = rgba(col, 0.85); ctx.lineWidth = 1.6; ctx.stroke();
-    const coreR = R * (0.25 + L * 0.05);
-    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
-    core.addColorStop(0, "rgba(255,255,255,1)");
-    core.addColorStop(0.32, rgba(col.map((v) => Math.min(255, v + 90)), 0.95));
-    core.addColorStop(0.72, rgba(col, 0.42));
-    core.addColorStop(1, rgba(col, 0));
-    ctx.fillStyle = core;
-    ctx.beginPath(); ctx.arc(0, 0, coreR, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "#e4fbff";
+    ctx.lineWidth = R * 0.043;
+    for (let i = -3; i <= 3; i++) {
+      const h = R * (0.045 + 0.115 * Math.cos(i * 1.34) ** 2 + (0.025 + L * 0.13) * Math.sin(i * 2 + 6 * t));
+      ctx.beginPath();
+      ctx.moveTo(i * R * 0.09, -Math.abs(h)); ctx.lineTo(i * R * 0.09, Math.abs(h)); ctx.stroke();
+    }
 
     // ripples while listening
     reactor.ripples = reactor.ripples.filter((rp) => rp.a > 0.02);
@@ -2540,6 +2701,79 @@
     });
     cardProj.append(pList);
     body.append(cardProj);
+
+    const obs = data.obsidian || {};
+    const oc = obs.counts || {};
+    const cardObs = mk("div", "setup-card");
+    const obsHead = mk("div", ""); obsHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;";
+    obsHead.append(mk("div", "setup-step-title", `Obsidian Second Brain (${oc.total || 0} catatan)`));
+    const obsBtns = mk("div", ""); obsBtns.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+    const obsTasksBtn = mk("button", "btn primary", "Papan Tugas"); obsTasksBtn.type = "button"; obsTasksBtn.style.cssText = "padding:3px 9px;font-size:11px;";
+    obsTasksBtn.addEventListener("click", () => sendAction("open_obsidian_tasks"));
+    const obsGraphBtn = mk("button", "btn primary", "Jaringan Otak"); obsGraphBtn.type = "button"; obsGraphBtn.style.cssText = "padding:3px 9px;font-size:11px;";
+    obsGraphBtn.addEventListener("click", () => sendAction("open_knowledge_graph"));
+    const obsBrainBtn = mk("button", "btn primary", "Otak Digidaw"); obsBrainBtn.type = "button"; obsBrainBtn.style.cssText = "padding:3px 9px;font-size:11px;";
+    obsBrainBtn.addEventListener("click", async () => {
+      const r = await setupPost("/api/obsidian", { op: "open_brain" });
+      cpStatus(r.message || (r.ok ? "Membuka Otak Digidaw di Obsidian." : r.error), r.ok ? "ok" : "err");
+    });
+    const obsOpenBtn = mk("button", "btn", "Buka Obsidian"); obsOpenBtn.type = "button"; obsOpenBtn.style.cssText = "padding:3px 9px;font-size:11px;";
+    obsOpenBtn.addEventListener("click", async () => {
+      const r = await setupPost("/api/obsidian", { op: "open", query: "" });
+      cpStatus(r.message || (r.ok ? "Membuka Obsidian." : r.error), r.ok ? "ok" : "err");
+    });
+    const obsAllBtn = mk("button", "btn", "Semua Catatan"); obsAllBtn.type = "button"; obsAllBtn.style.cssText = "padding:3px 9px;font-size:11px;";
+    obsAllBtn.addEventListener("click", async () => {
+      const r = await setupPost("/api/obsidian", { op: "open_all" });
+      cpStatus(r.message || (r.ok ? "Membuka semua catatan di Obsidian." : r.error), r.ok ? "ok" : "err");
+    });
+    const obsSyncBtn = mk("button", "btn", "Sinkron RAG"); obsSyncBtn.type = "button"; obsSyncBtn.style.cssText = "padding:3px 9px;font-size:11px;";
+    obsSyncBtn.addEventListener("click", async () => {
+      const r = await setupPost("/api/obsidian", { op: "sync" });
+      cpStatus(r.message || (r.ok ? "Indeks Obsidian tersinkron." : r.error), r.ok ? "ok" : "err");
+      if (r.ok) renderMemoryPanel(body);
+    });
+    obsBtns.append(obsTasksBtn, obsGraphBtn, obsBrainBtn, obsAllBtn, obsOpenBtn, obsSyncBtn);
+    obsHead.append(obsBtns);
+    cardObs.append(obsHead);
+    const obsMeta = mk("div", "field-help", obs.available
+      ? `${obs.vault} · Skill ${oc.skill || 0} · Proyek ${oc.proyek || 0} · Kuliah ${oc.kuliah || 0} · Playbook ${oc.playbook || 0} · Harian ${oc.daily || 0}`
+      : `Vault belum ditemukan (${obs.vault || "~/Documents/Obsidian Vault"}). Atur di Folder & Project.`);
+    obsMeta.style.marginBottom = "8px";
+    cardObs.append(obsMeta);
+    const obsForm = mk("div", ""); obsForm.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;";
+    const obsCat = mk("select", "cp-search"); obsCat.style.cssText = "width:110px;flex:0 0 auto;";
+    [["skill", "Skill"], ["proyek", "Proyek"], ["kuliah", "Kuliah"], ["playbook", "Playbook"], ["daily", "Harian"], ["inbox", "Inbox"]].forEach(([v, lbl]) => {
+      const opt = document.createElement("option"); opt.value = v; opt.textContent = lbl; obsCat.appendChild(opt);
+    });
+    const obsTopic = mk("input", "cp-search"); obsTopic.type = "text"; obsTopic.placeholder = "Topik (mis. Python)"; obsTopic.style.cssText = "width:140px;flex:0 1 140px;";
+    const obsTxt = mk("input", "cp-search"); obsTxt.type = "text"; obsTxt.placeholder = "Catatan baru untuk disimpan ke Obsidian…"; obsTxt.style.cssText = "flex:1 1 200px;";
+    const obsAdd = mk("button", "btn primary", "CATAT"); obsAdd.type = "button";
+    obsAdd.addEventListener("click", async () => {
+      const content = obsTxt.value.trim(); if (!content) return;
+      const cat = obsCat.value;
+      const r = await setupPost("/api/obsidian", cat === "daily" ? { op: "daily", content } : { op: "add", category: cat, topic: obsTopic.value.trim(), content });
+      cpStatus(r.message || r.error || "Selesai.", r.ok ? "ok" : "err");
+      if (r.ok) renderMemoryPanel(body);
+    });
+    obsForm.append(obsCat, obsTopic, obsTxt, obsAdd);
+    cardObs.append(obsForm);
+    const obsList = mk("div", "health-inc-box"); obsList.style.maxHeight = "180px";
+    const obsItems = (obs.skills && obs.skills.length) ? obs.skills : (obs.recent || []);
+    obsItems.slice(0, 10).forEach((item) => {
+      const row = mk("div", "health-inc-row");
+      row.append(mk("span", "hi-msg", `[${item.category}] ${item.title}`));
+      const btn = mk("button", "btn", "Buka"); btn.type = "button"; btn.style.cssText = "padding:2px 8px;font-size:11px;";
+      btn.addEventListener("click", async () => {
+        const r = await setupPost("/api/obsidian", { op: "open", query: item.title });
+        cpStatus(r.message || r.error || "Membuka Obsidian.", r.ok ? "ok" : "err");
+      });
+      row.append(btn);
+      obsList.append(row);
+    });
+    if (!obsItems.length) obsList.append(mk("div", "empty", "Belum ada catatan skill di Vault Obsidian."));
+    cardObs.append(obsList);
+    body.append(cardObs);
   }
 
   async function setupPost(path, body) {
@@ -3377,7 +3611,7 @@
   $("cpRestart").addEventListener("click", () => sendAction("restart"));
   $("cpOverlay").addEventListener("click", (e) => { if (e.target === $("cpOverlay")) closeSettings(); });
   $("powerBtn").addEventListener("click", () => {
-    if (confirm("Matikan Digidaw?\n\nDigidaw berhenti total sampai dijalankan lagi dari shortcut di Desktop.\n(Untuk memuat ulang saja, pakai tombol ⟳ Restart di sebelahnya.)")) sendAction("shutdown");
+    if (confirm("Matikan Digidaw?\n\nDigidaw berhenti total sampai dijalankan lagi dari shortcut di Desktop.\n(Untuk memuat ulang saja, pilih Mulai ulang Digidaw.)")) sendAction("shutdown");
   });
   $("restartBtn").addEventListener("click", () => {
     const busy = Object.values(builds).some((j) => [...ACTIVE_BUILD, "queued"].includes(j.status))

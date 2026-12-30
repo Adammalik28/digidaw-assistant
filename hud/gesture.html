@@ -414,6 +414,10 @@
   }
   .v-chip:hover { border-color: var(--cyan); background: var(--cyan-bg); color: var(--cyan-soft); transform: translateY(-1px); }
   .v-chip span { color: var(--muted); font-size: 11px; }
+  .point-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 8px; }
+  .point-guide div { padding: 9px 12px; border-left: 2px solid var(--cyan); background: var(--bg-elev); }
+  .point-guide dt { font-size: 13px; color: var(--cyan-soft); }
+  .point-guide dd { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 
   /* ── Right Column: Live Camera & Active Box Visualizer ── */
   .cam-wrap {
@@ -758,6 +762,24 @@
 
         <div class="card">
           <div class="card-head">
+            <h2 class="card-title">Point &amp; Speak</h2>
+            <span class="card-sub">Gestur atau mouse</span>
+          </div>
+          <p class="card-sub">Arahkan kursor ke jendela aktif di luar HUD. Tahan di sasaran, panggil Digidaw, lalu ucapkan salah satu perintah berikut.</p>
+          <dl class="point-guide">
+            <div><dt>“Apa ini?”</dt><dd>Kenali sasaran. Ucapkan “jelaskan apa ini” untuk mengetahui fungsinya.</dd></div>
+            <div><dt>“Apa artinya?”</dt><dd>Setelah “apa ini”, terjemahkan teks tadi dalam 90 detik. Kursor boleh berpindah.</dd></div>
+            <div><dt>“Apa maksudnya?”</dt><dd>Jelaskan teks yang baru dibaca tanpa mengambil gambar lagi.</dd></div>
+            <div><dt>“Buka yang ini”</dt><dd>Periksa sasaran dan jawab “ya” tanpa menggeser kursor.</dd></div>
+            <div><dt>“Terjemahkan bagian ini”</dt><dd>Terjemahkan baris yang ditunjuk ke bahasa Indonesia.</dd></div>
+            <div><dt>“Kenapa error ini?”</dt><dd>Jelaskan pesan error yang ditunjuk.</dd></div>
+            <div><dt>“Bandingkan ini dengan yang tadi”</dt><dd>Setelah “apa ini”, tunjuk objek kedua dalam 90 detik.</dd></div>
+            <div><dt>“Pindahkan ini ke workspace dua”</dt><dd>Pindahkan jendela aktif tanpa ikut berpindah.</dd></div>
+          </dl>
+          <p class="card-sub">Pengenalan awal berjalan lokal. Digidaw meminta izin sebelum mengirim teks atau potongan layar ke Gemini.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
             <h2 class="card-title">Perintah Suara Gestur</h2>
             <span class="card-sub">Klik perintah apa saja untuk langsung dijalankan oleh Digidaw</span>
           </div>
@@ -1041,10 +1063,10 @@
     { key: "GESTURE_MEDIA_SHORTCUTS", label: "Pintasan Media, 3 Jari & Volume", sub: "Peace, Geser 3 jari 4 arah, dan Shaka volume." },
     { key: "GESTURE_AUTO_YIELD", label: "Auto-Mengalah ke Mouse/Keyboard", sub: "Jeda ~1 dtk saat mouse/keyboard fisik dipakai." },
     { key: "GESTURE_MAGNETIC_SNAP", label: "Magnet Bidik Tombol (AT-SPI2)", sub: "Tarik halus kursor ke tombol kecil dalam radius 20 px." },
-    { key: "GESTURE_DEPTH_COMPENSATION", label: "Kompensasi Jarak Tangan", sub: "Kecepatan kursor tetap konsisten saat duduk jauh/dekat." },
+    { key: "GESTURE_DEPTH_COMPENSATION", label: "Kompensasi Jarak Tangan", sub: "Kalibrasi saat tangan nyaman untuk menjadikan jarak itu sebagai acuan. Gerakan lebih halus saat redup." },
     { key: "GESTURE_TWO_HAND_ZOOM", label: "Zoom Cubit 2 Tangan", sub: "Deteksi 2 tangan untuk zoom in/out (Ctrl+Scroll)." },
     { key: "GESTURE_FEEDBACK_SOUND", label: "Bunyi Tik Klik Halus", sub: "Tik audio pelan saat klik atau pintasan terbaca." },
-    { key: "GESTURE_OSD", label: "Notifikasi OSD di Layar", sub: "Toast OSD singkat (~0,9 dtk) saat pindah workspace, media, atau volume." },
+    { key: "GESTURE_OSD", label: "Notifikasi OSD di Layar", sub: "Sorot sasaran Point & Speak dan tampilkan notifikasi untuk workspace, media, dan volume." },
     { key: "GESTURE_PAUSE_FULLSCREEN", label: "Auto-Jeda di Game Layar Penuh", sub: "Hemat CPU & cegah salah gerak saat game fullscreen aktif." },
     { key: "GESTURE_VOICE_TRIGGER", label: "Gestur 4 Jari Panggil Suara", sub: "Nonaktif default; aktifkan bila ingin 4 jari memicu Digidaw bicara." },
   ];
@@ -1132,7 +1154,9 @@
     const marginVal = Number($("rngMargin").value || curSettings.GESTURE_ACTIVE_MARGIN || 16);
     const mode = curSettings.GESTURE_CURSOR_MODE === "relative" ? "relative" : "absolute";
     const mx = marginVal / 100;
-    const sens = Math.max(0.3, Math.min(4.0, sensVal / 10));
+    const gain = curGesture.active && curGesture.hand_seen && curSettings.GESTURE_DEPTH_COMPENSATION !== false
+      ? Number(curGesture.depth_gain || 1) : 1;
+    const sens = Math.max(0.3, Math.min(4.0, sensVal * gain / 10));
     const scale = sens >= 1.0 ? sens : Math.max(0.5, sens);
     const boxW = Math.max(0.18, Math.min(1.0, (1.0 - 2 * mx) / scale));
     const boxH = Math.max(0.17, Math.min(1.0, (1.0 - 0.12 - 0.22) / scale));
@@ -1157,6 +1181,7 @@
       rect.textContent = wPct >= 26 ? "LAYAR 100%" : "100%";
       $("boxVizText").textContent = `Kotak ${wPct}% × ${hPct}% · Margin ${marginVal}%`;
     }
+    if (gain !== 1) $("boxVizText").textContent += ` · Jarak ${gain.toFixed(2)}×`;
   }
 
   function highlightActivePreset() {
@@ -1331,7 +1356,7 @@
 
     const poseKey = on ? (curGesture.pose || "ready") : "off";
     const badge = $("livePoseBadge");
-    badge.textContent = `POSE: ${POSE_ID[poseKey] || poseKey.toUpperCase()}`;
+    badge.textContent = (on && curGesture.yield_label) || `POSE: ${POSE_ID[poseKey] || poseKey.toUpperCase()}`;
     badge.className = "pose-chip " + (
       !on || poseKey === "idle" || poseKey === "pause" || poseKey === "yield" ? "hit-muted" :
       ["pinch", "click", "double_click", "drag", "right_click", "middle_click"].includes(poseKey) ? "hit-green" :
@@ -1340,6 +1365,9 @@
     );
 
     $("camEmpty").hidden = on;
+    const suspended = on && curGesture.yield_reason === "fullscreen";
+    $("camImg").hidden = !on || suspended;
+    if ($("camImg").hidden) $("camImg").removeAttribute("src");
     const mode = curGesture.mode === "relative" ? "relative" : "absolute";
     const prof = curGesture.profile || "desktop";
     const override = curGesture.profile_override || "auto";
@@ -1347,7 +1375,7 @@
       ? `${mode === "relative" ? "Trackpad" : "Absolut"} · ${PROF_ID[prof] || prof}${curGesture.low_light ? " · Mode Redup" : ""}`
       : "Kamera mati";
     $("lastActText").textContent = curGesture.last_action || "—";
-    $("handText").textContent = HAND_ID[curGesture.hand] || (on ? "Mencari…" : "—");
+    $("handText").textContent = suspended ? "Dijeda" : HAND_ID[curGesture.hand] || (on ? "Mencari…" : "—");
     $("fpsText").textContent = on ? `${curGesture.fps || 0} fps` : "0 fps";
 
     $("modeLabel").textContent = mode === "relative" ? "Trackpad (Relatif)" : "Absolut";
@@ -1575,7 +1603,7 @@
   };
 
   setInterval(() => {
-    if (!curGesture.active || document.hidden) return;
+    if (!curGesture.active || document.hidden || $("camImg").hidden) return;
     $("camImg").src = `/api/gesture/preview?token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`;
   }, 130);
 })();

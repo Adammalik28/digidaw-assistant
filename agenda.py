@@ -21,6 +21,7 @@ import config
 import jadwal_kuliah
 import storage
 import events
+from text_preprocessor import NUMBER_WORDS_PATTERN
 
 T = config.USER_TITLE
 ANNOUNCE = None                       # set by main (core.announce)
@@ -114,14 +115,18 @@ _MONTH_WORD = r"(januari|februari|pebruari|maret|april|mei|juni|juli|agustus|sep
 DATE_PATTERNS = [
     # 20 oktober 2026 / tanggal 20 okt
     (re.compile(rf"(?:tanggal |tgl\.? |tg )?\b{_DAY_NUM} {_MONTH_WORD}(?: (\d{{4}}))?", re.IGNORECASE), "dmy_words"),
-    # 20/10/2026, 20-10, 20.10.2026
-    (re.compile(r"(?:tanggal |tgl\.? )?\b(\d{1,2})[/\-.](\d{1,2})(?:[/\-.](\d{2,4}))?\b(?![.:]\d)", re.IGNORECASE), "dmy_digits"),
+    # Explicit dates take precedence over ambiguous bare times such as 08.05.
+    (re.compile(r"(?:tanggal |tgl\.? )\b(\d{1,2})[/\-.](\d{1,2})(?:[/\-.](\d{2,4}))?\b(?![.:]\d)", re.I), "dmy_digits"),
+    (re.compile(r"\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\b"), "dmy_digits"),
+    (re.compile(r"\b(\d{1,2})[/\-](\d{1,2})\b(?![.:]\d)"), "dm_digits"),
     # tanggal 20 (this or next month)
     (re.compile(rf"\b(?:tanggal|tgl\.?|tg) {_DAY_NUM}\b(?!\s*(?:jam(?!\s+\d)|menit))", re.IGNORECASE), "day_only"),
     (re.compile(r"\b(hari ini|nanti malam|malam ini|besok lusa|besok|lusa)\b", re.IGNORECASE), "relative"),
     (re.compile(r"\b(minggu depan|pekan depan|bulan depan|tahun depan)\b", re.IGNORECASE), "next"),
     (re.compile(r"\b(?:hari )?(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad)(?: (depan|ini))?\b", re.IGNORECASE),
      "weekday"),
+    # Without another date, keep the existing meaning of a bare "20.10" (October 20).
+    (re.compile(r"\b(\d{1,2})\.(\d{1,2})\b(?![.:]\d)"), "dm_digits"),
 ]
 
 
@@ -138,6 +143,9 @@ def _future(date: datetime.date, keep_year: bool) -> datetime.date:
 def parse_date(text: str) -> tuple[datetime.date | None, str]:
     """(date, the matched words) from Indonesian text; (None, "") when there is no date in it."""
     today = _today()
+    # "besok pukul 08.05" is tomorrow, not May 8. Leave actual dotted dates intact.
+    if "." in text:
+        text = CLOCK_PHRASE.sub(lambda m: m[0].replace(".", ":"), text)
     for pattern, kind in DATE_PATTERNS:
         m = pattern.search(text)
         if not m:
@@ -152,14 +160,15 @@ def parse_date(text: str) -> tuple[datetime.date | None, str]:
                     return _future(datetime.date(year, month, day), bool(m[3])), m[0]
                 except ValueError:
                     return None, ""          # explicit invalid calendar date ("30 Februari"): never fall through to day_only
-            if kind == "dmy_digits":
+            if kind in ("dmy_digits", "dm_digits"):
                 day, month = int(m[1]), int(m[2])
                 if not 1 <= month <= 12 or not 1 <= day <= 31:
                     continue
-                year = int(m[3]) if m[3] else today.year
+                year_text = m[3] if kind == "dmy_digits" else None
+                year = int(year_text) if year_text else today.year
                 year += 2000 if year < 100 else 0
                 try:
-                    return _future(datetime.date(year, month, day), bool(m[3])), m[0]
+                    return _future(datetime.date(year, month, day), bool(year_text)), m[0]
                 except ValueError:
                     return None, ""          # explicit invalid calendar date ("31/02/2026")
             if kind == "day_only":
@@ -201,19 +210,55 @@ def parse_date(text: str) -> tuple[datetime.date | None, str]:
     return None, ""
 
 
-def parse_time(text: str) -> str:
+def parse_time(text: str, date_words: str = "") -> str:
     """'jam 7 malam' -> '19:00' ('' when the text has no time of day)."""
     import alarms
-    # only the clock phrase: other numbers in the sentence (the date "15/11") confuse the clock parser
-    m = CLOCK_PHRASE.search(text) or re.search(r"\b\d{1,2}[.:]\d{2}\b(?:\s+(?:pagi|siang|sore|petang|malam))?", text)
+    # Ignore 20.10.2030 as a time, but keep "malam" in "jam 8 malam ini".
+    m = CLOCK_PHRASE.search(text)
+    if not m:
+        if "." in date_words:
+            text = text.replace(date_words, " ", 1)
+        m = _BARE_CLOCK.search(text)
     if not m:
         return ""
-    clock = alarms.parse_clock(m[0].lower())
+    clock = alarms.parse_clock(re.sub(r"\s*:\s*", ":", m[0]))
     return f"{clock[0]:02d}:{clock[1]:02d}" if clock else ""
 
 
-CLOCK_PHRASE = re.compile(r"\b(?:jam|pukul)\s+(?:setengah\s+)?[\w.:]+(?:\s+(?:lewat|lebih|kurang)\s+(?:seperempat|\w+)"
-                          r"(?:\s+menit)?)?(?:\s+(?:pagi|siang|sore|petang|malam|subuh))?", re.IGNORECASE)
+# Keep the whole phrase together for both alarms.parse_clock and title removal.
+CLOCK_PHRASE = re.compile(
+    rf"\b(?:jam|pukul)\s+(?:setengah\s+)?(?P<hour>\d+|{NUMBER_WORDS_PATTERN})\b"
+    r"(?:\s*[.:]\s*(?P<minute>\d+)\b)?"
+    rf"(?:\s+(?:lewat|lebih|kurang)\s+(?:seperempat|\d+|{NUMBER_WORDS_PATTERN})\b(?:\s+menit)?)?"
+    r"(?:\s+(?:pagi|siang|sore|petang|malam|subuh|dini hari)\b)?", re.IGNORECASE)
+_BARE_CLOCK = re.compile(r"\b\d{1,2}(?:\s*:\s*|\.)\d{2}\b(?:\s+(?:pagi|siang|sore|petang|malam|subuh)\b)?", re.I)
+_CLOCK_FIELD = re.compile(r"(?:[01]?\d|2[0-3])[.:][0-5]\d")
+_TIME_ERROR = "Jamnya belum benar. Gunakan jam 00:00 sampai 23:59."
+
+
+def _invalid_clock(text: str, date_words: str = "") -> bool:
+    """An explicit time isn't an all-day event, even if parsing failed."""
+    match = CLOCK_PHRASE.search(text)
+    if match:
+        # parse_clock can accept just the hour prefix of a malformed number.
+        hour, minute = match["hour"], match["minute"]
+        if hour.isdigit() and (len(hour) > 2 or int(hour) > 23):
+            return True
+        if minute and (len(minute) != 2 or int(minute) > 59):
+            return True
+        return not parse_time(match[0])
+    check = text.replace(date_words, " ", 1) if date_words and "." in date_words else text
+    bare = re.search(r"(?<!\d[.:])\b\d+\s*:\s*\d+(?:\s*:\s*\d+)?\b", check)
+    if bare and not _CLOCK_FIELD.fullmatch(re.sub(r"\s", "", bare[0])):
+        return True
+    # Dotted HH.MM that is neither a valid clock nor a valid DD.MM date (e.g. "08.75", "24.00").
+    for dot in re.finditer(r"(?<!\d[.:])\b(\d{1,2})\.(\d{2})\b(?![.:]\d)", check):
+        if _CLOCK_FIELD.fullmatch(dot[0]):
+            continue
+        first, second = int(dot[1]), int(dot[2])
+        if not (1 <= first <= 31 and 1 <= second <= 12):
+            return True
+    return False
 
 
 def _occurrence(event: dict, today: datetime.date | None = None) -> datetime.date | None:
@@ -294,6 +339,11 @@ def _title(event: dict) -> str:
 
 def _steps(event: dict, date: datetime.date) -> list[tuple[str, datetime.datetime, str, bool]]:
     """(key, when, sentence, ring) for every reminder of this occurrence."""
+    # Older versions accepted impossible clock values. Keep the event editable,
+    # but don't let it abort reminders for every other event and weekly class.
+    clock = event.get("time")
+    if clock and (not isinstance(clock, str) or not _CLOCK_FIELD.fullmatch(clock)):
+        return []
     title, steps = event["title"], []
     days_before = event.get("remind_days", 1)
     if days_before:
@@ -304,8 +354,8 @@ def _steps(event: dict, date: datetime.date) -> list[tuple[str, datetime.datetim
                       f"{lead} {title}, {T}, {date_text(date)}{' jam ' + event['time'].replace(':', '.') if event.get('time') else ''}.",
                       False))
     morning = datetime.datetime.combine(date, datetime.time(*MORNING_OF))
-    if event.get("time"):
-        hh, mm = map(int, event["time"].split(":"))
+    if clock:
+        hh, mm = map(int, clock.replace(".", ":").split(":"))
         start = datetime.datetime.combine(date, datetime.time(hh, mm))
         if start - datetime.timedelta(minutes=HOUR_BEFORE) > morning:
             steps.append(("morning", morning, f"Hari ini ada {title}, {T}, jam {event['time'].replace(':', '.')}.", False))
@@ -471,9 +521,9 @@ def update_event(event_id: str, title: str, date: str, time: str = "", yearly: b
         day = datetime.date.fromisoformat(str(date).strip())
     except ValueError:
         return False, "Tanggalnya belum benar."
-    m = re.fullmatch(r"(\d{1,2})[.:](\d{2})", str(time or "").strip())
-    if time and not m:
-        return False, "Jamnya belum benar."
+    at = str(time or "").strip()
+    if at and not _CLOCK_FIELD.fullmatch(at):
+        return False, _TIME_ERROR
     yearly = bool(yearly) or bool(YEARLY_RE.search(title))
     if not yearly and day < _today():
         return False, f"Tanggal {date_text(day)} sudah lewat."
@@ -481,7 +531,7 @@ def update_event(event_id: str, title: str, date: str, time: str = "", yearly: b
         event = next((e for e in _events if e["id"] == event_id), None)
         if not event:
             return False, "Acara itu sudah tidak ada."
-        event.update(title=title, date=day.isoformat(), time=f"{int(m[1]):02d}:{m[2]}" if m else "", yearly=yearly,
+        event.update(title=title, date=day.isoformat(), time=parse_time(at) if at else "", yearly=yearly,
                      remind_days=max(0, int(remind_days_before)))
     _save()
     _sync_google()
@@ -494,7 +544,7 @@ def _event_parts(text: str) -> dict:
     t = re.sub(r"\b(jam|pukul)(?:\s+(?:jam|pukul))+\b", r"\1", re.sub(r"\s+", " ", text.strip(" .!?")), flags=re.I)
     low = t.lower()
     date, date_words = parse_date(low)
-    hhmm = parse_time(low)
+    hhmm = parse_time(low, date_words)
     if date:
         hhmm = _ahead_clock(hhmm, date, date_words, low)
         date = _still_ahead(date, hhmm, date_words)
@@ -544,6 +594,9 @@ def _finish_or_ask() -> str:
 def add_from_sentence(text: str) -> str:
     """The sentence is about adding an event: saved when it says what and when, otherwise Digidaw asks for the rest."""
     _draft.clear()
+    _, date_words = parse_date(text.lower())
+    if _invalid_clock(text, date_words):
+        return _TIME_ERROR
     _draft.update(_event_parts(text), at=time_module.time())
     return _finish_or_ask()
 
@@ -560,6 +613,9 @@ def _continue_draft(t: str, low: str) -> str | None:
     if OTHER_COMMAND.match(low) and not parts["date"]:
         _draft.clear()
         return None
+    _, date_words = parse_date(low)
+    if _invalid_clock(t, date_words):
+        return _TIME_ERROR
     new = {k: v for k, v in parts.items() if v and not _draft.get(k)}
     if not new or (re.search(r"\b(?:apa|apakah|kenapa|siapa|bagaimana|gimana)\b", low) and not parts["date"]):
         _draft.clear()
@@ -622,10 +678,10 @@ def add_event(title: str = "", date: str = "", time: str = "", yearly: bool = Fa
         day, _ = parse_date(date)
     if not day:
         return f"Tanggal '{date}' tidak saya pahami, {T}. Coba sebutkan seperti '20 Oktober'."
-    hhmm = ""
-    if time:
-        m = re.match(r"^\s*(\d{1,2})[.:](\d{2})\s*$", time)
-        hhmm = f"{int(m[1]):02d}:{m[2]}" if m else parse_time(time)
+    at = str(time or "").strip()
+    hhmm = parse_time(at) if at else ""
+    if at and (not hhmm or _invalid_clock(at) or not (CLOCK_PHRASE.fullmatch(at) or _BARE_CLOCK.fullmatch(at))):
+        return _TIME_ERROR
     if not title or title.lower() in GENERIC_TITLES:     # "tambahkan agenda" became an event named "agenda"
         _draft.clear()
         _draft.update(title="", date=day, time=hhmm, at=time_module.time())
@@ -873,7 +929,9 @@ def _title_from(text: str, *used: str) -> str:
         if part:
             t = re.sub(re.escape(part), " ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?:seminggu|sehari|dua hari|tiga hari|\d+ hari|\d+ minggu) sebelum(?:nya)?\b", " ", t, flags=re.I)
-    t = CLOCK_PHRASE.sub(" ", t)
+    t, clocks = CLOCK_PHRASE.subn(" ", t)
+    if not clocks:
+        t = _BARE_CLOCK.sub(" ", t, count=1)
     t = re.sub(r"\b(?:pagi|siang|sore|malam)\b", " ", t, flags=re.I)
     t = _TITLE_FILLER.sub(" ", t)
     t = re.sub(r"\b(?:tanggal|tgl)\b", " ", t, flags=re.I)
@@ -1023,7 +1081,7 @@ def handle(text: str) -> str | None:
         # Guard against STT mishearing "cek ada agenda besok" -> "pegada agenda besok" (29 Nov 01:13):
         # only treat as adding an event when there is an explicit add verb, a clock time, or the event title comes AFTER "agenda/jadwal <date>".
         after_agenda_date = bool(cand_date_words and re.search(rf"\b(?:agenda|jadwal|acara)\s+{re.escape(cand_date_words)}\s+\S{{3,}}", low))
-        looks_like_real_add = bool(ADD_TRIGGER.search(low) or parse_time(low) or after_agenda_date)
+        looks_like_real_add = bool(ADD_TRIGGER.search(low) or parse_time(low, cand_date_words) or after_agenda_date)
         if is_explicit_list or not looks_like_real_add or len(cand_title_clean) < 3 or cand_title_clean.lower() in GENERIC_TITLES:
             if re.search(r"\bhari ini\b|\bsekarang\b", low):
                 return list_events(0)
@@ -1056,7 +1114,9 @@ def handle(text: str) -> str | None:
     # "ingatkan / catat ..." or a statement about an event on a day ("besok saya ada meeting jam 2")
     if not ADD_TRIGGER.search(low) and not (EVENT_WORD.search(low) and not asking):
         return None
-    hhmm = _ahead_clock(parse_time(low), date, date_words, low)
+    if _invalid_clock(low, date_words):
+        return _TIME_ERROR
+    hhmm = _ahead_clock(parse_time(low, date_words), date, date_words, low)
     date = _still_ahead(date, hhmm, date_words)
     # "ingatkan saya besok jam 7 telepon ibu" (a clock reminder without an explicit date) stays with alarms.py
     if hhmm and not EXPLICIT_DATE.search(low) and not EVENT_WORD.search(low):

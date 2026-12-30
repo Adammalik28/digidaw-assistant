@@ -25,7 +25,7 @@ SAID_ARGS = {"mode", "level", "percent", "color", "scene", "time_hhmm", "date", 
 MIN_SIMILARITY = 0.32             # (character trigrams) below this a sentence isn't really like the new one
 NEVER = {"reply_message", "type_text", "set_clipboard", "write_note", "append_to_last_note", "remember", "run_command", "run_as_root",
          "web_search", "google_search", "say", "ai_status",
-         "summarize_current_page", "analyze_screen", "debug_screen", "explain_last_error",
+         "summarize_current_page", "analyze_screen", "debug_screen", "explain_last_error", "point_and_speak",
          "analisis_dokumen", "do_on_screen", "research_web"}   # private or screen/page-specific content that must never be replayed stale
 
 _lock = threading.Lock()

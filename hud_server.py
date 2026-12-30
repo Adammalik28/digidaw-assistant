@@ -45,6 +45,8 @@ GESTURE_MENU_FILE = HUD_FILE.parent / "gesture.html"
 GESTURE_MENU_TITLE = "Menu Perintah Gestur Digidaw"
 GESTURE_PIP_FILE = HUD_FILE.parent / "gesture_pip.html"
 GESTURE_PIP_TITLE = "DIGIDAW Gestur"
+GRAPH_FILE = HUD_FILE.parent / "graph.html"
+GRAPH_TITLE = "Jaringan Otak Digidaw"
 HUD_PROFILE_DIR = Path(config.STATE_DIR) / "data" / "hud_browser"
 HUD_PROFILE_NAME = "Digidaw"
 ALLOWED_HOSTS = {f"127.0.0.1:{config.HUD_PORT}", f"localhost:{config.HUD_PORT}"}
@@ -354,7 +356,7 @@ def waybar_snapshot() -> dict:
             g = gm.status()
             gesture_on = True
             pose_key = str(g.get("pose") or "ready")
-            pose_lbl = gm.POSE_LABELS_ID.get(pose_key, pose_key.upper())
+            pose_lbl = g.get("yield_label") or gm.POSE_LABELS_ID.get(pose_key, pose_key.upper())
             pose_col = (
                 "#34d399" if pose_key in ("pinch", "click", "double_click", "drag", "right_click", "middle_click")
                 else "#fbbf24" if pose_key in ("scroll", "volume")
@@ -485,6 +487,12 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/gesture-pip":
             page = GESTURE_PIP_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if parsed.path == "/graph":
+            page = GRAPH_FILE.read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if parsed.path == "/obsidian-tasks":
+            page = (HUD_FILE.parent / "obsidian_tasks.html").read_text(encoding="utf-8").replace("__DIGIDAW_TOKEN__", TOKEN)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if not self._token_ok(query):
             return self._json(401, {"error": "unauthorized"})
         if parsed.path == "/api/events":
@@ -531,6 +539,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/memory":
             import agent_monitor
             import memory
+            import obsidian_notes
             facts = memory.all_facts()
             projects = agent_monitor._discover_projects()[:12]
             return self._json(200, {
@@ -539,7 +548,16 @@ class _Handler(BaseHTTPRequestHandler):
                 "project_dir": str(config.PROJECT_DIR or ""),
                 "projects_root": str(config.PROJECTS_ROOT or ""),
                 "priority_contacts": list(getattr(config, "PRIORITY_CONTACTS", []) or []),
+                "obsidian": obsidian_notes.obsidian_status(),
             })
+        if parsed.path == "/api/obsidian/tasks":
+            import obsidian_notes
+            return self._json(200, obsidian_notes.task_board())
+        if parsed.path == "/api/obsidian/graph":
+            import obsidian_notes
+            inc_tags = query.get("tags", ["1"])[0] != "0"
+            inc_mem = query.get("memories", ["0"])[0] == "1"
+            return self._json(200, obsidian_notes.build_graph(include_tags=inc_tags, include_memories=inc_mem))
         if parsed.path == "/api/alarm-sounds":
             import alarm_sounds
             return self._json(200, {"sounds": alarm_sounds.listing(), "current": config.ALARM_SOUND,
@@ -588,7 +606,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._upload_alarm_sound(length)
         if path == "/api/setup/gcal-upload":
             return self._upload_gcal_client(length)
-        if length > 20_000:
+        max_len = 220_000 if path == "/api/obsidian" else 20_000
+        if length > max_len:
             return self._json(413, {"error": "too large"})
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
@@ -731,6 +750,11 @@ class _Handler(BaseHTTPRequestHandler):
                     pc_control.open_terminal_in(target)
                     return self._json(200, {"ok": True})
                 return self._json(400, {"ok": False, "error": "folder tidak diizinkan"})
+            elif action == "open_obsidian_tasks":
+                return self._json(200, {"ok": _show_task_board()})
+            elif action == "open_knowledge_graph":
+                ok = open_graph_window()
+                return self._json(200, {"ok": ok})
             elif action == "self_health:antigravity":
                 import self_health
                 msg = self_health.diagnose_digidaw_with_antigravity()
@@ -771,6 +795,123 @@ class _Handler(BaseHTTPRequestHandler):
                 settings.save({"PROJECT_DIR": pdir})
                 return self._json(200, {"ok": True, "project_dir": pdir})
             return self._json(400, {"ok": False, "error": "Operasi memori tidak dikenal."})
+        if path == "/api/obsidian":
+            import obsidian_notes
+            op = str(data.get("op") or "").strip()
+            rel = str(data.get("rel") or "")
+            revision = str(data.get("revision") or "")
+            if (op in {"toggle_task", "set_due", "save_body"} or (op == "add_task" and rel)) and not revision:
+                return self._json(400, {"ok": False, "error": "Versi catatan belum tersedia. Muat ulang halaman."})
+            if op == "set_due" and "due" not in data:
+                return self._json(400, {"ok": False, "error": "Pilih tanggal atau hapus tenggat."})
+            if op in ("add_task", "set_due") and not isinstance(data.get("due", ""), str):
+                return self._json(400, {"ok": False, "error": "Tenggat tidak valid."})
+            if op == "read_body":
+                return self._json(200, obsidian_notes.note_for_edit(rel))
+            if op == "add":
+                cat = str(data.get("category") or "skill").strip()[:24]
+                topic = str(data.get("topic") or "").strip()[:80]
+                content = str(data.get("content") or "").strip()[:1500]
+                if not content:
+                    return self._json(400, {"ok": False, "error": "Isi catatan Obsidian tidak boleh kosong."})
+                msg = obsidian_notes.obsidian_add_note(topic=topic, content=content, category=cat)
+                return self._json(200, {"ok": True, "message": msg, "obsidian": obsidian_notes.obsidian_status()})
+            if op == "daily":
+                content = str(data.get("content") or "").strip()[:1500]
+                if not content:
+                    return self._json(400, {"ok": False, "error": "Isi log harian tidak boleh kosong."})
+                msg = obsidian_notes.obsidian_daily_log(content)
+                return self._json(200, {"ok": True, "message": msg, "obsidian": obsidian_notes.obsidian_status()})
+            if op == "open":
+                q = str(data.get("query") or "").strip()
+                msg = obsidian_notes.obsidian_open_note(q)
+                return self._json(200, {"ok": msg.startswith("Membuka"), "message": msg})
+            if op == "open_all":
+                msg = obsidian_notes.obsidian_open_all_notes()
+                return self._json(200, {"ok": "gagal" not in msg.lower() and "belum ditemukan" not in msg.lower(), "message": msg, "obsidian": obsidian_notes.obsidian_status()})
+            if op == "sync_brain":
+                msg = obsidian_notes.obsidian_sync_brain()
+                return self._json(200, {"ok": "gagal" not in msg.lower() and "belum ditemukan" not in msg.lower(), "message": msg, "obsidian": obsidian_notes.obsidian_status()})
+            if op == "open_brain":
+                msg = obsidian_notes.obsidian_open_brain()
+                return self._json(200, {"ok": msg.startswith("Membuka"), "message": msg, "obsidian": obsidian_notes.obsidian_status()})
+            if op == "open_canvas":
+                msg = obsidian_notes.obsidian_open_canvas()
+                return self._json(200, {"ok": msg.startswith("Membuka"), "message": msg})
+            if op == "open_instructions":
+                msg = obsidian_notes.obsidian_open_instructions()
+                return self._json(200, {"ok": msg.startswith("Membuka"), "message": msg})
+            if op == "reload_instructions":
+                msg = obsidian_notes.obsidian_reload_instructions()
+                return self._json(200, {"ok": "dimuat ulang" in msg.lower(), "message": msg})
+            if op == "run_playbook":
+                name = str(data.get("name") or "").strip()[:80]
+                msg = obsidian_notes.obsidian_run_playbook(name)
+                return self._json(200, {"ok": "tidak ditemukan" not in msg.lower() and "tidak diizinkan" not in msg.lower(), "message": msg})
+            if op == "weekly_review":
+                msg = obsidian_notes.obsidian_weekly_review()
+                return self._json(200, {"ok": "sudah dibuat" in msg.lower(), "message": msg})
+            if op == "link":
+                src = str(data.get("source") or "").strip()[:100]
+                dst = str(data.get("target") or "").strip()[:100]
+                msg = obsidian_notes.obsidian_link_notes(src, dst)
+                ok = "tidak ditemukan" not in msg.lower() and "sebutkan" not in msg.lower() and "sama" not in msg.lower()
+                return self._json(200, {"ok": ok, "message": msg})
+            if op == "update_skill":
+                sk = str(data.get("skill") or "").strip()[:80]
+                lv = str(data.get("level") or "").strip()[:24]
+                st_v = str(data.get("status") or "").strip()[:24]
+                msg = obsidian_notes.obsidian_update_skill(sk, level=lv, status=st_v)
+                return self._json(200, {"ok": "tidak ditemukan" not in msg.lower(), "message": msg})
+            if op == "add_task":
+                task = str(data.get("task") or "").strip()
+                topic = str(data.get("topic") or "").strip()[:80]
+                cat = str(data.get("category") or "skill").strip()[:24]
+                result = obsidian_notes.add_task(task, topic, cat, data.get("due", ""), rel=rel, revision=revision or None)
+                return self._json(200, result)
+            if op in ("toggle_task", "set_due"):
+                line_idx = data.get("line")
+                if type(line_idx) is not int or line_idx < 0:
+                    return self._json(400, {"ok": False, "error": "Nomor baris tidak valid."})
+                due = data["due"] if op == "set_due" else None
+                return self._json(200, obsidian_notes.toggle_task_in_note(rel, line_idx, revision=revision, due=due))
+            if op == "save_body":
+                if not isinstance(data.get("body"), str):
+                    return self._json(400, {"ok": False, "error": "Isi catatan tidak valid."})
+                res = obsidian_notes.edit_note_body(rel, data["body"], revision=revision)
+                return self._json(200 if res.get("ok") else 400, res)
+            if op == "quiz":
+                topic = str(data.get("topic") or "").strip()[:80]
+                msg = obsidian_notes.obsidian_quiz(topic)
+                return self._json(200, {"ok": True, "message": msg})
+            if op == "insights":
+                msg = obsidian_notes.obsidian_vault_insights()
+                return self._json(200, {"ok": True, "message": msg})
+            if op == "save_analysis":
+                topic = str(data.get("topic") or "").strip()[:80]
+                cat = str(data.get("category") or "inbox").strip()[:24]
+                msg = obsidian_notes.obsidian_save_last_analysis(topic=topic, category=cat)
+                return self._json(200, {"ok": "belum ada" not in msg.lower(), "message": msg})
+            if op == "save_dev_log":
+                proj = str(data.get("project") or "").strip()[:80]
+                msg = obsidian_notes.obsidian_save_dev_log(project=proj)
+                return self._json(200, {"ok": "tidak ditemukan" not in msg.lower(), "message": msg})
+            if op == "daily_recap":
+                msg = obsidian_notes.obsidian_daily_recap()
+                return self._json(200, {"ok": True, "message": msg})
+            if op == "sync":
+                import local_rag
+                res = local_rag.sync_memories_and_notes(use_embed=False)
+                st = local_rag.index_stats()
+                return self._json(200, {
+                    "ok": True,
+                    "message": f"Indeks Obsidian tersinkron ({st.get('obsidian', 0)} catatan, {res.get('sources_updated', 0)} diperbarui).",
+                    "obsidian": obsidian_notes.obsidian_status(),
+                })
+            if op == "init":
+                res = obsidian_notes.ensure_vault_structure()
+                return self._json(200, {**res, "obsidian": obsidian_notes.obsidian_status()})
+            return self._json(400, {"ok": False, "error": "Operasi Obsidian tidak dikenal."})
         if path == "/api/keyboard-light":
             import keyboard_light
             return self._json(200, keyboard_light.apply_config(data))
@@ -1679,6 +1820,114 @@ def close_gesture_pip() -> bool:
     return bool(window)
 
 
+def _task_board_window():
+    import window_manager
+    return next((w for w in window_manager._windows() if w["title"].startswith("Papan Tugas Obsidian · Digidaw")
+                 or _has_app_class(w, "obsidian-tasks")), None)
+
+
+def _show_task_board() -> bool:
+    import linux_desktop as ld
+    import media
+    workspace = _current_workspace()
+    if existing := _task_board_window():
+        _bring_existing_panel(existing, workspace, _task_board_window, max_w=1160, max_h=830, ratio=.92,
+                              floating=True, thread_name="obsidian-tasks")
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = url() + "obsidian-tasks"
+    if exe := media.browser_exe():
+        _launch_panel(exe, page, *ld.floating_size(1160, 830, .92), target_ws=workspace)
+        threading.Thread(target=_float_panel, args=(_task_board_window,), daemon=True, name="obsidian-tasks",
+                         kwargs=dict(max_w=1160, max_h=830, ratio=.92, target_ws=workspace)).start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def open_obsidian_tasks() -> str:
+    """Open the local Obsidian task board ('buka papan tugas obsidian')."""
+    return "Membuka papan tugas Obsidian." if _show_task_board() else "Aktifkan HUD untuk membuka papan tugas Obsidian."
+
+
+def close_obsidian_tasks() -> str:
+    """Close the Obsidian task board."""
+    import linux_desktop as ld
+    if window := _task_board_window():
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+        return "Papan tugas Obsidian ditutup."
+    return "Papan tugas Obsidian tidak sedang terbuka."
+
+
+def _graph_window():
+    import window_manager
+    return next(
+        (w for w in window_manager._windows()
+         if w["title"].startswith(GRAPH_TITLE)
+         or "jaringan otak digidaw" in w["title"].lower()
+         or _has_app_class(w, "graph")),
+        None,
+    )
+
+
+def _float_graph(target_ws: str = ""):
+    _float_panel(_graph_window, max_w=1380, max_h=880, ratio=0.92, target_ws=target_ws)
+
+
+def open_graph_window() -> bool:
+    """Open the interactive Neural Knowledge Graph floating window on the current workspace."""
+    import linux_desktop as ld
+    import media
+    target_ws = _current_workspace()
+    existing = _graph_window()
+    if existing:
+        _bring_existing_panel(existing, target_ws, _graph_window, max_w=1380, max_h=880, ratio=0.92,
+                              floating=True, thread_name="graph-window")
+        return True
+    if not _server and not running_elsewhere():
+        return False
+    page = f"{url()}graph"
+    exe = media.browser_exe()
+    if exe:
+        w, h = ld.floating_size(1380, 880, 0.92)
+        _launch_panel(exe, page, w, h, target_ws=target_ws, floating=True)
+        threading.Thread(target=_float_graph, args=(target_ws,), daemon=True, name="graph-window").start()
+    else:
+        oscompat.open_url(page)
+    return True
+
+
+def close_graph_window() -> bool:
+    import linux_desktop as ld
+    window = _graph_window()
+    if window:
+        ld.dispatch("closewindow", f"address:{window['hwnd']}")
+    return bool(window)
+
+
+def open_knowledge_graph() -> str:
+    """Open the interactive neural network / Obsidian-style node graph of notes, skills, projects, and memories
+    ('buka jaringan otak', 'buka graph catatan', 'buka graph obsidian', 'tampilkan node catatan')."""
+    import persona
+    T = config.USER_TITLE
+    if not _server and not running_elsewhere():
+        return persona._pronouns(f"HUD sedang nonaktif, {T}, jadi jaringan otak catatan belum bisa dibuka.")
+    existed = _graph_window() is not None
+    open_graph_window()
+    return persona._pronouns(f"{'Menampilkan' if existed else 'Membuka'} jaringan otak catatan, {T}.")
+
+
+def close_knowledge_graph() -> str:
+    """Close the floating Neural Knowledge Graph window ('tutup jaringan otak', 'tutup graph catatan')."""
+    import persona
+    T = config.USER_TITLE
+    closed = close_graph_window()
+    return persona._pronouns(
+        f"Jaringan otak catatan ditutup, {T}." if closed else f"Jaringan otak catatan sedang tidak terbuka, {T}."
+    )
+
+
 def show_hud() -> str:
     """Open / show the DIGIDAW holographic HUD dashboard window ('buka HUD', 'tampilkan Digidaw')."""
     if not _server:
@@ -1725,6 +1974,8 @@ AI_TOOLS = [
     show_hud, hide_hud, open_notes, open_commands,
     open_keyboard_settings, close_keyboard_settings,
     open_gesture_settings, close_gesture_settings,
+    open_knowledge_graph, close_knowledge_graph,
+    open_obsidian_tasks, close_obsidian_tasks,
 ]
 
 

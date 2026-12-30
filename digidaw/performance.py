@@ -12,6 +12,7 @@ import metrics
 
 _lock = threading.Lock()
 _samples = {}
+_sample_times = {}
 _usage = Counter()
 _commands = deque(maxlen=50)
 _failures = {}
@@ -67,6 +68,7 @@ def observe(stage, elapsed):
         return
     with _lock:
         _samples.setdefault(stage, deque(maxlen=120)).append(elapsed)
+        _sample_times.setdefault(stage, deque(maxlen=5)).append(time.monotonic())
     metrics.timing(stage, elapsed)
 
 
@@ -163,7 +165,10 @@ def snapshot():
 
 
 def slow_link(stage, limit):
-    """Adapt only to a sustained slowdown, never one delayed packet."""
+    """Use five recent samples. A bypassed provider gets another chance after a minute."""
     with _lock:
         recent = list(_samples.get(stage, ()))[-5:]
-    return config.ADAPTIVE_LATENCY and len(recent) == 5 and sum(t > limit for t in recent) >= 4
+        times = _sample_times.get(stage)
+        now = time.monotonic()
+        fresh = times and now - times[0] < 300 and now - times[-1] < 60
+    return bool(config.ADAPTIVE_LATENCY and fresh and len(recent) == 5 and sum(t > limit for t in recent) >= 4)

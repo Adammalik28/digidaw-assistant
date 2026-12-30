@@ -1596,6 +1596,8 @@ def test_dec20_storage_cleanup_full_arch():
     """Verify 'bersihkan penyimpanan' voice routes, read-only audit, safe allow-list/symlink guards,
     AUR + app cache + temp + Trash cleanup, and single-pkexec Pacman/journal cleanup flow."""
     from unittest.mock import patch
+    import datetime
+    import json
     import brain
     import config
     import safety
@@ -1763,6 +1765,8 @@ def test_dec20_silent_execution_mode():
     - HUD/settings integration updates events.state['silent_mode'] cleanly
     """
     from unittest.mock import patch
+    import datetime
+    import json
     import brain
     import config
     import core
@@ -2115,6 +2119,422 @@ def test_dec22_all_stability_and_features():
     assert brain._route("buka proyek terakhir") == ("open_last_coding_project", {})
 
 
+def test_dec30_obsidian_second_brain_integration():
+    """Verify Obsidian Second Brain & Skill Notes integration:
+    - Vault auto-structure, YAML frontmatter, smart fuzzy matching, section appending, & traversal safety
+    - Daily note logging, listing, reading, URI opening
+    - Automatic offline SQLite FTS5 RAG sync (`kind='obsidian'`) without colliding with `notes` count
+    - Natural Indonesian voice routing + original capitalization/punctuation preservation
+    - HUD Control Panel /api/obsidian endpoint & UI presence + Gemini tool schema usability
+    """
+    from unittest.mock import patch
+    import datetime
+    import json
+    import brain
+    import config
+    import local_llm
+    import local_rag
+    import obsidian_notes
+
+    # 1. All AI_TOOLS are valid Gemini tool schemas
+    for fn in obsidian_notes.AI_TOOLS:
+        assert brain._usable(fn), f"Gemini cannot parse tool schema: {fn.__name__}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        vault = root / "Obsidian Vault"
+        db_file = root / "rag.db"
+        notes_dir = root / "digidaw_notes"
+        notes_dir.mkdir()
+        (notes_dir / "biasa.md").write_text("Catatan biasa Digidaw.", encoding="utf-8")
+
+        import system_control as sc
+        with replaced(config, OBSIDIAN_VAULT=str(vault)), \
+             replaced(local_rag, INDEX_DB=db_file), \
+             replaced(sc, _notes_dir=lambda: notes_dir), \
+             replaced(local_llm, available=lambda: False):
+
+            # 2. Structure creation & traversal / .obsidian write blocking
+            res_init = obsidian_notes.ensure_vault_structure()
+            assert res_init["ok"] and (vault / "02-Skills").is_dir() and (vault / "05-Playbooks").is_dir()
+            assert obsidian_notes._safe_vault_file(vault, "../escape.md") is None
+            assert obsidian_notes._safe_vault_file(vault, ".obsidian/app.json") is None
+            assert obsidian_notes._safe_vault_file(vault, "02-Skills/Python.md") is not None
+
+            # 3. Create new skill note, then append via fuzzy match
+            r1 = obsidian_notes.obsidian_add_note("Linux & Hyprland", "Gunakan hyprctl notify untuk OSD ringan.", "skill")
+            assert "dibuat di" in r1 and "Linux & Hyprland" in r1, r1
+            r2 = obsidian_notes.obsidian_add_note("hyprland", "Pakai wpctl status untuk cek PipeWire.", "skill")
+            assert "ditambahkan ke" in r2 and "Linux & Hyprland" in r2, r2
+            skill_file = vault / "02-Skills" / "Linux & Hyprland.md"
+            body = skill_file.read_text(encoding="utf-8")
+            assert "type: skill" in body and "hyprctl notify" in body and "PipeWire" in body, body
+
+            # 4. Daily log & inbox quick capture
+            rd = obsidian_notes.obsidian_daily_log("Berhasil integrasi Obsidian ke Digidaw.")
+            assert "Daily Note Obsidian" in rd, rd
+            ri = obsidian_notes.obsidian_add_note("", "Ide plugin grafik skill otomatis.", "inbox")
+            assert "Quick Capture" in ri, ri
+
+            # 5. List & read notes
+            rl = obsidian_notes.obsidian_list_notes("skill")
+            assert "Linux & Hyprland" in rl, rl
+            rr = obsidian_notes.obsidian_read_note("hyprland")
+            assert "PipeWire" in rr and "hyprctl" in rr, rr
+
+            # 6. Offline RAG indexes Obsidian separately (`kind='obsidian'`) and answers offline
+            st = local_rag.index_stats()
+            assert st["obsidian"] >= 3 and st["notes"] == 1, st
+            ans = obsidian_notes.obsidian_search("PipeWire")
+            assert "Linux & Hyprland" in ans and "PipeWire" in ans, ans
+
+            # 7. Open URI safely
+            opened_urls = []
+            with patch("oscompat.open_url", side_effect=lambda u: opened_urls.append(u)):
+                ro = obsidian_notes.obsidian_open_note("hyprland")
+                assert "Membuka 'Linux & Hyprland'" in ro, ro
+            assert opened_urls and opened_urls[0].startswith("obsidian://open?")
+            assert "02-Skills%2FLinux%20%26%20Hyprland" in opened_urls[0], opened_urls[0]
+
+            # 7b. Open ALL Digidaw notes + vault overview in Obsidian without duplicating RAG sources
+            opened_all = []
+            with patch("oscompat.open_url", side_effect=lambda u: opened_all.append(u)):
+                ra = obsidian_notes.obsidian_open_all_notes()
+                assert "1 catatan Digidaw" in ra and "Semua Catatan Digidaw" in ra, ra
+            assert opened_all and "Semua%20Catatan%20Digidaw" in opened_all[0], opened_all
+            idx_file = vault / "Semua Catatan Digidaw.md"
+            assert idx_file.is_file()
+            idx_txt = idx_file.read_text(encoding="utf-8")
+            assert "Catatan biasa Digidaw." in idx_txt and "Linux & Hyprland" in idx_txt, idx_txt
+            assert (vault / "06-Digidaw-Notes" / "Biasa.md").is_file()
+            local_rag.sync_memories_and_notes(use_embed=False)
+            st_after = local_rag.index_stats()
+            assert st_after["obsidian"] == st["obsidian"] and st_after["notes"] == 1, (st, st_after)
+
+            # 7c. Neural Knowledge Graph builder (wikilinks, tag bridges, synced Digidaw notes, memories)
+            (vault / "Home.md").write_text("---\ntype: dashboard\ntags:\n  - home\n---\n# Home\n- [[Linux & Hyprland]]\n", encoding="utf-8")
+            (vault / "04-Proyek" / "Digidaw.md").write_text("---\ntype: proyek\ntags:\n  - skill\n  - proyek\n---\n# Digidaw\nPakai [[Linux & Hyprland]].\n", encoding="utf-8")
+            g = obsidian_notes.build_graph(include_tags=True, include_memories=False)
+            assert g["available"] and len(g["nodes"]) >= 4 and len(g["edges"]) >= 2, g["stats"]
+            edge_pairs = {(e["source"], e["target"]) for e in g["edges"]} | {(e["target"], e["source"]) for e in g["edges"]}
+            assert ("04-Proyek/Digidaw", "02-Skills/Linux & Hyprland") in edge_pairs, edge_pairs
+            assert any(n["id"] == "tag:skill" for n in g["nodes"]), g["nodes"]
+            assert any(n["category"] == "digidaw" for n in g["nodes"]), g["nodes"]
+
+            # 8. Voice routes (including verbatim punctuation preservation + no collision with daftar proyek)
+            assert brain._route("buka jaringan otak") == ("open_knowledge_graph", {})
+            assert brain._route("buka jaringan saraf otak") == ("open_knowledge_graph", {})
+            assert brain._route("buka graph catatan") == ("open_knowledge_graph", {})
+            assert brain._route("tampilkan node catatan") == ("open_knowledge_graph", {})
+            assert brain._route("buka graph obsidian") == ("open_knowledge_graph", {})
+            assert brain._route("tutup jaringan otak") == ("close_knowledge_graph", {})
+            assert brain._route("buka semua isi catatan digidaw di obsidian") == ("obsidian_open_all_notes", {})
+            assert brain._route("buka semua catatan di obsidian") == ("obsidian_open_all_notes", {})
+            assert brain._route("buka catatan digidaw di obsidian") == ("obsidian_open_all_notes", {})
+            assert brain._route("sinkronkan catatan digidaw ke obsidian") == ("obsidian_open_all_notes", {})
+            rt1 = brain._route("catat skill Python: pakai asyncio.wait_for()")
+            assert rt1 == ("obsidian_add_note", {"topic": "Python", "content": "pakai asyncio.wait_for()", "category": "skill"}), rt1
+            rt2 = brain._route("catat skill linux hyprland tentang hyprctl notify")
+            assert rt2[0] == "obsidian_add_note" and rt2[1]["category"] == "skill" and "hyprctl notify" in rt2[1]["content"], rt2
+            rt3 = brain._route("catat harian Selesai rapikan Vault Obsidian!")
+            assert rt3 == ("obsidian_daily_log", {"content": "Selesai rapikan Vault Obsidian!"}), rt3
+            rt4 = brain._route("catat ke obsidian ide fitur dashboard baru")
+            assert rt4 == ("obsidian_add_note", {"topic": "", "content": "ide fitur dashboard baru", "category": "inbox"}), rt4
+            assert brain._route("cari di obsidian tentang PipeWire") == ("obsidian_search", {"query": "pipewire"})
+            assert brain._route("daftar catatan skill") == ("obsidian_list_notes", {"category": "skill"})
+            assert brain._route("daftar catatan obsidian") == ("obsidian_list_notes", {"category": ""})
+            assert brain._route("baca catatan skill python") == ("obsidian_read_note", {"query": "python"})
+            assert brain._route("buka catatan skill python") == ("obsidian_open_note", {"query": "python"})
+            # Must NOT collide with existing developer cockpit / generic note routes
+            assert brain._route("daftar proyek") == ("list_coding_projects", {})
+            assert brain._route("catat beli susu") == ("write_note", {"content": "beli susu", "show": False})
+
+            # 9. HUD Control Panel & Neural Graph page integration present
+            hud_html = (Path(__file__).resolve().parents[1] / "hud" / "index.html").read_text(encoding="utf-8")
+            assert "Obsidian Second Brain" in hud_html and '"/api/obsidian"' in hud_html and "open_knowledge_graph" in hud_html
+            graph_html = (Path(__file__).resolve().parents[1] / "hud" / "graph.html").read_text(encoding="utf-8")
+            assert "Jaringan Otak Digidaw" in graph_html and "/api/obsidian/graph" in graph_html and '"/api/obsidian"' in graph_html
+            srv_py = (Path(__file__).resolve().parents[1] / "hud_server.py").read_text(encoding="utf-8")
+            assert '"/api/obsidian"' in srv_py and '"/api/obsidian/graph"' in srv_py and '"/graph"' in srv_py
+
+
+def test_dec30_obsidian_second_brain_v2():
+    """Verify Obsidian Second Brain v2 upgrades:
+    - Auto-[[wikilink]] on capture (preserving inline code, URLs, and never self-linking)
+    - Bidirectional node linking (`obsidian_link_notes`)
+    - Skill level/status progression + Skills MOC table sync (`obsidian_update_skill`)
+    - Task checklists (`obsidian_add_task`, `obsidian_complete_task`, `toggle_task_in_note`)
+    - Inline Markdown editing preserving frontmatter (`edit_note_body`)
+    - Capture bridges: last analysis/research, dev git log, daily recap
+    - Offline Active-Recall Quiz (`obsidian_quiz`) & Vault Audit (`obsidian_vault_insights`)
+    - Collision-free voice routing (Bluetooth/Wi-Fi untouched)
+    """
+    from unittest.mock import patch
+    import datetime
+    import json
+    import brain
+    import config
+    import local_llm
+    import local_rag
+    import obsidian_notes
+
+    for fn in obsidian_notes.AI_TOOLS:
+        assert brain._usable(fn), f"Gemini cannot parse tool schema: {fn.__name__}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        vault = root / "Obsidian Vault"
+        db_file = root / "rag.db"
+        notes_dir = root / "digidaw_notes"
+        notes_dir.mkdir()
+        import system_control as sc
+        import rag_skills
+
+        with replaced(config, OBSIDIAN_VAULT=str(vault)), \
+             replaced(local_rag, INDEX_DB=db_file), \
+             replaced(sc, _notes_dir=lambda: notes_dir), \
+             replaced(local_llm, available=lambda: False):
+
+            obsidian_notes.ensure_vault_structure()
+            (vault / "02-Skills" / "Skills MOC.md").write_text(
+                "---\ntype: moc\n---\n\n# Skills MOC\n\n| Skill | Level | Status | Proyek Terkait |\n| --- | --- | --- | --- |\n| [[Python]] | dasar | aktif | [[Digidaw]] |\n",
+                encoding="utf-8",
+            )
+            obsidian_notes.obsidian_add_note("Python", "Konsep async dan context manager untuk efisiensi IO.", "skill")
+            obsidian_notes.obsidian_add_note("Linux & Hyprland", "Konfigurasi PipeWire dan hyprctl.", "skill")
+            obsidian_notes.obsidian_add_note("Docker", "Multi-stage build ringan.", "skill")
+
+            # 1. Auto-wikilink turns plain mentions into [[wikilink]], preserves `code` & URLs
+            obsidian_notes.obsidian_add_note(
+                "Digidaw",
+                "Pakai Python dan Hyprland dengan `python -m venv` serta https://python.org.",
+                "proyek",
+            )
+            dig_txt = (vault / "04-Proyek" / "Digidaw.md").read_text(encoding="utf-8")
+            assert "[[Python]]" in dig_txt and "[[Linux & Hyprland|Hyprland]]" in dig_txt, dig_txt
+            assert "`python -m venv`" in dig_txt and "https://python.org" in dig_txt, dig_txt
+
+            # 2. Bidirectional link between Docker and Digidaw
+            lnk = obsidian_notes.obsidian_link_notes("Docker", "Digidaw")
+            assert "dihubungkan" in lnk, lnk
+            assert "[[Digidaw]]" in (vault / "02-Skills" / "Docker.md").read_text(encoding="utf-8")
+            assert "[[Docker]]" in (vault / "04-Proyek" / "Digidaw.md").read_text(encoding="utf-8")
+
+            # 3. Skill mastery progression & Skills MOC sync
+            u1 = obsidian_notes.obsidian_update_skill("Python", level="naik")
+            assert "bertumbuh" in u1, u1
+            u2 = obsidian_notes.obsidian_update_skill("Python", level="mahir", status="fokus")
+            assert "mahir" in u2 and "fokus" in u2, u2
+            assert "| [[Python]] | mahir | fokus | [[Digidaw]] |" in (vault / "02-Skills" / "Skills MOC.md").read_text(encoding="utf-8")
+
+            # 4. Checklist task add, graph task metadata, and voice completion
+            t_add = obsidian_notes.obsidian_add_task("Pelajari FastAPI dan async streaming", "Python", "skill")
+            assert "ditambahkan" in t_add, t_add
+            g = obsidian_notes.build_graph(include_tags=False, include_memories=False)
+            py_node = next(n for n in g["nodes"] if n["title"] == "Python")
+            assert py_node["open_tasks"] == 1 and py_node["level"] == "mahir", py_node
+            t_done = obsidian_notes.obsidian_complete_task("FastAPI")
+            assert "ditandai selesai" in t_done, t_done
+            assert "- [x] Pelajari FastAPI" in (vault / "02-Skills" / "Python.md").read_text(encoding="utf-8")
+
+            # 5. Safe inline edit preserving frontmatter
+            ed = obsidian_notes.edit_note_body("02-Skills/Docker.md", "# Docker\n\nCatatan diedit langsung dari Jaringan Otak.\n")
+            assert ed["ok"]
+            dk_txt = (vault / "02-Skills" / "Docker.md").read_text(encoding="utf-8")
+            assert dk_txt.startswith("---") and "Catatan diedit langsung dari Jaringan Otak." in dk_txt, dk_txt
+            assert not obsidian_notes.edit_note_body("../escape.md", "bad")["ok"]
+
+            # 6. Capture bridges: analysis, dev log, daily recap
+            saved_last = dict(rag_skills._last)
+            try:
+                rag_skills._last.update(file="/tmp/materi.pdf", label="Ringkasan TCP", question="Beda TCP UDP", full="TCP terjamin urutan, UDP cepat untuk Python.", when=time.time())
+                sa = obsidian_notes.obsidian_save_last_analysis("", "kuliah")
+                assert "disimpan ke Obsidian" in sa and (vault / "03-Kuliah" / "Ringkasan TCP.md").is_file(), sa
+                assert "[[Python]]" in (vault / "03-Kuliah" / "Ringkasan TCP.md").read_text(encoding="utf-8")
+            finally:
+                rag_skills._last.clear()
+                rag_skills._last.update(saved_last)
+
+            with patch("agent_monitor._discover_projects", return_value=[{"name": "Digidaw", "path": "/tmp/fake_dig"}]), \
+                 patch("agent_monitor.git_summary", return_value={"branch": "main", "files": ["obsidian_notes.py", "hud/graph.html"]}):
+                dl = obsidian_notes.obsidian_save_dev_log("Digidaw")
+                assert "Log koding proyek 'Digidaw'" in dl, dl
+
+            with patch("daily.daily_recap", return_value="Hari ini aktif 3 jam di Digidaw dan Python."):
+                dr = obsidian_notes.obsidian_daily_recap()
+                assert "Rekap hari ini" in dr, dr
+
+            # 7. Offline quiz & vault insights
+            qz = obsidian_notes.obsidian_quiz("Python")
+            assert "Kuis cepat" in qz and "Python" in qz, qz
+            ins = obsidian_notes.obsidian_vault_insights()
+            assert "Audit Vault Obsidian" in ins and "skill aktif" in ins, ins
+
+            # 8. Voice routes (and verify Bluetooth/Wi-Fi routes stay untouched!)
+            assert brain._route("hubungkan catatan Python ke Digidaw") == ("obsidian_link_notes", {"source": "python", "target": "digidaw"})
+            assert brain._route("naikkan level skill Python ke mahir") == ("obsidian_update_skill", {"skill": "python", "level": "mahir"})
+            assert brain._route("naikkan level skill Python") == ("obsidian_update_skill", {"skill": "python", "level": "naik"})
+            assert brain._route("ubah status skill jaringan jadi fokus") == ("obsidian_update_skill", {"skill": "jaringan", "status": "fokus"})
+            rt_task = brain._route("tambah target skill python pelajari fastapi")
+            assert rt_task[0] == "obsidian_add_task" and rt_task[1]["topic"].lower() == "python" and rt_task[1]["task"] == "pelajari fastapi" and rt_task[1]["category"] == "skill", rt_task
+            assert brain._route("tambah fokus harian selesaikan graph") == ("obsidian_add_task", {"task": "selesaikan graph", "topic": "", "category": "daily"})
+            assert brain._route("tandai selesai fastapi di obsidian") == ("obsidian_complete_task", {"query": "fastapi"})
+            assert brain._route("simpan hasil analisis ke obsidian") == ("obsidian_save_last_analysis", {"category": "inbox", "topic": ""})
+            assert brain._route("catat progres koding ke obsidian") == ("obsidian_save_dev_log", {"project": ""})
+            assert brain._route("rekap hari ini ke obsidian") == ("obsidian_daily_recap", {})
+            assert brain._route("uji skill python saya") == ("obsidian_quiz", {"topic": "python"})
+            assert brain._route("audit vault obsidian") == ("obsidian_vault_insights", {})
+            # Must NOT collide with Bluetooth / Wi-Fi
+            assert brain._route("sambungkan bluetooth ke speaker")[0] == "bluetooth"
+
+
+def test_dec30_obsidian_brain_mirror():
+    """Verify Digidaw Brain Mirror (`07-Otak-Digidaw/`) into Obsidian:
+    - Exports all registered skills (`brain.ALL_SKILLS`), AI architecture, memories, habits, routines,
+      automations, agenda/alarms/classes, coding projects, and self-health into 15 linked notes
+    - Strictly never leaks API keys, tokens, or MOBILE_PIN into exported Markdown
+    - Read-only protection via `_editable_note`, excluded from `task_board`/`local_rag`, yet rendered as
+      category 'brain' inside `build_graph()`
+    - Voice routes (`buka otak digidaw di obsidian`, `sinkronkan otak digidaw ke obsidian`,
+      and both word orders of `tunda tugas ... sampai ... di obsidian`)
+    """
+    from unittest.mock import patch
+    import datetime
+    import json
+    import brain
+    import config
+    import local_rag
+    import memory
+    import obsidian_notes
+    from digidaw import obsidian_brain
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        vault = root / "Obsidian Vault"
+        db_file = root / "rag.db"
+        mem_file = root / "mem.json"
+        sem_file = root / "mem_sem.json"
+
+        with replaced(config, OBSIDIAN_VAULT=str(vault), MOBILE_PIN="987654321", GEMINI_API_KEY="AIzaFakeSecretKey1234567890"), \
+             replaced(local_rag, INDEX_DB=db_file), \
+             replaced(memory, MEMORY_FILE=mem_file, SEMANTIC_FILE=sem_file, _get_embedding=lambda *a, **kw: []):
+            memory.add("Pengguna suka kopi hitam dan Python.")
+            res = obsidian_brain.sync_brain_to_vault(vault)
+            assert res["ok"] and res["total_files"] == 16 and res["skills"] >= 200, res
+            brain_dir = vault / "07-Otak-Digidaw"
+            hub_file = brain_dir / "Otak Digidaw.md"
+            skills_file = brain_dir / "Daftar Skill Digidaw.md"
+            mem_md = brain_dir / "Memori Digidaw.md"
+            assert hub_file.is_file() and skills_file.is_file() and mem_md.is_file()
+            assert "kopi hitam" in mem_md.read_text(encoding="utf-8")
+
+            # Strict secret non-leak check across EVERY generated brain note
+            for md in brain_dir.glob("*.md"):
+                txt = md.read_text(encoding="utf-8")
+                assert "AIzaFakeSecretKey" not in txt and "987654321" not in txt, md.name
+
+            # Idempotent re-sync writes 0 files when nothing changed
+            res2 = obsidian_brain.sync_brain_to_vault(vault)
+            assert res2["ok"] and res2["files_written"] == 0, res2
+
+            # Read-only protection + excluded from task_board & local_rag, included in Neural Graph as 'brain'
+            assert not obsidian_notes.note_for_edit("07-Otak-Digidaw/Otak Digidaw.md")["ok"]
+            assert not obsidian_notes.task_board()["tasks"]
+            local_rag.sync_memories_and_notes(use_embed=False)
+            assert local_rag.index_stats()["obsidian"] == 0
+            g = obsidian_notes.build_graph(include_tags=False, include_digidaw_notes=False, include_digidaw_brain=True)
+            assert g["stats"]["brain_notes"] == 17 and g["stats"]["links"] >= 14, g["stats"]
+            assert any(n["category"] == "brain" and n["title"] == "Otak Digidaw" and not n["editable"] for n in g["nodes"])
+
+            # Voice tools & routes
+            opened = []
+            with patch("oscompat.open_url", side_effect=lambda u: opened.append(u)):
+                msg = obsidian_notes.obsidian_open_brain()
+                assert "Membuka Otak Digidaw" in msg, msg
+            assert opened and "07-Otak-Digidaw%2FOtak%20Digidaw" in opened[0], opened
+
+            assert brain._route("buka otak digidaw di obsidian") == ("obsidian_open_brain", {})
+            assert brain._route("lihat isi otak digidaw") == ("obsidian_open_brain", {})
+            assert brain._route("sinkronkan otak digidaw ke obsidian") == ("obsidian_sync_brain", {})
+            assert brain._route("tunda tugas laporan sampai besok di obsidian") == ("obsidian_reschedule_task", {"query": "laporan", "due": "besok"})
+
+            # ── 6 Living Brain Upgrades: Canvas, Two-Way Instructions, Playbook SOP, Weekly Review, Morning Briefing, Live SSE ──
+            # 1. Native Obsidian JSON Canvas valid & non-overlapping
+            canvas_file = brain_dir / "Peta Otak Digidaw.canvas"
+            assert canvas_file.is_file()
+            canvas_obj = json.loads(canvas_file.read_text(encoding="utf-8"))
+            assert len(canvas_obj["nodes"]) >= 16 and len(canvas_obj["edges"]) >= 14, canvas_obj
+
+            # 2. Two-Way Brain: Instruksi Pribadi & Kamus Koreksi Suara are editable & loaded into AI prompt + aliases
+            assert obsidian_notes.note_for_edit("07-Otak-Digidaw/Instruksi/Instruksi Pribadi.md")["ok"]
+            inst_p = vault / "07-Otak-Digidaw" / "Instruksi" / "Instruksi Pribadi.md"
+            inst_p.write_text(
+                "---\ntype: digidaw-instruction\n---\n# Instruksi\n## Aturan & Preferensi Aktif\n- Prioritaskan contoh perintah Arch Linux.\n",
+                encoding="utf-8",
+            )
+            kamus_p = vault / "07-Otak-Digidaw" / "Instruksi" / "Kamus Koreksi Suara.md"
+            kamus_p.write_text(
+                "---\ntype: digidaw-aliases\n---\n# Kamus\n| Terdengar | Maksud Sebenarnya |\n| --- | --- |\n| kodeks | codex |\n",
+                encoding="utf-8",
+            )
+            with patch("habits.learn_alias", return_value=True) as mock_alias:
+                rel_msg = obsidian_notes.obsidian_reload_instructions()
+                assert "1 aturan pribadi" in rel_msg and "1 koreksi suara" in rel_msg, rel_msg
+                mock_alias.assert_called_with("kodeks", "codex", max_words=4)
+            prompt_blk = obsidian_brain.custom_instructions_prompt()
+            assert "Arch Linux" in prompt_blk, prompt_blk
+
+            # 3. Executable Playbook SOP (`05-Playbooks/`) parses & enforces routines.understood whitelist
+            (vault / "05-Playbooks" / "Fokus Tes.md").write_text(
+                "# Fokus Tes\n```digidaw-steps\nmode jangan ganggu\nkecerahan 65\n```\n",
+                encoding="utf-8",
+            )
+            assert obsidian_brain.parse_playbook_steps((vault / "05-Playbooks" / "Fokus Tes.md").read_text()) == ["mode jangan ganggu", "kecerahan 65"]
+            with patch("protocols._run_steps", return_value="Playbook jalan.") as mock_run:
+                pr = obsidian_notes.obsidian_run_playbook("Fokus Tes")
+                assert pr == "Playbook jalan." and mock_run.called, pr
+            (vault / "05-Playbooks" / "Bahaya.md").write_text(
+                "# Bahaya\n```digidaw-steps\nbalas pesannya oke\n```\n",
+                encoding="utf-8",
+            )
+            bad_pr = obsidian_notes.obsidian_run_playbook("Bahaya")
+            assert "tidak diizinkan" in bad_pr, bad_pr
+
+            # 4. Morning briefing line & Weekly review generation
+            today_iso = datetime.date.today().isoformat()
+            past_iso = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+            (vault / "02-Skills" / "Python.md").write_text(
+                f"# Python\n- [ ] Latihan async 📅 {today_iso}\n- [ ] Review PR 📅 {past_iso}\n- [x] Setup venv ✅ {today_iso}\n",
+                encoding="utf-8",
+            )
+            ml = obsidian_notes.morning_tasks_line()
+            assert "1 tugas hari ini" in ml and "1 tugas terlambat" in ml, ml
+            wr = obsidian_notes.obsidian_weekly_review()
+            assert "Review mingguan" in wr and "1 tugas selesai" in wr, wr
+
+            # 5. Live Neural Firing event emitted & Hebbian domain mapping works
+            import events
+            fired = []
+            q = events.subscribe()
+            try:
+                wrapped = brain._logged(obsidian_notes.obsidian_vault_insights)
+                wrapped()
+                while not q.empty():
+                    fired.append(q.get_nowait())
+            finally:
+                events.unsubscribe(q)
+            assert any(e.get("type") == "neural_fire" and e.get("tool") == "obsidian_vault_insights" and e.get("domain") == "Skill Memori, RAG & Obsidian" for e in fired), fired
+
+            # 6. Voice routes & Gemini schemas for all new tools
+            for fn in obsidian_notes.AI_TOOLS:
+                assert brain._usable(fn), f"Gemini schema error: {fn.__name__}"
+            assert brain._route("buka canvas otak digidaw") == ("obsidian_open_canvas", {})
+            assert brain._route("buka instruksi digidaw") == ("obsidian_open_instructions", {})
+            assert brain._route("muat ulang instruksi obsidian") == ("obsidian_reload_instructions", {})
+            assert brain._route("jalankan playbook Mode Fokus Kerja") == ("obsidian_run_playbook", {"name": "mode fokus kerja"})
+            assert brain._route("buat review mingguan di obsidian") == ("obsidian_weekly_review", {})
+
+
 if __name__ == "__main__":
     tests = [
         test_installer_requirements_and_lf,
@@ -2142,6 +2562,9 @@ if __name__ == "__main__":
         test_dec20_silent_execution_mode,
         test_dec20_five_telemetry_fixes,
         test_dec22_all_stability_and_features,
+        test_dec30_obsidian_second_brain_integration,
+        test_dec30_obsidian_second_brain_v2,
+        test_dec30_obsidian_brain_mirror,
     ]
     for fn in tests:
         fn()

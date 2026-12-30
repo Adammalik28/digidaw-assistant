@@ -40,7 +40,7 @@ MAX_RULES = 50
 FORBIDDEN_AUTO_TOOLS = frozenset({
     "shutdown_pc", "restart_pc", "sleep_pc", "log_off", "delete_file", "empty_recycle_bin",
     "system_cleanup", "clean_temp_files", "run_command", "run_as_root", "reply_message",
-    "compose", "send_to_agent", "type_text", "press_keys", "click_on_screen", "do_on_screen",
+    "compose", "send_to_agent", "type_text", "press_keys", "click_on_screen", "do_on_screen", "point_and_speak",
     "close_all_apps", "delete_event", "delete_protocol", "delete_automation", "forget", "forget_latest",
 })
 

@@ -102,6 +102,7 @@ GESTURE_CAMERA_INDEX = 0               # /dev/video0
 PROJECT_DIR = ""               # your "focus" project folder (search, new folders, "buka project")
 PROJECT_EDITOR = "vscode"      # open the project with: vscode | explorer | terminal
 NOTES_DIR = ""                 # "" = ~/Documents/Digidaw Notes
+OBSIDIAN_VAULT = ""            # "" = auto-detect from ~/.config/obsidian/obsidian.json or ~/Documents/Obsidian Vault
 SCREENSHOT_DIR = ""            # "" = ~/Pictures/Screenshots
 LOG_DIR = STATE_DIR / "logs"
 LOG_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)

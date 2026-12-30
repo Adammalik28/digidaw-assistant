@@ -15,6 +15,7 @@
     --muted: #8fb2cc;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  [hidden] { display: none !important; }
   body {
     background: var(--bg);
     color: var(--text);
@@ -189,14 +190,18 @@
   });
 
   function updateUi(g) {
+    const suspended = g?.yield_reason === "fullscreen";
+    img.hidden = !g?.active || suspended;
+    if (img.hidden) img.removeAttribute("src");
+    emptyMsg.hidden = !img.hidden;
+    emptyMsg.textContent = suspended ? "Keluar dari layar penuh untuk melanjutkan." : "Mode gestur nonaktif";
     if (!g || !g.active) {
-      emptyMsg.hidden = false;
       poseText.textContent = "GESTUR MATI";
+      metaText.textContent = "";
       return;
     }
-    emptyMsg.hidden = true;
     const p = POSE_ID[g.pose] || (g.pose || "SIAGA").toUpperCase();
-    poseText.textContent = g.last_action ? `${p} · ${g.last_action}` : p;
+    poseText.textContent = g.yield_label || (g.last_action ? `${p} · ${g.last_action}` : p);
     const light = g.low_light ? " · Cahaya" : "";
     const handTag = HAND_ID[g.hand] ? ` · ${HAND_ID[g.hand]}` : "";
     const profName = PROF_ID[g.profile] || "Desktop";

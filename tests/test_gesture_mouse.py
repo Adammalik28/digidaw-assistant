@@ -257,6 +257,20 @@ def test_yield_cancels_drag_and_preserves_live_calibration():
         assert sm.calibrate_center() is None
 
 
+def test_resume_without_a_hand_clears_automatic_pause_immediately():
+    sm = gm.GestureStateMachine()
+    sm.update(_make_hand(index_pinch=0.8), 1.0, yielded=True)
+    assert sm.pose == "yield"
+    assert sm.update(None, 1.1) == []
+    assert sm.pose == "idle" and not sm.last_hand_label, "no longer paused: show that tracking is waiting"
+    assert sm.update(_make_hand(index_pinch=0.8), 1.2)[0][0] == "move_abs"
+    target = sm.last_cursor_norm
+    sm.update(None, 1.3, yielded=True)
+    sm.update(None, 1.4)
+    sm.update(_make_hand(cx=0.57, index_pinch=0.8), 1.5)
+    assert sm.last_cursor_norm == target, "a brief tracking gap must not move the cursor on resume"
+
+
 def test_secondary_clicks_require_consecutive_contacts():
     for ring, name in ((False, "right_click"), (True, "middle_click")):
         sm = gm.GestureStateMachine(media_shortcuts=True)
@@ -294,6 +308,35 @@ def test_calibration_retries_invalid_corners_without_changing_sensitivity():
         gm.calibrate_corner("tl")
         gm.calibrate(reset=True)
         assert not gm.status()["calibration_pending"]
+
+
+def test_adaptive_depth_calibration_and_light_hysteresis():
+    import cv2
+    import numpy as np
+
+    sm = gm.GestureStateMachine()
+    for i in range(5):
+        sm.update(_make_hand(palm=0.09), 1 + i * 0.04, yielded=True)
+    assert sm._depth_gain > 1.15
+    sm.calibrate_center()
+    assert sm._depth_gain == 1.0
+    sm.update(_make_hand(palm=0.23), 1.20)
+    assert sm._depth_gain == 1.0, "one noisy frame changed the cursor gain"
+    for i in range(18):
+        sm.update(_make_hand(palm=0.14), 1.24 + i * 0.04)
+    assert 0.85 <= sm._depth_gain < 0.90
+    sm.reset_calibration()
+    sm.update(_make_hand(palm=0.14), 2.0)
+    assert abs(sm._depth_gain - 1.0) < 1e-6
+    sm.configure(depth_compensation=False)
+    sm.update(_make_hand(palm=0.09), 2.5)
+    assert sm._depth_gain == 1.0
+
+    dim = False
+    for brightness, expected in [(86, False), (80, True), (86, True), (91, False), (85, False)]:
+        frame = np.full((32, 32, 3), brightness, dtype=np.uint8)
+        _, dim = gm._enhance_low_light(cv2, frame, dim)
+        assert dim == expected
 
 
 def test_magnetic_snap_discards_stale_targets():
@@ -389,6 +432,59 @@ def test_worker_guards_camera_and_discards_stopped_frames():
         snapper.return_value.refresh_async.assert_not_called()
         create.return_value.close.assert_called_once()
         cap.release.assert_called_once()
+
+
+def test_pause_reasons_are_reported_even_when_pose_stays_yield():
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+
+    import hud_server
+
+    hand = [SimpleNamespace(x=x, y=y, z=0.0) for x, y in _make_hand(index_pinch=0.8)]
+    detector = Mock()
+    detector.detect_for_video.return_value = SimpleNamespace(hand_landmarks=[hand])
+    cap = Mock()
+    cap.read.return_value = (True, object())
+    states = []
+    stop = Mock()
+    stop.is_set.return_value = False
+
+    def observe():
+        state = gm.status()
+        states.append((state, gm.gesture_status() if state["active"] else "", gm._preview["frame"] is not None))
+        if state["pose"] == "point":
+            stop.is_set.return_value = True
+
+    with (
+        patch.object(gm, "ensure_model", return_value=gm.MODEL_PATH),
+        patch.object(gm, "_open_camera", return_value=cap),
+        patch.object(gm, "_enhance_low_light", return_value=(object(), False)),
+        patch("cv2.cvtColor"), patch("mediapipe.Image"),
+        patch("mediapipe.tasks.python.vision.HandLandmarker.create_from_options", return_value=detector),
+        patch.object(gm, "VirtualPointer"), patch.object(gm, "_MagneticSnapper"),
+        patch.object(gm, "_active_app_context", return_value=("desktop", {})),
+        patch.object(gm, "_should_pause_fullscreen", side_effect=[False, False, True, False]),
+        patch.object(gm, "_should_auto_yield", side_effect=[True, False]),
+        patch("screen_agent.running", side_effect=[False, True, False]),
+        patch.object(gm, "_privacy_stop_reason", return_value=""),
+        patch.object(gm, "_emit_state", side_effect=observe), patch.object(gm, "_say"),
+        patch.object(gm, "_reclaim_memory"), patch.dict(gm._state),
+        patch.dict(gm._preview, frame=None, jpeg=None, requested_at=10.0),
+        patch.object(gm, "time", wraps=gm.time) as clock,
+        patch("presence.touch"), patch("hud_server.close_gesture_pip"),
+    ):
+        clock.monotonic.return_value = 10.0
+        gm._worker(gm._gen, stop)
+    paused = [(s, msg, preview) for s, msg, preview in states if s["pose"] == "yield"]
+    assert [s.get("yield_reason") for s, _, _ in paused] == ["input", "screen_agent", "fullscreen"], paused
+    for (s, msg, _), phrase in zip(paused, ("mouse", "agen layar", "layar penuh")):
+        assert s["yielded"] and phrase in msg.lower() and phrase in s["yield_label"].lower(), (msg, s)
+        with patch.object(gm, "is_active", return_value=True), patch.object(gm, "status", return_value=s):
+            assert s["yield_label"] in hud_server.waybar_snapshot()["tooltip"]
+    assert paused[0][2] and not paused[-1][2], "no stale frame while capture is suspended"
+    assert not paused[-1][0]["hand_seen"] and not paused[-1][0]["hand"] and not paused[-1][0]["fps"]
+    assert [s["pose"] for s, _, _ in states[-2:]] == ["point", "off"]
+    assert all(not s["yield_reason"] and not s["yield_label"] for s, _, _ in states[-2:])
 
 
 def test_camera_read_failures_release_drag_before_shutdown():
@@ -1273,11 +1369,14 @@ if __name__ == "__main__":
         test_brief_tracking_loss_preserves_drag_but_timeout_releases_once,
         test_zoom_exit_requires_a_fresh_pinch,
         test_yield_cancels_drag_and_preserves_live_calibration,
+        test_resume_without_a_hand_clears_automatic_pause_immediately,
         test_secondary_clicks_require_consecutive_contacts,
         test_calibration_retries_invalid_corners_without_changing_sensitivity,
+        test_adaptive_depth_calibration_and_light_hysteresis,
         test_magnetic_snap_discards_stale_targets,
         test_preview_only_encodes_requested_frames,
         test_worker_guards_camera_and_discards_stopped_frames,
+        test_pause_reasons_are_reported_even_when_pose_stays_yield,
         test_camera_read_failures_release_drag_before_shutdown,
         test_deadzone_drop_grace_rewind_calibration_and_shaka_volume,
         test_no_spurious_clicks_from_resting_or_fist_hands,

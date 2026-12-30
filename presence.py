@@ -13,6 +13,7 @@ import ctypes
 import os
 import re
 import select
+import struct
 import threading
 import time
 
@@ -23,6 +24,9 @@ POLL_SECONDS = 2
 RESCAN_SECONDS = 30            # keyboards and mice come and go (USB receiver, Bluetooth)
 MAX_HELD = 6
 EV_REP = 1 << 20               # keyboards repeat keys; power buttons, lid switches and headset keys don't
+# Linux input_event: read only the event type, skipping timestamp, key code and value.
+_EVENT_TYPE = struct.Struct(f"@{struct.calcsize('@ll')}xH6x")
+_ACTIVITY_TYPES = (1, 2, 3)     # EV_KEY, EV_REL, EV_ABS
 LOCKERS = {"hyprlock", "swaylock", "gtklock", "waylock", "i3lock", "xsecurelock", "kscreenlocker_greet"}
 
 _last_active = time.time()
@@ -341,15 +345,25 @@ def _watch_linux():
         except (OSError, ValueError):
             ready, rescan = [], 0
             time.sleep(0.5)
-        for fd in ready:
+        touched = False
+        for path, fd in list(fds.items()):
+            if fd not in ready:
+                continue
             try:
-                while os.read(fd, 4096):     # only *that* there was input matters, so the events are dropped
-                    pass
+                while data := os.read(fd, 4096):
+                    # A readable descriptor can mean LED feedback or sync only.
+                    if not touched:
+                        touched = any(kind in _ACTIVITY_TYPES for kind, in _EVENT_TYPE.iter_unpack(data))
+                    del data  # Don't retain the last batch while waiting for the next one.
             except BlockingIOError:
+                continue  # Normal end of this batch on a non-blocking device.
+            except (OSError, struct.error):
                 pass
-            except OSError:
-                rescan = 0                   # unplugged
-        _step(time.time(), bool(ready))
+            # EOF or an invalid device: a rescan alone won't replace a dead fd
+            # if a new device already has the same event path.
+            os.close(fds.pop(path))
+            rescan = 0
+        _step(time.time(), touched)
 
 
 def start():

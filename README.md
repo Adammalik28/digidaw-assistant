@@ -22,7 +22,7 @@ dan mengingat kebiasaan Anda.
 - 📚 **Pencarian dokumen & catatan offline** (SQLite FTS5 + embedding Ollama lokal) lengkap dengan sitasi file/halaman.
 - 🤝 **Persetujuan agen koding lewat suara**: *"setujui Antigravity"*, *"jalankan test di Antigravity"*.
 
-Saat ini ada **309 skill** suara. Lihat bagian [Pengujian](#-pengujian) untuk menjalankan tes otomatis.
+Saat ini ada **344 skill** suara. Lihat bagian [Pengujian](#-pengujian) untuk menjalankan tes otomatis.
 
 ---
 
@@ -87,8 +87,8 @@ Skrip pribadi `~/myskrip/digidaw.sh` (juga muncul di launcher `atur.sh`, Super+S
 Karena `digidaw.service` memakai `KillMode=process` (agar aplikasi yang dibuka Digidaw tidak ikut tertutup), skrip ini membersihkan worker anak secara eksplisit. Menghentikan service Ollama butuh `sudo`; tanpa terminal, modelnya tetap dilepas dari VRAM.
 
 Lalu ucapkan: ***"Digidaw, jam berapa sekarang?"*** HUD tampil di browser; tutup HUD tidak mematikan Digidaw.
-**Tampilkan HUD lagi**: Ctrl+Alt+H atau *"Digidaw, tampilkan HUD"* · **Matikan**: tombol ⏻ di HUD atau
-*"Digidaw, keluar"*.
+Untuk menampilkan HUD lagi, tekan **Ctrl+Alt+H** atau ucapkan *"Digidaw, tampilkan HUD"*.
+Untuk mematikannya, pilih **⋯ → Matikan Digidaw** di HUD atau ucapkan *"Digidaw, keluar"*.
 
 ### Ada masalah?
 
@@ -114,6 +114,19 @@ Sertakan hasilnya (dan potongan `logs/digidaw.log`) saat membuat *issue*.
 | Beberapa perintah sekaligus, atau kalimat sangat panjang | **Gemini** |
 | Qwen ragu, tidak punya tool yang cocok, atau mengaku beraksi tanpa benar-benar beraksi | Otomatis diteruskan ke **Gemini** |
 | Gemini tidak tersedia (kuota habis / offline) | **Qwen** menjawab sebisanya |
+
+Di mode gabungan, **Sesuaikan waktu tunggu dengan kinerja layanan** memakai lima sampel dalam lima menit.
+Jika empat respons pendek Qwen memerlukan lebih dari tiga detik masing-masing, Digidaw mencoba Gemini
+untuk pertanyaan singkat selama Gemini tersedia. Bila empat respons awal Gemini melebihi enam detik,
+Digidaw mengutamakan Qwen. Setelah satu menit tanpa sampel baru dari layanan yang lambat, Digidaw
+mencobanya lagi sesuai jenis pertanyaan. Perintah langsung dan izin pengiriman isi layar tetap berlaku.
+
+Untuk mengukur sendiri, jalankan `python scripts/benchmark_ai.py qwen qwen-ui piper` di lingkungan Python Digidaw.
+Opsi `qwen` menguji instruksi umum dan `qwen-ui` memakai penerjemah Point & Speak. Piper membuat audio sementara
+tanpa memutarnya. Tambahkan `gemini`, `hermes`, atau `agy` untuk menguji penyedia yang sudah dikonfigurasi.
+Opsi `agy-low` memakai penalaran rendah untuk sesi uji. Jika Hermes memakai proksi lokal, jalankan proksinya dahulu.
+Uji ini memakai tiga frasa buatan dan dapat memakai kuota. Waktu respons lengkap mencakup pembukaan CLI
+untuk Hermes dan Antigravity. Kecocokan dengan terjemahan acuan hanya mengukur tiga contoh ini.
 
 Atur di **Control Panel → AI**: *Otak utama* (gabungan / selalu Gemini / utamakan lokal), *Model lokal*, dan
 *Gaya bicara* (saya/Anda atau aku/kamu). Log mencatat otak yang menjawab (`🧠 lokal` / `🧠 gemini`).
@@ -609,7 +622,7 @@ mouse untuk melihat detailnya). Klik indikator, atau ucapkan *"Digidaw, cek kone
 Setiap kali menyala, Digidaw menguji AI sekali dengan semua fiturnya dan memberi tahu kalau ada masalah.
 Kalau AI gagal, jawaban suaranya menyebut penyebab yang sebenarnya.
 
-**Restart**: tombol **⟳** di samping tombol ⏻ (⏻ = *matikan* total), atau ucapkan *"Digidaw, restart Digidaw"* /
+Untuk memulai ulang Digidaw, pilih **⋯ → Mulai ulang Digidaw** di HUD atau ucapkan *"Digidaw, restart Digidaw"* /
 *"restart dirimu"*. *"Restart"* saja tetap berarti restart laptop (dengan konfirmasi).
 
 - **Kuota AI gratis**: setiap model Gemini gratis dibatasi ±15 permintaan per menit. Digidaw
@@ -680,6 +693,10 @@ memverifikasi bidikan sehingga tidak perlu panggilan AI Vision kedua.
 bawaan**, berhenti otomatis saat layar terkunci, ada panggilan, kamera dipakai aplikasi lain, atau tidak ada tangan 5 menit, dan turun ke ±2,5 FPS bila
 tangan tidak terlihat lebih dari 45 detik untuk menghemat baterai.
 
+Jika kursor diam, ucapkan *"status gestur"* atau lihat indikator HUD. **Jeda: mouse/keyboard** berakhir sekitar satu detik setelah
+Anda berhenti memakai perangkat fisik. **Jeda: agen layar** berakhir saat agen selesai. Untuk **Jeda: layar penuh**, keluar dari
+layar penuh atau pilih profil gestur secara manual. **CARI TANGAN** berarti kamera belum mendeteksi tangan.
+
 | Gestur | Aksi |
 | :--- | :--- |
 | Telunjuk / tangan rileks | Gerakkan kursor (*floating ergonomic pad* — siku santai di meja, kotak elastis ikut menggeser) |
@@ -708,6 +725,42 @@ tangan tidak terlihat lebih dari 45 detik untuk menghemat baterai.
 Perintah lain: *"mode gestur trackpad / absolut"*, *"naikkan / turunkan sensitivitas gestur"*, *"sensitivitas gestur 24"*, *"kalibrasi gestur"*, *"reset kalibrasi gestur"*, *"status gestur"*, *"buka / tutup pratinjau gestur"*, *"tutup menu gestur"*. Pengaturan ada di Menu Gestur & Control Panel (`GESTURE_*` di `config.py`).
 Klik kecil berbunyi lewat `pw-play`/`paplay`, bukan `pygame.mixer`, supaya tidak mengganggu suara Digidaw.
 
+### Point & Speak
+
+Arahkan kursor ke objek di **jendela aktif di luar HUD**. Gunakan mouse biasa atau telunjuk dalam mode gestur.
+Tahan posisi, panggil Digidaw, lalu ucapkan perintah. Digidaw membaca posisi kursor saat memproses perintah.
+Panduan juga tersedia di **Menu Perintah Gestur → Profil & Suara**.
+
+| Ucapan | Hasil |
+|---|---|
+| “Apa ini?” atau “Bacakan yang saya tunjuk” | Membacakan label tombol, tautan, atau teks di bawah kursor. “Jelaskan apa ini” dan “Jelaskan bagian ini” meminta penjelasan tentang sasaran yang sama. |
+| “Buka yang ini” atau “Klik ini” | Menyebut sasaran dan menunggu “ya”. Pertahankan posisi sampai klik selesai. Untuk membuka berkas di pengelola berkas yang dikenali, Digidaw dapat menawarkan klik dua kali. |
+| “Terjemahkan bagian ini” | Menerjemahkan label atau baris yang ditunjuk ke bahasa Indonesia. |
+| “Apa artinya?” atau “Apa maksudnya?” | Setelah “Apa ini?”, terjemahkan atau jelaskan teks terakhir tanpa membaca layar lagi. Kursor boleh berpindah. |
+| “Terjemahkan yang tadi dengan Gemini” | Meminta izin untuk mengirim teks sebelumnya ke Gemini jika tersedia. |
+| “Kenapa error ini?” | Menjelaskan pesan yang ditunjuk dan menyarankan langkah perbaikan. “Jelaskan error ini” tetap merujuk ke kesalahan terakhir Digidaw. |
+| “Bandingkan ini dengan yang tadi” | Setelah “apa ini”, tunjuk objek kedua dalam 90 detik. Perbandingan memakai deskripsi yang terakhir dibaca. “Lupakan percakapan” menghapus acuan itu. |
+| “Pindahkan ini ke workspace dua” | Memindahkan jendela aktif di bawah kursor ke workspace 2. “Kembalikan” mengurungkan perpindahan. |
+
+**Pengenalan dan izin.** Digidaw memeriksa label aksesibilitas (AT-SPI) lalu, bila perlu, membaca area hingga
+640 × 180 piksel logis untuk teks dan klik atau 480 × 360 untuk identifikasi, penjelasan, dan perbandingan dengan OCR lokal.
+Qwen dapat menjelaskan, menerjemahkan, dan membandingkan teks. Pertanyaan lanjutan memakai acuan hingga
+90 detik sejak pembacaan. Jika topik berganti, tunjuk lagi dan katakan “Apa ini?”.
+Dalam mode gabungan dengan waktu tunggu adaptif, Digidaw memberi Qwen waktu lima detik per permintaan
+Point & Speak bila Gemini tersedia sebagai cadangan.
+Jika perlu bantuan Gemini, Digidaw meminta izin untuk mengirim teks atau, bila label tidak terbaca, potongan layar.
+Pada potongan layar, lingkaran merah muda menandai sasaran tanpa menutupi titik tengahnya. Gambar diambil saat perintah diproses.
+Mode otak lokal menonaktifkan langkah Gemini ini. Pengaturan layanan pengenal suara dan pembaca jawaban tetap berlaku.
+Klik selalu perlu konfirmasi, termasuk dalam mode tanpa suara, dan dibatalkan bila sasaran berubah atau kursor bergeser terlalu jauh.
+Jika label tidak jelas, perbesar tampilan dan coba lagi. Gunakan perintah penunjuk satu per satu.
+
+**Sorotan dan kalibrasi.** Sakelar **Notifikasi OSD** mengatur bingkai biru sementara di sekitar sasaran.
+Pada Arch, bingkai memakai `gtk-layer-shell`, `python-gobject` dan `python-cairo` melalui Python sistem.
+Jika bingkai tidak tersedia, Digidaw mencoba menampilkan notifikasi Hyprland.
+Saat tangan berada di jarak yang nyaman, ucapkan “kalibrasi gestur” untuk mengatur pusat dan acuan jarak selama sesi kamera.
+Kompensasi jarak menyaring perubahan mendadak dan merespons lebih pelan di ruangan redup.
+“Reset kalibrasi gestur” mengembalikan acuan awal.
+
 ## 🩺 Kesehatan Diri Digidaw
 
 `self_health.py` memeriksa organ internal Digidaw setiap beberapa menit: Gemini, Ollama, suara (TTS), pendengaran (STT), notifikasi D-Bus, lampu keyboard,
@@ -723,7 +776,7 @@ dari `logs/digidaw.log`.
 
 ## 🌈 Keyboard RGB Studio
 
-Untuk Acer Nitro (driver `acer-wmi`): *"buka menu keyboard"* membuka jendela pengaturan lengkap (juga lewat tombol Keyboard di HUD): pratinjau animasi
+Untuk Acer Nitro (driver `acer-wmi`): *"buka menu keyboard"* membuka jendela pengaturan lengkap (juga lewat **⋯ → Lampu keyboard** di HUD): pratinjau animasi
 4 zona, kecerahan 0–100%, warna tiap zona (atau disinkronkan), 8 efek perangkat keras (kecepatan 0–9, arah, warna efek), dan 8 preset sekali klik.
 Perintah cepat: *"ubah lampu keyboard ke warna merah"*, *"lampu keyboard mode pelangi"*, *"kecerahan lampu keyboard 50 persen"*, *"matikan lampu keyboard"*,
 *"tutup menu keyboard"*. Mode RGB terakhir diingat saat lampu dimatikan lalu dinyalakan lagi (`logs/keyboard_light_pref.json`). Izin tulis ke
@@ -787,12 +840,14 @@ memori dan riwayat preferensi. Coba *“siapkan sesi belajar 25 menit”* atau *
 Fokus otomatis dan penyimpanan sesi otomatis tersedia di **Control Panel → Umum** dan awalnya mati.
 Lihat [panduan Studio, perintah, privasi dan pengujian](docs/studio.md).
 
-**Di PC**, tiga kolom yang tertata menurut kegunaannya. Kiri: **Hari ini** (cuaca, alarm & timer, agenda), panel bertab
-**Sistem / Keamanan / Lokasi**, **Lampu**, dan **Kesehatan** (tidur semalam dengan tahap nyenyak/ringan/REM, detak jantung,
-dan langkah dari jam tangan lewat Health Sync; tombol *Sinkronkan* mengambil data terbaru). Tengah: reaktor, status, ucapan terakhir, kotak perintah, dan panel bertab
-**Koneksi AI / Agen / Ingatan**. Kanan: **Percakapan**, **Sedang diputar**, dan panel bertab **Project / Generate**. Warna
-mengikuti keadaan Digidaw: biru siaga, hijau mendengarkan, jingga memproses. Di jendela yang sempit, reaktor pindah ke atas
-dan panel di bawahnya.
+**Di PC**, HUD menampilkan tiga kolom. Kolom kiri memuat pintasan **Jaringan Otak** dan **Papan Tugas**,
+agenda, cuaca, status sistem, dan kontrol lampu. Di tengah ada indikator suara, percakapan terakhir, kolom perintah,
+serta tab **Koneksi AI**, **Agen**, **Ingatan**, dan **Kesehatan**. Kolom kanan memuat riwayat percakapan,
+kontrol media, **Project**, dan **Generate**. Pada jendela sempit, kolom perintah muncul lebih dulu.
+
+- Tekan **/** untuk mengetik perintah. Saat percakapan masih kosong, pilih contoh untuk mengisi kolom, lalu tekan **Enter** untuk mengirim.
+- Klik kaca pembesar di **Percakapan** untuk menyaring pesan yang tampil. Tekan **Esc** saat mengetik di kotak pencarian untuk menampilkan semua pesan lagi.
+- Klik **Mode fokus** di sebelah ikon pengaturan untuk menyembunyikan panel tambahan. Klik lagi untuk mengembalikannya.
 
 **Koneksi AI** menampilkan setiap AI yang dipakai Digidaw dan keadaannya saat ini, diperbarui setiap 10 detik: Gemini (otak
 online), Qwen (otak lokal), Antigravity dan Claude Code (agen koding), Google Speech dan Whisper (pengenal suara), suara Ardi
@@ -818,17 +873,9 @@ Membatalkan alarm atau pengingat lewat HUD selalu ditanya dulu, dan pembatalanny
 layar HP penuh dengan jam, tombol **BERHENTI** dan **Tunda**. Halaman HUD dibaca ulang setiap dibuka, jadi perubahan tampilan
 cukup dimuat ulang (Ctrl+R di PC, tutup lalu buka di HP) tanpa me-restart Digidaw.
 
-**Tampilan HUD 2D Ringan & Responsif**: antarmuka futuristik ala Iron Man berbasis Canvas 2D dan CSS hardware-accelerated
-yang sangat halus (60+ FPS konstan) dengan beban CPU/GPU mendekati 0%. Arc reactor reaktif (efek pendar, kisi coil tembaga,
-audio bar responsif suara, komet orbit saat berpikir, dan cincin teks HUD berputar) langsung menyesuaikan dengan status Digidaw.
-Panel kaca gelap beraksen cyber tajam dan mudah dibaca tanpa lag pergerakan kursor. Di ponsel (PWA), antarmuka terasa
-ringan dan hemat daya baterai.
-
-Saat start, jendela HUD ala Iron Man terbuka otomatis (`http://127.0.0.1:8765`):
-arc reactor yang bereaksi (siaga · mendengarkan · memproses · berbicara), telemetri live
-(CPU, RAM, baterai, disk, jaringan), cuaca, log percakapan + skill yang dijalankan, *now playing*
-dengan tombol kontrol, timer, dan tombol protokol cepat.
-Jika jendelanya tertutup: **Ctrl+Alt+H** atau ucapkan *"Digidaw, tampilkan HUD"*.
+Indikator suara di [HUD lokal](http://127.0.0.1:8765/) mengikuti status Digidaw. Biru berarti siaga,
+hijau berarti mendengarkan, dan jingga berarti memproses. Periksa teks di bawah indikator untuk melihat
+status mikrofon. Jika jendela tertutup, tekan **Ctrl+Alt+H** atau ucapkan *"Digidaw, tampilkan HUD"*.
 
 Keamanan: server HUD hanya menerima koneksi dari PC ini dan setiap perintah butuh token sesi acak,
 sehingga website lain yang terbuka di browser tidak bisa mengirim perintah ke Digidaw.
@@ -843,7 +890,8 @@ DIGIDAW berjalan dalam **Agent Mode**: Gemini AI memahami maksud Anda lalu menja
 | Kategori | Contoh Perintah |
 | :--- | :--- |
 | **Musik & Video** | *"Putar lagu Coldplay Yellow"* (langsung terputar, tanpa klik), *"Putar playlist lagu galau"* (YouTube Mix non-stop), *"Pause"*, *"Lanjutkan"*, *"Lagu berikutnya"*, *"Lagu apa ini?"*, *"Maju 30 detik"*, *"Ulangi lagu ini"*, *"Layar penuh"*, *"Tutup pemutar YouTube"* |
-| **Vision** | *"Lihat layar saya, ini error apa?"*, *"Terjemahkan teks di layar"*, *"Jelaskan kode yang sedang saya buka"* |
+| **Vision & Point & Speak** | *"Lihat layar saya, ini error apa?"*, *"Bantu debug kode ini"*, *"Apa yang saya tunjuk?"*, *"Jelaskan ini"*, *"Terjemahkan ini"*, *"Kenapa error ini?"*, *"Bandingkan ini dengan yang tadi"*, *"Klik ini"*, *"Pindahkan ini ke workspace 3"* |
+| **Studio & Makro** | *"Siapkan sesi belajar 25 menit"*, *"Rekam makro pagi"* → *"Selesai rekam makro"*, *"Fokus pesan 30 menit"*, *"Simpan percakapan sebagai skripsi"*, *"Respons suara singkat / lengkap / otomatis"*, *"Saran kebiasaan hari ini"* |
 | **Info Real-time** | *"Harga emas Antam hari ini?"*, *"Persib kemarin menang?"*, *"Berita teknologi hari ini"*, *"Briefing harian"* |
 | **Protokol** | *"House Party Protocol"*, *"Aktifkan protokol kerja / santai / fokus / tidur"*, *"Clean Slate Protocol"*, *"Buat protokol baru bernama gaming: buka Steam dan volume 60"* |
 | **Catatan & Dikte** | *"Buka notepad dan catat berikut: rapat jam 3"*, *"Tambahkan ke catatan tadi: bawa laptop"*, *"Mulai dikte"* → semua ucapan diketik ke aplikasi aktif, *"Selesai dikte"* |
@@ -857,8 +905,13 @@ DIGIDAW berjalan dalam **Agent Mode**: Gemini AI memahami maksud Anda lalu menja
 | **Lampu Keyboard** | *"Buka menu keyboard"*, *"lampu keyboard mode pelangi"*, *"kecerahan lampu keyboard 50 persen"* |
 | **Kesehatan Digidaw** | *"Cek kesehatan digidaw"*, *"pulihkan digidaw"*, *"analisis masalah digidaw"* |
 | **Dokumen Lokal** | *"Indeks dokumen saya"*, *"cari di dokumen saya tentang jaringan komputer"* |
+| **Obsidian** | *"Catat skill Python: ..."* (auto-`[[wikilink]]`), *"Hubungkan catatan Python ke Digidaw"*, *"Naikkan level skill Python ke mahir"*, *"Tambah target skill Python: ..."*, *"Tandai selesai X di obsidian"*, *"Simpan hasil analisis/riset ke obsidian"*, *"Catat progres koding ke obsidian"*, *"Rekap hari ini ke obsidian"*, *"Uji skill Python saya"*, *"Audit vault obsidian"*, *"Buka semua isi catatan digidaw di obsidian"*, *"Buka jaringan otak"* |
+| **Papan Tugas Obsidian** | *"Buka papan tugas Obsidian"*, *"Tugas Obsidian hari ini"*, *"Tugas terlambat di Obsidian"* |
+| **Otak Digidaw (Obsidian)** | *"Buka otak digidaw di obsidian"*, *"Buka canvas otak digidaw"*, *"Sinkronkan otak digidaw ke obsidian"*, *"Buka instruksi digidaw"*, *"Muat ulang instruksi obsidian"*, *"Jalankan playbook Mode Fokus Kerja"*, *"Buat review mingguan di obsidian"* |
+| **Dev & Mode Kuliah** | *"Daftar proyek"*, *"Status proyek digidaw"*, *"Buka proyek hyprland"*, *"Mode kuliah"* |
 | **Agen Koding** | *"Status agen"*, *"setujui Antigravity"*, *"jalankan test di Antigravity"* |
-| **Timer & Pengingat** | *"Ingatkan saya 10 menit lagi angkat jemuran"*, *"Ingatkan jam 15:30 meeting"*, *"Batalkan semua timer"* |
+| **Timer, Alarm & Agenda** | *"Ingatkan saya 10 menit lagi angkat jemuran"*, *"Ingatkan jam 15:30 meeting"*, *"Volume alarm 100 persen"*, *"Volume alarm ikuti volume laptop"*, *"Masukkan jadwal di layar ke agenda"*, *"Batalkan semua timer"* |
+| **Mode Tanpa Suara & Pengaturan** | *"Mode tanpa suara"* / *"Mode bersuara"*, *"Buka pengaturan"* (HyprControl), *"Buka pengaturan digidaw"* / *"Buka setup cepat"* |
 | **Sistem** | *"Status sistem"*, *"Cuaca hari ini"*, *"Cek jaringan"*, *"Kunci komputer"*, *"Matikan komputer"*, *"Batalkan shutdown"* |
 | **Memori** | *"Ingat bahwa nama panggilan saya King"*, *"Apa yang kamu ingat tentang saya?"* |
 | **Perintah bebas** | *"Jalankan perintah lsblk"* — perintah bash apa saja, untuk hal yang belum ada skill-nya |
@@ -873,6 +926,44 @@ sekali di jendela itu; login-nya tersimpan. Perintah *pause / lanjutkan / beriku
 berlaku untuk Spotify dan pemutar lain lewat MPRIS (`playerctl`).
 Catatan: jendela khusus ini membuka port kendali lokal (hanya dari PC ini), jadi gunakan untuk media saja,
 jangan untuk login bank/email.
+
+### Jaringan Otak Digidaw
+
+Pilih **Jaringan Otak** di HUD atau buka [graf lokal](http://127.0.0.1:8765/graph). Tekan **/** untuk
+membuka pencarian, ketik judul, tag, atau potongan isi dalam pratinjau, lalu pilih hasil dengan **↑**, **↓**, dan **Enter**.
+Tombol panel di kiri atas membuka atau menyembunyikan daftar. Angka di kanan setiap judul menunjukkan jumlah koneksi.
+
+- **Tugas aktif** dan **Yatim** menyaring daftar sekaligus menyorot hasil di graf. Klik nama kategori untuk menyembunyikannya. **Atur ulang** menghapus pencarian dan filter.
+- Pilih simpul lalu klik **Fokus** untuk melihat koneksi langsung. Klik tautan biru di pratinjau untuk berpindah catatan. **Esc** keluar dari fokus dan **R** memusatkan graf saat kursor berada di luar kolom teks.
+- Klik **Hubungkan**, lalu pilih catatan sumber dan tujuan di daftar atau graf untuk menambahkan tautan ke catatan sumber. Tekan **Esc** sebelum memilih tujuan untuk membatalkan.
+- Gunakan **Catatan baru** untuk mencatat, **Edit** untuk menyunting Markdown, atau **⋯** untuk audit, sinkronisasi, dan membuka Obsidian.
+
+### Papan Tugas Obsidian
+
+Ucapkan **“Buka papan tugas Obsidian”** atau pilih **Papan Tugas** langsung di HUD.
+Tombol yang sama tersedia di **Jaringan Otak**. Bila vault belum ditemukan, pilih foldernya di
+**Control Panel → Folder & Project → Folder Vault Obsidian**.
+
+| Ucapan | Hasil |
+|---|---|
+| “Tambah tugas Obsidian kirim laporan tenggat besok” | Menambah satu checklist di Daily Note hari ini. |
+| “Tambah target proyek Digidaw tentang uji mikrofon tenggat Jumat” | Memasukkan target ke catatan proyek Digidaw. |
+| “Tugas Obsidian hari ini” atau “Tugas Obsidian besok” | Membacakan tugas aktif sesuai tanggal tenggat. |
+| “Tugas terlambat di Obsidian” atau “Tugas Obsidian tanpa tenggat” | Membacakan jumlah dan hingga empat tugas yang sesuai. |
+| “Tunda tugas laporan di Obsidian sampai lusa” | Mengganti tenggat jika tugasnya dapat dikenali. |
+| “Tandai selesai laporan di Obsidian” | Mencentang tugas dan mencatat tanggal penyelesaian. Jika ada beberapa kecocokan, pilih satu di papan. |
+
+Pilih hari di deretan tujuh tanggal untuk melihat tugas yang jatuh tempo. Kotak pencarian menyaring
+tugas dan nama catatan dalam tampilan aktif. Klik tanggal di samping tugas untuk mengubah atau
+menghapus tenggat. Klik nama catatan untuk membuka berkas aslinya. Untuk membatalkan centang,
+buka **Selesai** lalu klik kembali tanda centang.
+
+Papan membaca checklist Markdown langsung dari vault. Tenggat ditulis sebagai `📅 YYYY-MM-DD`
+dan tanggal selesai sebagai `✅ YYYY-MM-DD`. Tugas tanpa tanggal tetap masuk **Tanpa tenggat**,
+termasuk tugas di Daily Note. Tenggat tidak membuat alarm atau acara kalender.
+Folder tersembunyi, templat, lampiran, salinan Digidaw Notes, symlink, dan berkas di atas 2 MiB dilewati.
+Jika berkas berubah sejak dibuka, muat ulang sebelum menyimpan. Salin dahulu suntingan yang belum tersimpan
+dari editor grafik. Untuk isi catatan di atas 200.000 byte, gunakan editor Obsidian.
 
 ### 🛡️ Safety Protocol
 Aksi berbahaya/tidak bisa dibatalkan (shutdown, restart, sleep, sign out, kosongkan Tempat Sampah,
@@ -976,10 +1067,13 @@ soket lokal. Gunakan `DIGIDAW_VENV` jika lingkungan Python ada di luar lokasi ba
 saat mesin sibuk, jalankan lagi suite tersebut sendiri.
 
 Uji tampilan HUD opsional membutuhkan Chromium atau Google Chrome. Tes ini memakai profil browser sementara
-dan data simulasi pada tiga ukuran jendela. Tambahkan `--screenshots /tmp/digidaw-hud` untuk menyimpan hasilnya.
+dan data simulasi atau vault sementara pada beberapa ukuran jendela. Dua skrip pertama menerima opsi
+`--screenshots /tmp/digidaw-hud` untuk menyimpan hasilnya. Skrip terakhir menerima langsung lokasi folder.
 
 ```bash
 "${DIGIDAW_VENV:-${XDG_DATA_HOME:-$HOME/.local/share}/digidaw/venv}/bin/python" tests/check_hud_browser.py
+"${DIGIDAW_VENV:-${XDG_DATA_HOME:-$HOME/.local/share}/digidaw/venv}/bin/python" tests/check_graph_browser.py
+"${DIGIDAW_VENV:-${XDG_DATA_HOME:-$HOME/.local/share}/digidaw/venv}/bin/python" tests/check_obsidian_browser.py /tmp/digidaw-hud
 ```
 
 Menambah skill: tulis fungsi Python (dengan type hint + docstring yang jelas) di modul yang sesuai,

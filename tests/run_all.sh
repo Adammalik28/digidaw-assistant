@@ -34,7 +34,7 @@ run_one() {
     env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" TZ="${TZ:-Asia/Jakarta}" \
         HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
         XDG_CACHE_HOME="$home/.cache" XDG_STATE_HOME="$home/.local/state" XDG_RUNTIME_DIR="$work/run" \
-        SDL_AUDIODRIVER=dummy HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" \
+        SDL_AUDIODRIVER=dummy ALSA_CONFIG_PATH=/dev/null HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" \
         OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
         DIGIDAW_RUNTIME_DIR="$work/runtime" \
         TMPDIR="$tmp" \
